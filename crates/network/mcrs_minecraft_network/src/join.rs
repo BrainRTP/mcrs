@@ -1,0 +1,397 @@
+use crate::identity;
+use crate::packet_io::{ByteStream, Inbound, PacketIo, decode_body};
+use crate::{RawConnection, SwitchMode};
+use anyhow::bail;
+use bytes::Bytes;
+use mcrs_minecraft_core::VERSION;
+use mcrs_minecraft_lang::Language;
+use mcrs_minecraft_protocol::handshake::Intent;
+use mcrs_minecraft_protocol::packets::common::Brand;
+use mcrs_minecraft_protocol::packets::common::serverbound::{
+    ClientInformation, KeepAlive, ModList, Payload, PropertyMap,
+};
+use mcrs_minecraft_protocol::packets::configuration::clientbound::{
+    ClientboundDisconnect, ClientboundFinishConfiguration, ClientboundKeepAlive,
+    ClientboundRegistryData, ClientboundSelectKnownPacks, ClientboundUpdateTags,
+};
+use mcrs_minecraft_protocol::packets::configuration::serverbound::{
+    ServerboundClientInformation, ServerboundCustomPayload, ServerboundFinishConfiguration,
+    ServerboundKeepAlive, ServerboundSelectKnownPacks,
+};
+use mcrs_minecraft_protocol::packets::intent::serverbound::ServerboundHandshake;
+use mcrs_minecraft_protocol::packets::login::clientbound::{
+    ClientboundLoginDisconnect, ClientboundLoginFinished, ClientboundLoginFinishedWithOptions,
+    LoginCompression, OptionFlags,
+};
+use mcrs_minecraft_protocol::packets::login::serverbound::ServerboundHello;
+use mcrs_minecraft_protocol::resource_pack::KnownPack;
+use mcrs_minecraft_protocol::setting::{ChatMode, DisplayedSkinParts, MainArm, ParticleStatus};
+use mcrs_minecraft_protocol::uuid::Uuid;
+use mcrs_minecraft_protocol::{Bounded, CompressionThreshold, Packet, VarInt, WritePacket};
+use std::net::SocketAddr;
+use tracing::info;
+
+#[derive(Clone, Debug)]
+pub struct Join {
+    pub server_address: String,
+    pub server_port: u16,
+    pub remote_addr: SocketAddr,
+    pub username: String,
+    pub profile_id: Uuid,
+    pub protocol_version: i32,
+    pub view_distance: u8,
+    pub holds_vanilla_pack: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "bevy", derive(bevy_ecs::component::Component))]
+pub struct ServerProfile {
+    pub id: Uuid,
+    pub username: String,
+}
+
+pub struct Joined {
+    pub connection: RawConnection,
+    pub profile: ServerProfile,
+    pub configuration: Configuration,
+}
+
+pub async fn join<S: ByteStream>(io: PacketIo<S>, join: Join) -> anyhow::Result<Joined> {
+    let mut joined = configure(io, join).await?;
+    joined
+        .connection
+        .write_packet_fallible(&ServerboundFinishConfiguration)?;
+    joined.connection.flush()?;
+    Ok(joined)
+}
+
+pub async fn configure<S: ByteStream>(mut io: PacketIo<S>, join: Join) -> anyhow::Result<Joined> {
+    let (profile, switch_mode) = log_in(&mut io, &join).await?;
+    write_first_configuration_packets(&mut io, join.view_distance);
+    io.flush().await?;
+
+    let mut collected = Configuration::default();
+    let configuration = loop {
+        let (id, body) = io.recv_frame().await?;
+        let finished = collected.read(id, &body, join.holds_vanilla_pack, &mut io)?;
+        io.flush().await?;
+        if let Some(configuration) = finished {
+            break configuration;
+        }
+    };
+    info!(
+        "configured by {}:{} as {}",
+        join.server_address, join.server_port, profile.username
+    );
+    Ok(Joined {
+        connection: io.into_raw_connection(join.remote_addr, switch_mode, Inbound::FromServer),
+        profile,
+        configuration,
+    })
+}
+
+async fn log_in<S: ByteStream>(
+    io: &mut PacketIo<S>,
+    join: &Join,
+) -> anyhow::Result<(ServerProfile, SwitchMode)> {
+    let Some(switch_mode) = SwitchMode::of(join.protocol_version) else {
+        bail!(
+            "no login switch mode is known for protocol version {}",
+            join.protocol_version
+        );
+    };
+    io.send_packet(&ServerboundHandshake {
+        protocol_version: VarInt(join.protocol_version),
+        server_address: Bounded(join.server_address.as_str()),
+        server_port: join.server_port,
+        intent: Intent::Login,
+    })
+    .await?;
+    io.send_packet(&ServerboundHello {
+        username: Bounded(join.username.as_str()),
+        profile_id: join.profile_id,
+    })
+    .await?;
+
+    let (profile, options) = loop {
+        let (id, body) = io.recv_frame().await?;
+        if id == ClientboundLoginDisconnect::ID {
+            let packet = decode_body::<ClientboundLoginDisconnect>(&body)?;
+            bail!("server refused the login: {}", packet.reason.0);
+        } else if id == LoginCompression::ID {
+            let threshold =
+                CompressionThreshold(decode_body::<LoginCompression>(&body)?.threshold.0);
+            io.compression_announced(threshold, switch_mode);
+        } else if id == ClientboundLoginFinished::ID {
+            let (profile, options) = match switch_mode {
+                SwitchMode::Immediate => (
+                    decode_body::<ClientboundLoginFinished>(&body)?.profile,
+                    OptionFlags::new(),
+                ),
+                SwitchMode::Acknowledged => {
+                    let packet = decode_body::<ClientboundLoginFinishedWithOptions>(&body)?;
+                    (packet.profile, packet.options)
+                }
+            };
+            break (
+                ServerProfile {
+                    id: profile.id,
+                    username: profile.username.0.to_owned(),
+                },
+                options,
+            );
+        } else {
+            bail!("unexpected login packet {id:#04x}; only offline login is supported");
+        }
+    };
+
+    if options.cipher() {
+        bail!("the server asked for encryption; only offline login is supported");
+    }
+    io.acknowledge_login(options).await?;
+    Ok((profile, switch_mode))
+}
+
+pub(crate) fn write_first_configuration_packets(out: &mut impl WritePacket, view_distance: u8) {
+    out.write_packet(&ServerboundCustomPayload::from(Payload::Brand(Brand {
+        brand: identity::BRAND,
+    })));
+    out.write_packet(&ServerboundCustomPayload::from(Payload::ModList(ModList(
+        vec![(
+            identity::MOD_ENTRY,
+            PropertyMap(vec![(identity::COMMIT_PROPERTY, identity::COMMIT_HASH)]),
+        )],
+    ))));
+    out.write_packet(&ServerboundClientInformation(client_information(
+        view_distance,
+    )));
+}
+
+#[must_use]
+pub fn client_information(view_distance: u8) -> ClientInformation<'static> {
+    ClientInformation {
+        locale: "en_us",
+        view_distance,
+        chat_mode: ChatMode::Enabled,
+        chat_colors: true,
+        displayed_skin_parts: DisplayedSkinParts::from_bits(0x7f),
+        main_arm: MainArm::Right,
+        enable_text_filtering: false,
+        allow_server_listings: true,
+        particle_status: ParticleStatus::All,
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "bevy", derive(bevy_ecs::component::Component))]
+pub struct Configuration {
+    pub registry_data: Vec<Bytes>,
+    pub tags: Vec<Bytes>,
+    pub vanilla_known: bool,
+}
+
+impl Configuration {
+    pub fn read(
+        &mut self,
+        id: i32,
+        body: &Bytes,
+        holds_vanilla_pack: bool,
+        out: &mut impl WritePacket,
+    ) -> anyhow::Result<Option<Configuration>> {
+        if id == ClientboundSelectKnownPacks::ID {
+            let offer = decode_body::<ClientboundSelectKnownPacks>(body)?;
+            let vanilla = KnownPack {
+                namespace: "minecraft",
+                id: "core",
+                version: VERSION.id,
+            };
+            let known_packs = if holds_vanilla_pack && offer.known_packs.contains(&vanilla) {
+                vec![vanilla]
+            } else {
+                Vec::new()
+            };
+            self.vanilla_known = !known_packs.is_empty();
+            out.write_packet_fallible(&ServerboundSelectKnownPacks { known_packs })?;
+        } else if id == ClientboundRegistryData::ID {
+            self.registry_data.push(body.clone());
+        } else if id == ClientboundUpdateTags::ID {
+            self.tags.push(body.clone());
+        } else if id == ClientboundKeepAlive::ID {
+            let keep_alive = decode_body::<ClientboundKeepAlive>(body)?;
+            out.write_packet_fallible(&ServerboundKeepAlive(KeepAlive {
+                payload: keep_alive.0.payload,
+            }))?;
+        } else if id == ClientboundDisconnect::ID {
+            let disconnect = decode_body::<ClientboundDisconnect>(body)?;
+            bail!(
+                "the server disconnected you: {}",
+                mcrs_minecraft_text_flatten::plain_text(&Language::default(), &disconnect.reason)
+            );
+        } else if id == ClientboundFinishConfiguration::ID {
+            decode_body::<ClientboundFinishConfiguration>(body)?;
+            return Ok(Some(std::mem::take(self)));
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+#[cfg(not(target_family = "wasm"))]
+mod tests {
+    use super::*;
+    use mcrs_minecraft_protocol::decode::PacketDecoder;
+    use mcrs_minecraft_protocol::packets::login::serverbound::ServerboundLoginAcknowledged;
+    use mcrs_minecraft_protocol::packets::status::clientbound::StatusResponse;
+    use mcrs_minecraft_protocol::profile::GameProfile;
+    use mcrs_minecraft_protocol::{Decode, Encode, PacketEncoder};
+    use std::borrow::Cow;
+    use std::time::Duration;
+
+    const UNCOMPRESSED: CompressionThreshold = CompressionThreshold(-1);
+
+    struct Written(PacketEncoder);
+
+    impl WritePacket for Written {
+        fn write_packet_fallible<P>(&mut self, packet: &P) -> anyhow::Result<()>
+        where
+            P: Packet + Encode,
+        {
+            self.0.append_packet(packet, UNCOMPRESSED)
+        }
+    }
+
+    #[test]
+    fn the_client_sends_brand_then_mod_list_then_client_information() {
+        let mut written = Written(PacketEncoder::new());
+        write_first_configuration_packets(&mut written, 11);
+        let mut decoder = PacketDecoder::new();
+        decoder.queue_bytes(written.0.take());
+        let frames: Vec<_> =
+            std::iter::from_fn(|| decoder.try_next_packet(UNCOMPRESSED).unwrap()).collect();
+
+        let ids: Vec<i32> = frames.iter().map(|frame| frame.id).collect();
+        assert_eq!(
+            ids,
+            [
+                ServerboundCustomPayload::ID,
+                ServerboundCustomPayload::ID,
+                ServerboundClientInformation::ID
+            ]
+        );
+
+        let Payload::Brand(brand) = Payload::decode(&mut &frames[0].body[..]).unwrap() else {
+            panic!("the first payload is not a brand");
+        };
+        assert_eq!(brand.brand, identity::BRAND);
+
+        let Payload::ModList(ModList(entries)) = Payload::decode(&mut &frames[1].body[..]).unwrap()
+        else {
+            panic!("the second payload is not a mod list");
+        };
+        assert_eq!(entries.len(), 1);
+        let (id, properties) = &entries[0];
+        assert_eq!(*id, identity::MOD_ENTRY);
+        assert_eq!(properties.0.len(), 1);
+        assert_eq!(properties.0[0].0, identity::COMMIT_PROPERTY);
+        assert_eq!(properties.0[0].1, identity::COMMIT_HASH);
+
+        let information = ClientInformation::decode(&mut &frames[2].body[..]).unwrap();
+        assert_eq!(information.view_distance, 11);
+    }
+
+    #[test]
+    fn an_acknowledged_switch_login_compresses_each_direction_at_its_own_boundary() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let mut io = PacketIo::new(listener.accept().await.unwrap().0);
+                let handshake = io.recv_packet::<ServerboundHandshake>().await.unwrap();
+                assert_eq!(
+                    handshake.protocol_version.0,
+                    crate::PROTOCOL_26_4_SNAPSHOT_5
+                );
+                io.recv_frame().await.unwrap();
+                io.send_packet(&LoginCompression {
+                    threshold: VarInt(256),
+                })
+                .await
+                .unwrap();
+                io.send_packet(&ClientboundLoginFinishedWithOptions {
+                    profile: GameProfile {
+                        id: Uuid::nil(),
+                        username: Bounded("Steve"),
+                        properties: Cow::default(),
+                    },
+                    session_id: Uuid::nil(),
+                    options: OptionFlags::new().with_compression(true),
+                })
+                .await
+                .unwrap();
+                let (id, _) = io.recv_frame().await.unwrap();
+                assert_eq!(
+                    id,
+                    ServerboundLoginAcknowledged::ID,
+                    "an uncompressed acknowledgement"
+                );
+                io.compression_announced(CompressionThreshold(256), SwitchMode::Immediate);
+                io.send_packet(&ClientboundFinishConfiguration)
+                    .await
+                    .unwrap();
+                loop {
+                    let (id, _) = io.recv_frame().await.unwrap();
+                    if id == ServerboundFinishConfiguration::ID {
+                        break io;
+                    }
+                }
+            });
+
+            let io = PacketIo::connect(address).await.unwrap();
+            let Joined {
+                mut connection,
+                profile,
+                ..
+            } = join(
+                io,
+                Join {
+                    server_address: "127.0.0.1".to_owned(),
+                    server_port: address.port(),
+                    remote_addr: address,
+                    username: "Steve".to_owned(),
+                    profile_id: Uuid::nil(),
+                    protocol_version: crate::PROTOCOL_26_4_SNAPSHOT_5,
+                    view_distance: 8,
+                    holds_vanilla_pack: false,
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(profile.username, "Steve");
+            let mut server = server.await.unwrap();
+
+            let json = "a".repeat(1000);
+            let large = StatusResponse { json: &json };
+            connection.append(&large).unwrap();
+            connection.flush().unwrap();
+            let (id, body) = server.recv_frame().await.unwrap();
+            assert_eq!((id, body.len()), (StatusResponse::ID, 1002));
+
+            server.send_packet(&large).await.unwrap();
+            let received = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    if let Some(packet) = connection.try_recv().unwrap() {
+                        return packet;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                (received.id, received.payload.len()),
+                (StatusResponse::ID, 1002)
+            );
+        });
+    }
+}

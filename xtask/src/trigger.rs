@@ -1,6 +1,7 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Check {
     Comments,
+    RegistryModel,
     Parity,
     Fmt,
     Clippy,
@@ -8,6 +9,8 @@ pub enum Check {
     Test,
     NoBevy,
     Layers,
+    LayerDependencies,
+    Profiles,
     ExampleDependencies,
     Wasm32,
     NoStd,
@@ -20,6 +23,7 @@ impl Check {
     pub const fn name(self) -> &'static str {
         match self {
             Check::Comments => "comments",
+            Check::RegistryModel => "registry-model",
             Check::Parity => "parity",
             Check::Fmt => "fmt",
             Check::Clippy => "clippy",
@@ -27,6 +31,8 @@ impl Check {
             Check::Test => "test",
             Check::NoBevy => "no-bevy",
             Check::Layers => "layers",
+            Check::LayerDependencies => "layer-dependencies",
+            Check::Profiles => "profiles",
             Check::ExampleDependencies => "example-dependencies",
             Check::Wasm32 => "wasm32",
             Check::NoStd => "no-std",
@@ -50,7 +56,7 @@ impl Check {
 
     #[cfg(test)]
     pub const fn is_git_only(self) -> bool {
-        matches!(self, Check::Comments | Check::Parity)
+        matches!(self, Check::Comments | Check::RegistryModel | Check::Parity)
     }
 }
 
@@ -98,7 +104,7 @@ impl Trigger {
         match self {
             Trigger::Edit => "after a file is written: formatting of the changed files",
             Trigger::Commit => {
-                "before a commit: no comments outside examples, fixture parity, formatting"
+                "before a commit: no comments outside examples, no registry identity written by hand, fixture parity, formatting"
             }
             Trigger::Push => {
                 "before a push: the commit checks and the ECS lints of the workspace; ci runs clippy, the tests and the builds"
@@ -111,7 +117,7 @@ impl Trigger {
                 "in CI on every pull request and every push to main: the tests of the changed crates and their dependents"
             }
             Trigger::Portability => {
-                "in CI on every pull request and every push to main: the builds without Bevy, for wasm32 and for a target without std"
+                "in CI on every pull request and every push to main: the layer and profile dependency checks, the builds without Bevy, for wasm32 and for a target without std"
             }
             Trigger::Full => "the whole test suite, exhaustive sweeps included",
             Trigger::Gpu => "the tests that need a Metal GPU",
@@ -144,15 +150,35 @@ impl Trigger {
 }
 
 pub const fn checks(trigger: Trigger) -> &'static [Check] {
-    use Check::*;
+    use Check::{
+        Clippy, Comments, CrateMap, Debt, EcsLint, ExampleDependencies, Fmt, Keys,
+        LayerDependencies, Layers, NoBevy, NoStd, Parity, Profiles, RegistryModel, Test, Wasm32,
+    };
     match trigger {
         Trigger::Edit => &[Fmt],
-        Trigger::Commit => &[Comments, Parity, Fmt],
-        Trigger::Push => &[Comments, Parity, Fmt, EcsLint],
-        Trigger::Lint => &[Comments, Parity, Fmt, Keys, CrateMap, EcsLint, Debt],
+        Trigger::Commit => &[Comments, RegistryModel, Parity, Fmt],
+        Trigger::Push => &[Comments, RegistryModel, Parity, Fmt, EcsLint],
+        Trigger::Lint => &[
+            Comments,
+            RegistryModel,
+            Parity,
+            Fmt,
+            Keys,
+            CrateMap,
+            EcsLint,
+            Debt,
+        ],
         Trigger::Clippy => &[Clippy],
         Trigger::Test | Trigger::Full | Trigger::Gpu => &[Test],
-        Trigger::Portability => &[NoBevy, Layers, ExampleDependencies, Wasm32, NoStd],
+        Trigger::Portability => &[
+            NoBevy,
+            Layers,
+            LayerDependencies,
+            Profiles,
+            ExampleDependencies,
+            Wasm32,
+            NoStd,
+        ],
     }
 }
 

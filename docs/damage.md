@@ -23,7 +23,7 @@ migration.
 | health bar, death screen, hurt animation | derived on the client from `Vitals` and from the damage event packet | rendering plugins |
 
 A player and a mob carry the same `Vitals` component. No second model of a living entity exists.
-`Living` in `mcrs_minecraft_physics` loses the health fields. The motion step reads the alive bit
+`Living` in `mcrs_minecraft_motion_state` loses the health fields. The motion step reads the alive bit
 from `Vitals`.
 
 ## 2. Crate map
@@ -37,11 +37,11 @@ from `Vitals`.
 | `mcrs_minecraft_vanilla_player_attack` (new) | 5 | the attack packet becomes a `DamageRequest` and a knockback |
 | `mcrs_minecraft_vanilla_death` (new) | 5 | death drops and death messages, two plugins |
 | `mcrs_minecraft_vanilla_respawn` (new) | 5 | the respawn packet becomes a `RespawnRequest`; the respawn position rules |
-| `mcrs_minecraft_command_vanilla` | 5 | `/damage` and `/kill` write a `DamageRequest` |
+| `mcrs_minecraft_vanilla_command` | 5 | `/damage` and `/kill` write a `DamageRequest` |
 | `mcrs_minecraft_client_world` | 4 | `Vitals` on the own player, written from the health packet |
 | `mcrs_minecraft_client_gui` | 6 | health HUD plugin, death screen plugin |
 
-`mcrs_minecraft_damage` stops its dependency on `mcrs_minecraft_physics`. A balance tool takes
+`mcrs_minecraft_damage` stops its dependency on `mcrs_minecraft_motion_state`. A balance tool takes
 `mcrs_minecraft_damage` and `mcrs_minecraft_entity_key` only.
 
 ## 3. The kernel
@@ -152,7 +152,7 @@ Rules:
   each change before the pass. The hit comes before the effect tick of its step (ENV-ORD-001,
   EFX-TCK-001), so no later change of the same tick reaches it in the reference either.
 - The order of the queue does not depend on the thread order or on the spawn order.
-- A death removes nothing by itself. A layer 5 plugin appends a mob to the sorted despawn queue when its death
+- A death removes nothing by itself. A layer 6 plugin appends a mob to the sorted despawn queue when its death
   time reaches 20 (DMG-DTH-003). A
   player stays until a `RespawnRequest` arrives.
 - A respawn starts only from a `RespawnRequest`. The engine never writes one.

@@ -1,0 +1,125 @@
+use crate::mock_connection;
+
+use bevy_app::{App, Update};
+use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_state::prelude::NextState;
+use mcrs_minecraft_assets::AppState;
+use mcrs_minecraft_engine_edge::{
+    HostAnchorRef, OutboundQueue, bridge_inbound_to_channel, bridge_outbound, bridge_player_attach,
+    dispatch_encode, forward_pending_inbound,
+};
+use mcrs_minecraft_engine_server::LoginState;
+use mcrs_minecraft_engine_server::configuration::initial_player_spawn;
+use mcrs_minecraft_engine_server::drain_dim_spawn_queue;
+use mcrs_minecraft_engine_server::login::LoginPlugin;
+use mcrs_minecraft_engine_server::take_dim_outputs;
+use mcrs_minecraft_engine_shared::{GameProfile, InboundPlayerSpawn};
+use mcrs_minecraft_engine_world::session::{Place, SessionPlacement};
+use mcrs_minecraft_engine_world::world::sub_app::{DimSpawnQueue, DimSpawnRequest};
+use mcrs_minecraft_network::ServerSideConnection;
+use mcrs_minecraft_network::inbound_rate::InboundPacketRate;
+use mcrs_minecraft_protocol::uuid::Uuid;
+
+fn build_join_host_app() -> App {
+    let mut app = crate::host_app::make_host_app();
+    app.insert_resource(crate::support::dimension_list_with_extra());
+
+    app.init_resource::<mcrs_minecraft_network::metrics::BridgeTelemetry>();
+    app.init_resource::<mcrs_minecraft_engine_edge::PendingConnections>();
+    app.init_resource::<mcrs_minecraft_engine_world::session::PlayerSessionCounter>();
+    app.add_message::<InboundPlayerSpawn>();
+
+    app.add_systems(
+        Update,
+        (
+            bridge_inbound_to_channel,
+            bridge_player_attach,
+            forward_pending_inbound,
+            bridge_outbound,
+            dispatch_encode,
+        )
+            .chain(),
+    );
+    app.add_plugins(LoginPlugin);
+    app.add_systems(Update, initial_player_spawn());
+
+    app
+}
+
+#[test]
+fn e2e_join_releases_joining_world() {
+    use mcrs_minecraft_network::ConnectionState;
+
+    let mut app = build_join_host_app();
+
+    let (raw, mut rx) = mock_connection::make_mock_raw_connection();
+    let connection_entity = app
+        .world_mut()
+        .spawn((
+            ServerSideConnection { raw: Box::new(raw) },
+            OutboundQueue::default(),
+            InboundPacketRate::default(),
+        ))
+        .id();
+
+    app.world_mut().entity_mut(connection_entity).insert((
+        GameProfile {
+            id: Uuid::new_v4(),
+            username: "e2e_join_test".into(),
+            properties: Vec::new(),
+        },
+        LoginState::Accepted,
+    ));
+    app.update();
+
+    let host_anchor = app
+        .world()
+        .entity(connection_entity)
+        .get::<HostAnchorRef>()
+        .copied()
+        .expect("HostAnchorRef present after login")
+        .0;
+
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Playing);
+    app.update();
+    app.world_mut()
+        .resource_mut::<DimSpawnQueue>()
+        .0
+        .push(DimSpawnRequest {
+            dimension: mcrs_minecraft_dimension_key::dimension_keys::OVERWORLD.into(),
+            dimension_type: crate::support::dimension_type(
+                mcrs_minecraft_dimension_key::dimension_type_keys::OVERWORLD,
+            ),
+        });
+    drain_dim_spawn_queue(&mut app);
+
+    app.world_mut()
+        .entity_mut(connection_entity)
+        .insert(ConnectionState::Game);
+
+    for _ in 0..3 {
+        app.update();
+        take_dim_outputs(app.world_mut());
+    }
+
+    let place = app
+        .world()
+        .get::<SessionPlacement>(host_anchor)
+        .expect("session present")
+        .place();
+    assert!(
+        matches!(place, Place::InDim(_)),
+        "the session must be attached to its dim after the full handoff round-trip, got {place:?}",
+    );
+
+    let blob = rx.try_recv().expect(
+        "dispatch_encode must have sent at least one blob to the mock socket; \
+                 play-login not delivered — 'Joining world' would hang",
+    );
+    assert!(
+        !blob.is_empty(),
+        "the blob reaching the mock socket must be non-empty (play-login bytes)",
+    );
+}

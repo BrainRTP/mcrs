@@ -1,0 +1,254 @@
+use mcrs_minecraft_registries::IdSet;
+use serde::{Deserialize, Serialize, Serializer};
+
+use mcrs_minecraft_biome::{BiomeEffects, DecorationStep, GrassColorModifier, TemperatureModifier};
+use mcrs_minecraft_codec::HexRgb;
+use mcrs_minecraft_environment::attribute_id::{self, Attribute};
+use mcrs_minecraft_environment::{AttributeError, MobSpawnSettings, ModifierMap, Operation};
+use mcrs_minecraft_registries::{KeySet, Named, Refs, Resolve, Resolved};
+use mcrs_minecraft_resource::{ResourceKey, ResourceKeyBuf, ResourceLocationBuf};
+use mcrs_minecraft_worldgen_key::registry_keys::{ConfiguredCarver, PlacedFeature};
+
+pub type Carvers = ConfiguredCarver;
+pub type PlacedFeatures = PlacedFeature;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Resolve)]
+#[serde(bound(
+    serialize = "M::Set<Carvers>: Serialize, M::Set<PlacedFeatures>: ListForm",
+    deserialize = "M::Set<Carvers>: Deserialize<'de> + Default, M::Set<PlacedFeatures>: Deserialize<'de>"
+))]
+pub struct BiomeFile<M: Refs = Resolved> {
+    pub temperature: f32,
+    pub downfall: f32,
+    pub has_precipitation: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_modifier: Option<TemperatureModifier>,
+    pub effects: BiomeEffects,
+    #[serde(default, skip_serializing_if = "ModifierMap::is_empty")]
+    pub attributes: ModifierMap,
+    #[serde(default)]
+    pub carvers: M::Set<Carvers>,
+    #[serde(default, serialize_with = "serialize_steps")]
+    pub features: Vec<M::Set<PlacedFeatures>>,
+}
+
+impl mcrs_minecraft_resource::RegistryValue for BiomeFile {
+    type Registry = mcrs_minecraft_worldgen_key::registry_keys::Biome;
+}
+
+pub trait ListForm {
+    fn serialize_listed<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error>;
+}
+
+impl<R> ListForm for KeySet<R> {
+    fn serialize_listed<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            KeySet::Tag(_) => self.serialize(s),
+            KeySet::List(keys) => keys.serialize(s),
+        }
+    }
+}
+
+struct Listed<'a, T>(&'a T);
+
+impl<T: ListForm> Serialize for Listed<'_, T> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize_listed(s)
+    }
+}
+
+fn serialize_steps<T: ListForm, S: Serializer>(steps: &[T], s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(steps.iter().map(Listed))
+}
+
+#[derive(Debug)]
+pub struct BiomeDraft {
+    biome: BiomeFile<Named>,
+    refused: Option<AttributeError>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkBiome {
+    pub temperature: f32,
+    pub downfall: f32,
+    pub has_precipitation: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature_modifier: Option<TemperatureModifier>,
+    #[serde(deserialize_with = "syncable")]
+    pub attributes: ModifierMap,
+    pub effects: BiomeEffects,
+}
+
+fn syncable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ModifierMap, D::Error> {
+    ModifierMap::deserialize(d).map(|attributes| attributes.filter_syncable())
+}
+
+mcrs_minecraft_registries::resolve_as_is!(NetworkBiome);
+
+impl From<&BiomeFile> for NetworkBiome {
+    fn from(biome: &BiomeFile) -> Self {
+        NetworkBiome {
+            temperature: biome.temperature,
+            downfall: biome.downfall,
+            has_precipitation: biome.has_precipitation,
+            temperature_modifier: biome.temperature_modifier,
+            attributes: biome.attributes.filter_syncable(),
+            effects: biome.effects.clone(),
+        }
+    }
+}
+
+impl From<NetworkBiome> for BiomeFile {
+    fn from(biome: NetworkBiome) -> Self {
+        BiomeFile {
+            temperature: biome.temperature,
+            downfall: biome.downfall,
+            has_precipitation: biome.has_precipitation,
+            temperature_modifier: biome.temperature_modifier,
+            effects: biome.effects,
+            attributes: biome.attributes,
+            carvers: IdSet::default(),
+            features: Vec::new(),
+        }
+    }
+}
+
+pub type PlacedFeatureKey = ResourceKey<'static, PlacedFeature>;
+
+#[derive(Debug, Default)]
+pub struct BiomeGeneration {
+    carvers: Vec<ResourceKeyBuf<Carvers>>,
+    features: Vec<Vec<ResourceKeyBuf<PlacedFeatures>>>,
+}
+
+fn key<R, V>(key: ResourceKey<'static, V>) -> ResourceKeyBuf<R> {
+    ResourceKeyBuf::from_location(ResourceLocationBuf::from(key.location()))
+}
+
+impl BiomeGeneration {
+    pub fn carver(&mut self, carver: ResourceKey<'static, ConfiguredCarver>) -> &mut Self {
+        self.carvers.push(key(carver));
+        self
+    }
+
+    pub fn feature(&mut self, step: DecorationStep, key: PlacedFeatureKey) -> &mut Self {
+        self.features(step, &[key])
+    }
+
+    pub fn features(&mut self, step: DecorationStep, keys: &[PlacedFeatureKey]) -> &mut Self {
+        let step = step as usize;
+        if self.features.len() <= step {
+            self.features.resize_with(step + 1, Vec::new);
+        }
+        if let Some(features) = self.features.get_mut(step) {
+            features.extend(keys.iter().copied().map(key));
+        }
+        self
+    }
+}
+
+impl BiomeDraft {
+    pub fn generation(mut self, generation: BiomeGeneration) -> Self {
+        self.biome.carvers = KeySet::List(generation.carvers.into());
+        self.biome.features = generation
+            .features
+            .into_iter()
+            .map(|step| KeySet::List(step.into()))
+            .collect();
+        self
+    }
+}
+
+impl BiomeDraft {
+    pub const NORMAL_WATER_COLOR: i32 = 4159204;
+
+    pub fn new(has_precipitation: bool, temperature: f32, downfall: f32) -> Self {
+        BiomeDraft {
+            biome: BiomeFile {
+                temperature,
+                downfall,
+                has_precipitation,
+                temperature_modifier: None,
+                effects: BiomeEffects::default(),
+                attributes: ModifierMap::default(),
+                carvers: KeySet::default(),
+                features: Vec::new(),
+            },
+            refused: None,
+        }
+        .water(Self::NORMAL_WATER_COLOR)
+    }
+
+    pub fn finish(self) -> Result<BiomeFile<Named>, AttributeError> {
+        match self.refused {
+            Some(error) => Err(error),
+            None => Ok(self.biome),
+        }
+    }
+
+    pub fn spawns(self, mobs: MobSpawnSettings) -> Self {
+        self.modified(attribute_id::NATURAL_MOB_SPAWNS, Operation::Overlay, mobs)
+    }
+
+    pub fn with<T: Serialize>(self, attribute: Attribute<T>, value: T) -> Self {
+        self.modified(attribute, Operation::Override, value)
+    }
+
+    pub fn modified<T>(
+        mut self,
+        attribute: Attribute<T>,
+        modifier: Operation,
+        argument: impl Serialize,
+    ) -> Self {
+        if self.refused.is_none()
+            && let Err(error) = self
+                .biome
+                .attributes
+                .modify(attribute.id, modifier, argument)
+        {
+            self.refused = Some(error);
+        }
+        self
+    }
+
+    pub fn precipitation(mut self, has_precipitation: bool) -> Self {
+        self.biome.has_precipitation = has_precipitation;
+        self
+    }
+
+    pub fn temperature_modifier(mut self, modifier: TemperatureModifier) -> Self {
+        self.biome.temperature_modifier = Some(modifier);
+        self
+    }
+
+    pub fn water(mut self, color: i32) -> Self {
+        self.biome.effects.water_color = Some(HexRgb::of(color));
+        self
+    }
+
+    pub fn foliage(mut self, color: i32) -> Self {
+        self.biome.effects.foliage_color = Some(HexRgb::of(color));
+        self
+    }
+
+    pub fn grass(mut self, color: i32) -> Self {
+        self.biome.effects.grass_color = Some(HexRgb::of(color));
+        self
+    }
+
+    pub fn dry_foliage(mut self, color: i32) -> Self {
+        self.biome.effects.dry_foliage_color = Some(HexRgb::of(color));
+        self
+    }
+
+    pub fn grass_modifier(mut self, modifier: GrassColorModifier) -> Self {
+        self.biome.effects.grass_color_modifier = modifier;
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BiomeGenerationSettings {
+    pub carvers: mcrs_minecraft_registries::IdSet<Carvers>,
+    pub features: Vec<mcrs_minecraft_registries::IdSet<PlacedFeatures>>,
+}

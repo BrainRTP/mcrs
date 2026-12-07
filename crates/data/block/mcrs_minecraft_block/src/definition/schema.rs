@@ -1,0 +1,663 @@
+use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocationBuf};
+use std::fmt;
+use std::marker::PhantomData;
+
+use serde::de::{self, MapAccess, Visitor};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+pub use super::placement_filter::{PlacementCondition, PlacementFilter, PlacementRule, Support};
+use crate::material::PushReaction;
+use crate::material::map::MapColor;
+use mcrs_minecraft_sound_key::registry_keys::BlockSoundSet;
+use mcrs_minecraft_value_provider::IntProvider;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockDefinitionFile {
+    pub format_version: String,
+    #[serde(rename = "minecraft:block")]
+    pub block: BlockDefinition,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockDefinition {
+    pub description: Description,
+    #[serde(default)]
+    pub components: Components,
+    #[serde(default)]
+    pub permutations: Vec<Permutation>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Description {
+    pub identifier: ResourceLocationBuf,
+    #[serde(default)]
+    pub properties: BlockProperties,
+    pub protocol_id: u16,
+    pub base_state_id: u16,
+    pub default_state_id: u16,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Permutation {
+    pub condition: String,
+    pub components: Components,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct BlockProperties(pub Vec<BlockProperty>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BlockProperty {
+    pub name: Box<str>,
+    pub values: Vec<PropertyValue>,
+}
+
+impl BlockProperties {
+    pub fn index_of(&self, name: &str) -> Option<usize> {
+        self.0.iter().position(|p| &*p.name == name)
+    }
+
+    pub fn state_count(&self) -> usize {
+        self.0.iter().map(|p| p.values.len()).product()
+    }
+}
+
+impl<'de> Deserialize<'de> for BlockProperties {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+
+        impl<'de> Visitor<'de> for V {
+            type Value = BlockProperties;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a map of block state property name to possible values")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<BlockProperties, A::Error> {
+                let mut properties: Vec<BlockProperty> = Vec::new();
+                while let Some(name) = map.next_key::<Box<str>>()? {
+                    if properties.iter().any(|p| p.name == name) {
+                        return Err(de::Error::custom(format!("duplicate property `{name}`")));
+                    }
+                    let values: Vec<PropertyValue> = map.next_value()?;
+                    if values.is_empty() {
+                        return Err(de::Error::custom(format!(
+                            "property `{name}` has no values"
+                        )));
+                    }
+                    properties.push(BlockProperty { name, values });
+                }
+                Ok(BlockProperties(properties))
+            }
+        }
+
+        d.deserialize_map(V)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum PropertyValue {
+    Str(Box<str>),
+    Int(i32),
+    Bool(bool),
+}
+
+impl PropertyValue {
+    pub fn renders_to(&self, text: &str) -> bool {
+        match self {
+            PropertyValue::Str(value) => &**value == text,
+            PropertyValue::Int(value) => text.parse::<i32>().is_ok_and(|parsed| parsed == *value),
+            PropertyValue::Bool(value) => text == if *value { "true" } else { "false" },
+        }
+    }
+
+    pub fn to_text(&self) -> String {
+        match self {
+            PropertyValue::Str(value) => value.to_string(),
+            PropertyValue::Int(value) => value.to_string(),
+            PropertyValue::Bool(value) => value.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for PropertyValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PropertyValue::Str(s) => write!(f, "'{s}'"),
+            PropertyValue::Int(i) => write!(f, "{i}"),
+            PropertyValue::Bool(b) => write!(f, "{b}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelBox {
+    pub origin: [f32; 3],
+    pub size: [f32; 3],
+}
+
+impl ModelBox {
+    pub const FULL_CUBE: ModelBox = ModelBox {
+        origin: [-8.0, 0.0, -8.0],
+        size: [16.0, 16.0, 16.0],
+    };
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(from = "BoxListRepr")]
+pub struct BoxList(pub Vec<ModelBox>);
+
+impl Serialize for BoxList {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(s)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum BoxListRepr {
+    Bool(bool),
+    One(ModelBox),
+    Many(Vec<ModelBox>),
+}
+
+impl From<BoxListRepr> for BoxList {
+    fn from(repr: BoxListRepr) -> Self {
+        BoxList(match repr {
+            BoxListRepr::Bool(true) => vec![ModelBox::FULL_CUBE],
+            BoxListRepr::Bool(false) => Vec::new(),
+            BoxListRepr::One(single) => vec![single],
+            BoxListRepr::Many(boxes) => boxes,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DestructibleByExplosion {
+    pub explosion_resistance: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RedstoneConductivity {
+    pub redstone_conductor: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FluidStateDef {
+    pub fluid: mcrs_minecraft_block_key::fluid_keys::Fluid,
+    pub level: u8,
+    pub source: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DestructibleByMining {
+    pub hardness: f32,
+    pub harvested_by: Vec<ItemSpeed>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemSpeed {
+    pub item: ItemSelector,
+    pub destroy_speed: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum ItemSelector {
+    Item(ResourceLocationBuf),
+    Tags { tags: String },
+}
+
+impl DestructibleByMining {
+    pub const INDESTRUCTIBLE: f32 = -1.0;
+}
+
+impl<'de> Deserialize<'de> for DestructibleByMining {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Object {
+            seconds_to_destroy: f32,
+            #[serde(default)]
+            item_specific_speeds: Vec<ItemSpeed>,
+        }
+
+        struct V;
+
+        impl<'de> Visitor<'de> for V {
+            type Value = DestructibleByMining;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a boolean or a `seconds_to_destroy` object")
+            }
+
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<DestructibleByMining, E> {
+                Ok(DestructibleByMining {
+                    hardness: if v {
+                        0.0
+                    } else {
+                        DestructibleByMining::INDESTRUCTIBLE
+                    },
+                    harvested_by: Vec::new(),
+                })
+            }
+
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<DestructibleByMining, A::Error> {
+                let object = Object::deserialize(de::value::MapAccessDeserializer::new(map))?;
+                Ok(DestructibleByMining {
+                    hardness: object.seconds_to_destroy,
+                    harvested_by: object.item_specific_speeds,
+                })
+            }
+        }
+
+        d.deserialize_any(V)
+    }
+}
+
+impl Serialize for DestructibleByMining {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if self.hardness < 0.0 {
+            return s.serialize_bool(false);
+        }
+        if self.hardness == 0.0 && self.harvested_by.is_empty() {
+            return s.serialize_bool(true);
+        }
+        let mut map = s.serialize_map(None)?;
+        if !self.harvested_by.is_empty() {
+            map.serialize_entry("item_specific_speeds", &self.harvested_by)?;
+        }
+        map.serialize_entry("seconds_to_destroy", &self.hardness)?;
+        map.end()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Replaceable {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockEntityDef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<ContainerDef>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerDef {
+    pub slot_count: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LavaFlammable {
+    Always,
+    Never,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flammable {
+    pub lava_flammable: LavaFlammable,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sticky {
+    #[default]
+    None,
+    Same,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Movable {
+    pub movement_type: PushReaction,
+    #[serde(default)]
+    pub sticky: Sticky,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RedstoneProducer {
+    pub power: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstrumentSound(pub NoteBlockInstrument);
+
+impl<'de> Deserialize<'de> for InstrumentSound {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+
+        impl<'de> Visitor<'de> for V {
+            type Value = InstrumentSound;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a note block sound with an `up` or a `down` instrument")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<InstrumentSound, A::Error> {
+                let mut sound = None;
+                while let Some(key) = map.next_key::<Box<str>>()? {
+                    let above = match &*key {
+                        "up" => true,
+                        "down" => false,
+                        other => return Err(de::Error::unknown_field(other, &["up", "down"])),
+                    };
+                    if sound.is_some() {
+                        return Err(de::Error::custom("`up` and `down` are both stated"));
+                    }
+                    let instrument: NoteBlockInstrument = map.next_value()?;
+                    if instrument.works_above_note_block() != above {
+                        return Err(de::Error::custom(format!(
+                            "`{key}` states `{}`, which works the other way round",
+                            instrument.serialized_name()
+                        )));
+                    }
+                    sound = Some(InstrumentSound(instrument));
+                }
+                sound.ok_or_else(|| de::Error::custom("neither `up` nor `down` is stated"))
+            }
+        }
+
+        d.deserialize_map(V)
+    }
+}
+
+impl Serialize for InstrumentSound {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut map = s.serialize_map(Some(1))?;
+        let key = if self.0.works_above_note_block() {
+            "up"
+        } else {
+            "down"
+        };
+        map.serialize_entry(key, &self.0)?;
+        map.end()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteBlockInstrument {
+    Harp,
+    Basedrum,
+    Snare,
+    Hat,
+    Bass,
+    Flute,
+    Bell,
+    Guitar,
+    Chime,
+    Xylophone,
+    IronXylophone,
+    CowBell,
+    Didgeridoo,
+    Bit,
+    Banjo,
+    Pling,
+    Trumpet,
+    TrumpetExposed,
+    TrumpetOxidized,
+    TrumpetWeathered,
+    Zombie,
+    Skeleton,
+    Creeper,
+    Dragon,
+    WitherSkeleton,
+    Piglin,
+    CustomHead,
+}
+
+impl NoteBlockInstrument {
+    pub const fn works_above_note_block(self) -> bool {
+        matches!(
+            self,
+            NoteBlockInstrument::Zombie
+                | NoteBlockInstrument::Skeleton
+                | NoteBlockInstrument::Creeper
+                | NoteBlockInstrument::Dragon
+                | NoteBlockInstrument::WitherSkeleton
+                | NoteBlockInstrument::Piglin
+                | NoteBlockInstrument::CustomHead
+        )
+    }
+
+    pub fn serialized_name(self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+}
+
+impl<'de> Deserialize<'de> for MapColor {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = <&str>::deserialize(d)?;
+        let hex = s
+            .strip_prefix('#')
+            .filter(|hex| hex.len() == 6)
+            .ok_or_else(|| de::Error::custom(format!("expected a `#rrggbb` colour, got `{s}`")))?;
+        let value = u32::from_str_radix(hex, 16)
+            .map_err(|_| de::Error::custom(format!("expected a `#rrggbb` colour, got `{s}`")))?;
+        Ok(MapColor::from_u32(value))
+    }
+}
+
+impl Serialize for MapColor {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b))
+    }
+}
+
+macro_rules! components {
+    ($($name:literal => $field:ident : $ty:ty),+ $(,)?) => {
+        #[derive(Debug, Clone, Default)]
+        pub struct Components {
+            $(pub $field: Option<$ty>,)+
+        }
+
+        impl Components {
+            pub fn overlay(&mut self, other: &Components) {
+                $(if other.$field.is_some() {
+                    self.$field = other.$field.clone();
+                })+
+            }
+
+            pub fn missing(&self) -> Option<&'static str> {
+                $(if self.$field.is_none() && !OPTIONAL_COMPONENTS.contains(&$name) {
+                    return Some($name);
+                })+
+                None
+            }
+        }
+
+        impl<'de> Deserialize<'de> for Components {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+
+                impl<'de> Visitor<'de> for V {
+                    type Value = Components;
+
+                    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                        f.write_str("a block definition component map")
+                    }
+
+                    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Components, A::Error> {
+                        let mut out = Components::default();
+                        while let Some(key) = map.next_key::<String>()? {
+                            match key.as_str() {
+                                $($name => {
+                                    if out.$field.is_some() {
+                                        return Err(de::Error::custom(
+                                            format!("duplicate component `{}`", $name)));
+                                    }
+                                    let value = map
+                                        .next_value_seed(PhantomData::<$ty>)
+                                        .map_err(|e| de::Error::custom(
+                                            format!("component `{}`: {e}", $name)))?;
+                                    out.$field = Some(value);
+                                })+
+                                unknown => {
+                                    return Err(de::Error::custom(
+                                        format!("unknown component `{unknown}`")));
+                                }
+                            }
+                        }
+                        Ok(out)
+                    }
+                }
+
+                d.deserialize_map(V)
+            }
+        }
+    };
+}
+
+components! {
+    "minecraft:light_emission" => light_emission: u8,
+    "minecraft:light_dampening" => light_dampening: u8,
+    "minecraft:friction" => friction: f32,
+    "minecraft:map_color" => map_color: MapColor,
+    "minecraft:collision_box" => collision_box: BoxList,
+    "minecraft:selection_box" => selection_box: BoxList,
+    "minecraft:destructible_by_explosion" => destructible_by_explosion: DestructibleByExplosion,
+    "minecraft:redstone_conductivity" => redstone_conductivity: RedstoneConductivity,
+    "minecraft:destructible_by_mining" => destructible_by_mining: DestructibleByMining,
+    "minecraft:movable" => movable: Movable,
+    "minecraft:instrument_sound" => instrument_sound: InstrumentSound,
+    "minecraft:replaceable" => replaceable: Replaceable,
+    "minecraft:flammable" => flammable: Flammable,
+    "minecraft:block_entity" => block_entity: BlockEntityDef,
+    "minecraft:redstone_producer" => redstone_producer: RedstoneProducer,
+    "minecraft:loot" => loot: ResourceLocationBuf,
+    "minecraft:placement_filter" => placement_filter: PlacementFilter,
+    "minecraft:support" => support: Support,
+    "mcrs:solid" => solid: bool,
+    "mcrs:experience_drop" => experience_drop: IntProvider,
+    "mcrs:use_shape_for_light_occlusion" => use_shape_for_light_occlusion: bool,
+    "mcrs:fluid_state" => fluid_state: FluidStateDef,
+    "mcrs:occlusion_shape" => occlusion_shape: BoxList,
+    "mcrs:emissive_rendering" => emissive_rendering: bool,
+    "mcrs:occlusion_shade" => occlusion_shade: f32,
+    "mcrs:block_sound_set" => block_sound_set: ResourceKeyBuf<BlockSoundSet>,
+}
+
+pub const OPTIONAL_COMPONENTS: &[&str] = &[
+    "mcrs:fluid_state",
+    "mcrs:experience_drop",
+    "minecraft:loot",
+    "minecraft:placement_filter",
+    "minecraft:support",
+    "mcrs:solid",
+    "minecraft:replaceable",
+    "minecraft:flammable",
+    "minecraft:block_entity",
+    "minecraft:redstone_producer",
+    "mcrs:block_sound_set",
+    "mcrs:occlusion_shade",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn property_values_keep_their_json_type() {
+        let values: Vec<PropertyValue> = serde_json::from_str(r#"["true", true, "3", 3]"#).unwrap();
+        assert_eq!(
+            values,
+            vec![
+                PropertyValue::Str("true".into()),
+                PropertyValue::Bool(true),
+                PropertyValue::Str("3".into()),
+                PropertyValue::Int(3),
+            ]
+        );
+    }
+
+    #[test]
+    fn property_values_round_trip() {
+        let json = r#"["north",true,3]"#;
+        let values: Vec<PropertyValue> = serde_json::from_str(json).unwrap();
+        assert_eq!(serde_json::to_string(&values).unwrap(), json);
+    }
+
+    #[test]
+    fn box_list_reads_all_three_shapes() {
+        let boxes: BoxList = serde_json::from_str("true").unwrap();
+        assert_eq!(boxes.0, vec![ModelBox::FULL_CUBE]);
+        let boxes: BoxList = serde_json::from_str("false").unwrap();
+        assert!(boxes.0.is_empty());
+        let boxes: BoxList =
+            serde_json::from_str(r#"{"origin":[-2,0,-2],"size":[4,10,4]}"#).unwrap();
+        assert_eq!(
+            boxes.0,
+            vec![ModelBox {
+                origin: [-2.0, 0.0, -2.0],
+                size: [4.0, 10.0, 4.0]
+            }]
+        );
+        let boxes: BoxList =
+            serde_json::from_str(r#"[{"origin":[-8,0,-8],"size":[16,16,16]}]"#).unwrap();
+        assert_eq!(boxes.0, vec![ModelBox::FULL_CUBE]);
+    }
+
+    #[test]
+    fn box_list_round_trips_as_an_array() {
+        let json = r#"[{"origin":[-8.0,0.0,-8.0],"size":[16.0,16.0,16.0]}]"#;
+        let boxes: BoxList = serde_json::from_str(json).unwrap();
+        assert_eq!(serde_json::to_string(&boxes).unwrap(), json);
+    }
+
+    #[test]
+    fn map_color_round_trips_as_hex() {
+        let color: MapColor = serde_json::from_str(r##""#4040ff""##).unwrap();
+        assert_eq!(
+            color,
+            MapColor {
+                r: 0x40,
+                g: 0x40,
+                b: 0xff
+            }
+        );
+        assert_eq!(serde_json::to_string(&color).unwrap(), r##""#4040ff""##);
+    }
+
+    #[test]
+    fn unknown_component_is_an_error_naming_it() {
+        let err = serde_json::from_str::<Components>(r#"{"mcrs:nonsense": 1}"#).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("unknown component `mcrs:nonsense`"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn properties_keep_declaration_order() {
+        let props: BlockProperties = serde_json::from_str(
+            r#"{"facing":["north","south"],"half":["top","bottom"],"waterlogged":[true,false]}"#,
+        )
+        .unwrap();
+        let names: Vec<&str> = props.0.iter().map(|p| &*p.name).collect();
+        assert_eq!(names, vec!["facing", "half", "waterlogged"]);
+        assert_eq!(props.state_count(), 8);
+    }
+}

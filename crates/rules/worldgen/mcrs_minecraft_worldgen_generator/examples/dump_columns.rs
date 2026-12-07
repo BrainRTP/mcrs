@@ -1,0 +1,79 @@
+#![expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "an example has no caller to return an error to"
+)]
+use mcrs_minecraft_chunk::palette::BlockPalette;
+use mcrs_minecraft_worldgen_generator::ColumnBiomes;
+use mcrs_minecraft_worldgen_generator::ColumnCaches;
+use mcrs_minecraft_worldgen_generator::generate_column;
+use mcrs_voxel::BlockPos;
+use mcrs_voxel::BlockStateId;
+use mcrs_voxel::LocalPos;
+use std::collections::BTreeMap;
+use std::io::Write;
+
+#[path = "../src/tests/support.rs"]
+#[expect(
+    dead_code,
+    reason = "the example compiles the shared test helpers whole and calls only the few it needs"
+)]
+mod support;
+
+use support::{build_settings_router, corpus};
+
+fn dump_section(blocks: &BlockPalette, ids: &mut Vec<u8>, legend: &mut BTreeMap<u32, String>) {
+    for y in 0..16 {
+        for z in 0..16 {
+            for x in 0..16 {
+                let id = blocks.get(LocalPos::from(BlockPos::new(x, y, z)));
+                ids.extend_from_slice(&u32::from(id.0).to_le_bytes());
+                legend.entry(u32::from(id.0)).or_insert_with(|| {
+                    corpus()
+                        .owner(
+                            BlockStateId::checked(id.0, corpus().state_count())
+                                .unwrap_or(BlockStateId::AIR),
+                        )
+                        .map_or_else(String::new, |block| block.identifier.to_string())
+                });
+            }
+        }
+    }
+}
+
+fn main() {
+    let prefix = std::env::args().nth(1).expect("output prefix");
+    let y_sections: Vec<i32> = (-4..20).collect();
+
+    let (ox, oz) = std::env::args().nth(2).map_or((0, 0), |s| {
+        let (a, b) = s.split_once(',').expect("cx,cz");
+        (a.parse::<i32>().unwrap(), b.parse::<i32>().unwrap())
+    });
+
+    for label in ["overworld", "beta"] {
+        let terrain = build_settings_router(label, 845);
+        let mut ids = Vec::new();
+        let mut legend = BTreeMap::new();
+        for i in 0..64i32 {
+            let results = generate_column(
+                ox + i % 8,
+                oz + i / 8,
+                &y_sections,
+                &terrain,
+                &ColumnBiomes::None,
+                &mut ColumnCaches::default(),
+            );
+            for (blocks, _) in results.iter().flatten() {
+                dump_section(blocks, &mut ids, &mut legend);
+            }
+        }
+        std::fs::write(format!("{prefix}.{label}.bin"), &ids).unwrap();
+        let mut f = std::fs::File::create(format!("{prefix}.{label}.legend")).unwrap();
+        for (id, name) in legend {
+            writeln!(f, "{id}\t{name}").unwrap();
+        }
+        eprintln!("{label}: {} positions", ids.len() / 4);
+    }
+}

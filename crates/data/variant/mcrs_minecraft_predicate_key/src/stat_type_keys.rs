@@ -1,0 +1,12 @@
+mcrs_minecraft_static_registry::static_registry! {
+    pub enum StatType;
+    Mined = "minecraft:mined",
+    Crafted = "minecraft:crafted",
+    Used = "minecraft:used",
+    Broken = "minecraft:broken",
+    PickedUp = "minecraft:picked_up",
+    Dropped = "minecraft:dropped",
+    Killed = "minecraft:killed",
+    KilledBy = "minecraft:killed_by",
+    Custom = "minecraft:custom",
+}

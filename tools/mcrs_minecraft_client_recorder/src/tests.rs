@@ -14,8 +14,8 @@ use mcrs_minecraft_protocol::Bounded;
 use mcrs_minecraft_protocol::CompressionThreshold;
 use mcrs_minecraft_protocol::Encode;
 use mcrs_minecraft_protocol::PacketDecoder;
+use mcrs_minecraft_protocol::PacketEncoder;
 use mcrs_minecraft_protocol::VarInt;
-use mcrs_minecraft_protocol::frame::encode_frame;
 use mcrs_minecraft_protocol::handshake::Intent;
 use mcrs_minecraft_protocol::packets::intent::serverbound::ServerboundHandshake;
 use mcrs_minecraft_protocol::packets::table::configuration_clientbound;
@@ -48,20 +48,15 @@ impl Peer {
             .encode(&mut packet)
             .unwrap();
         packet.extend_from_slice(body);
-        let mut frame = BytesMut::from(&packet[..]);
-        encode_frame(
-            &mut frame,
-            0,
-            CompressionThreshold(self.threshold),
-            &mut None,
-        )
-        .unwrap();
-        self.stream.write_all(&frame).unwrap();
+        let mut encoder = PacketEncoder::new();
+        encoder
+            .append_encoded(&packet, CompressionThreshold(self.threshold))
+            .unwrap();
+        self.stream.write_all(&encoder.take()).unwrap();
     }
 
     fn compress(&mut self) {
         self.threshold = 0;
-        self.decoder.set_compression(CompressionThreshold(0));
     }
 
     fn received(&mut self) -> Vec<(i32, Vec<u8>)> {
@@ -70,7 +65,11 @@ impl Peer {
             self.decoder.queue_bytes(BytesMut::from(&chunk[..read]));
         }
         let mut packets = Vec::new();
-        while let Some(frame) = self.decoder.try_next_packet().unwrap() {
+        while let Some(frame) = self
+            .decoder
+            .try_next_packet(CompressionThreshold(self.threshold))
+            .unwrap()
+        {
             packets.push((frame.id, frame.body.to_vec()));
         }
         packets
@@ -167,7 +166,7 @@ fn join(client: &mut Peer, server: &mut Peer, connection: &mut Connection, names
 
 #[test]
 fn a_clientbound_change_applies_at_the_answer_to_the_probe_after_it() {
-    let names = Names::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
+    let names = Names::load(Path::new(env!("MCRS_WORKSPACE_ROOT"))).unwrap();
     let (mut client, proxy_client) = pair();
     let (mut server, proxy_server) = pair();
     let mut connection = Connection::new(proxy_client, proxy_server, &[], None).unwrap();
@@ -284,7 +283,7 @@ fn a_delayed_item_waits_half_its_round_trip_and_never_passes_an_earlier_one() {
 
 #[test]
 fn each_entity_data_entry_is_one_event_until_a_value_without_a_known_length() {
-    let names = Names::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
+    let names = Names::load(Path::new(env!("MCRS_WORKSPACE_ROOT"))).unwrap();
     let packed_position: i64 = (2 << 38) | 100;
     let mut body = vec![42, 0, 0, 0x82, 6, 20, 5, 14, 11, 1];
     body.extend_from_slice(&packed_position.to_be_bytes());

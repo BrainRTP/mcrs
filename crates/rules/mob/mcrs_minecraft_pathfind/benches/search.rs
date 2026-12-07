@@ -1,0 +1,120 @@
+use criterion::Criterion;
+use glam::DVec3;
+use mcrs_minecraft_collision_shape::PathType;
+use mcrs_minecraft_pathfind::{
+    GroundEvaluator, MalusTable, Path, PathSearch, SearchLimits, SearchRegion, SearchScratch,
+};
+use mcrs_minecraft_physics_fixtures::TestWorld;
+use mcrs_voxel::BlockPos;
+use std::hint::black_box;
+
+#[path = "../tests/it/mob.rs"]
+mod mob;
+#[path = "../tests/it/special.rs"]
+mod special;
+
+use special::Special;
+
+fn bench_search(criterion: &mut Criterion) -> Option<()> {
+    struct Scenario {
+        name: &'static str,
+        radius: i32,
+        start_x: i32,
+        target: BlockPos,
+        floor: PathType,
+        limits: SearchLimits,
+        expected_pops: Option<usize>,
+    }
+    let special = Special::new()?;
+    for scenario in [
+        Scenario {
+            name: "pops_560",
+            radius: 40,
+            start_x: 0,
+            target: BlockPos::new(0, 65, 0),
+            floor: PathType::Blocked,
+            limits: SearchLimits {
+                length: 64.0,
+                budget: 561,
+            },
+            expected_pops: Some(560),
+        },
+        Scenario {
+            name: "pops_1508",
+            radius: 40,
+            start_x: 0,
+            target: BlockPos::new(0, 65, 0),
+            floor: PathType::Blocked,
+            limits: SearchLimits {
+                length: 64.0,
+                budget: 1509,
+            },
+            expected_pops: Some(1508),
+        },
+        Scenario {
+            name: "synthetic_magma_edge_to_centre",
+            radius: 8,
+            start_x: 8,
+            target: BlockPos::new(0, 1, 0),
+            floor: PathType::Fire,
+            limits: SearchLimits {
+                length: 35.0,
+                budget: 560,
+            },
+            expected_pops: None,
+        },
+    ] {
+        let mut world = TestWorld::new();
+        world.fill(
+            BlockPos::new(-scenario.radius, 0, -scenario.radius),
+            BlockPos::new(scenario.radius, 0, scenario.radius),
+            special.id(scenario.floor)?,
+        );
+        world.build_masks(&special.tables.collision);
+        let position = DVec3::new(f64::from(scenario.start_x) + 0.5, 1.0, 0.5);
+        let mut inputs = mob::mob(position);
+        inputs.on_ground = true;
+        inputs.path.malus = MalusTable::new([(PathType::Lava, 8.0)]);
+        let region = SearchRegion::new(
+            inputs.path.block_position,
+            scenario.limits.length,
+            -64..=319,
+        );
+        let mut scratch = SearchScratch::default();
+        let mut path = Path::default();
+        let mut run = || {
+            let mut evaluator = GroundEvaluator::new(
+                &world,
+                &special.tables,
+                &special.types,
+                &inputs,
+                &region,
+                &mut scratch,
+            )?;
+            let mut search =
+                PathSearch::new(&mut evaluator, &[scenario.target], 0, scenario.limits)?;
+            search.advance(usize::MAX);
+            search.write_path(&mut path)?;
+            black_box(&path);
+            Some(search.popped())
+        };
+        let popped = run()?;
+        if let Some(expected) = scenario.expected_pops {
+            assert_eq!(
+                popped, expected,
+                "the workload must pop the named number of nodes"
+            );
+        }
+        eprintln!("{}: {popped} pops", scenario.name);
+        criterion.bench_function(scenario.name, |bench| bench.iter(&mut run));
+    }
+    Some(())
+}
+
+fn main() -> Result<(), &'static str> {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_search(&mut criterion)
+        .ok_or("every benchmark scenario must build a search and a path")?;
+    criterion.final_summary();
+    Ok(())
+}

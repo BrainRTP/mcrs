@@ -1,0 +1,145 @@
+use mcrs_minecraft_resource::ResourceLocationBuf;
+use serde::{Deserialize, Serialize};
+
+use mcrs_minecraft_block_predicate::block_state::BlockState;
+use mcrs_minecraft_noise::proto::HashableF64;
+use mcrs_minecraft_registries::{KeySet, dispatch};
+use mcrs_minecraft_value_provider::VerticalAnchor;
+use mcrs_minecraft_worldgen_density_function::DensityFunctionHolder;
+
+#[derive(Hash, Eq, PartialEq, Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+#[cfg_attr(feature = "bevy", derive(bevy_asset::Asset, bevy_reflect::TypePath))]
+pub enum MaterialRuleHolder {
+    Reference(ResourceLocationBuf),
+    Owned(Box<MaterialRule>),
+}
+
+impl mcrs_minecraft_resource::RegistryValue for MaterialRuleHolder {
+    type Registry = crate::registry_keys::MaterialRule;
+}
+
+#[derive(Hash, Eq, PartialEq, Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+#[cfg_attr(feature = "bevy", derive(bevy_asset::Asset, bevy_reflect::TypePath))]
+pub enum MaterialConditionHolder {
+    Reference(ResourceLocationBuf),
+    Owned(Box<MaterialCondition>),
+}
+
+impl mcrs_minecraft_resource::RegistryValue for MaterialConditionHolder {
+    type Registry = crate::registry_keys::MaterialConditionHolder;
+}
+
+#[dispatch(registry = crate::material_rule_type_keys::MaterialRuleType)]
+#[derive(Hash, Eq, PartialEq, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "boxing the vein would add a pointer to every block rule"
+)]
+pub enum MaterialRule {
+    Block {
+        result_state: BlockState,
+    },
+    Sequence {
+        sequence: Vec<MaterialRuleHolder>,
+    },
+    Condition {
+        if_true: MaterialConditionHolder,
+        then_run: MaterialRuleHolder,
+    },
+    Bandlands,
+    OreVein {
+        ore_block: BlockState,
+        raw_ore_block: BlockState,
+        filler_block: BlockState,
+        raw_ore_chance: HashableF64,
+        density: DensityFunctionHolder,
+        richness: DensityFunctionHolder,
+        filler_gap: DensityFunctionHolder,
+    },
+}
+
+#[dispatch(registry = crate::material_condition_type_keys::MaterialConditionType)]
+#[derive(Hash, Eq, PartialEq, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub enum MaterialCondition {
+    Biome {
+        biome_is: KeySet<mcrs_minecraft_worldgen_key::registry_keys::Biome>,
+    },
+    NoiseThreshold {
+        noise: ResourceLocationBuf,
+        min_threshold: HashableF64,
+        max_threshold: HashableF64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_3d: bool,
+    },
+    VerticalGradient {
+        random_name: ResourceLocationBuf,
+        true_at_and_below: VerticalAnchor,
+        false_at_and_above: VerticalAnchor,
+    },
+    YAbove {
+        anchor: VerticalAnchor,
+        surface_depth_multiplier: i32,
+        add_stone_depth: bool,
+    },
+    Water {
+        offset: i32,
+        surface_depth_multiplier: i32,
+        add_stone_depth: bool,
+    },
+    Temperature,
+    Steep,
+    Not {
+        invert: MaterialConditionHolder,
+    },
+    Hole,
+    AbovePreliminarySurface,
+    StoneDepth {
+        offset: i32,
+        add_surface_depth: bool,
+        secondary_depth_range: i32,
+        surface_type: CaveSurface,
+    },
+}
+
+#[derive(Hash, Eq, PartialEq, Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaveSurface {
+    Ceiling,
+    Floor,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcrs_minecraft_worldgen_fixtures::round_trips;
+
+    #[test]
+    fn every_shipped_material_rule_and_condition_round_trips() {
+        assert_eq!(round_trips::<MaterialRuleHolder>("material_rule"), 44);
+        assert_eq!(
+            round_trips::<MaterialConditionHolder>("material_condition"),
+            8
+        );
+    }
+
+    #[test]
+    fn the_unshipped_shapes_round_trip() {
+        let stated = r#"{"type":"minecraft:block","result_state":{"id":"minecraft:snow","properties":{"layers":"1"}}}"#;
+        {
+            let rule: MaterialRule = serde_json::from_str(stated).unwrap();
+            assert_eq!(serde_json::to_string(&rule).unwrap(), stated);
+
+            for json in [
+                r##"{"type":"minecraft:biome","biome_is":"#minecraft:is_overworld"}"##,
+                r#"{"type":"minecraft:biome","biome_is":["minecraft:badlands","minecraft:eroded_badlands"]}"#,
+            ] {
+                let condition: MaterialCondition = serde_json::from_str(json).unwrap();
+                assert_eq!(serde_json::to_string(&condition).unwrap(), json);
+            }
+        };
+    }
+}

@@ -1,12 +1,12 @@
 use bevy_app::App;
 use bevy_state::state::State;
 use mcrs_minecraft_assets::AppState;
-use mcrs_minecraft_dimension::Dimension;
-use mcrs_minecraft_engine::drain_dim_spawn_queue;
+use mcrs_minecraft_dimension_key::registry_keys::Dimension;
 use mcrs_minecraft_engine_host::DimCells;
+use mcrs_minecraft_engine_server::drain_dim_spawn_queue;
 use mcrs_minecraft_engine_shared::DimensionGenerators;
 use mcrs_minecraft_engine_world::world::dimension_list::DimensionList;
-use mcrs_minecraft_game_registries::worldgen::chunk_generator::ChunkGenerator;
+use mcrs_minecraft_game_registries::chunk_generator::ChunkGenerator;
 use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocationBuf};
 use mcrs_minecraft_server::MinecraftServerPlugins;
 use mcrs_minecraft_vanilla_worldgen::DimensionPlans;
@@ -108,11 +108,9 @@ fn every_noise_dimension_reaches_its_sub_app_with_a_router() {
             .biome
             .as_ref()
             .unwrap_or_else(|| panic!("{dimension} reached its sub-app with no biome source"));
-        let expected_source = sources
-            .iter()
-            .find(|(key, _)| *key == dimension)
-            .map(|(_, source)| source)
-            .unwrap_or_else(|| panic!("{dimension} has no noise generator in the list"));
+        let Some((_, expected_source)) = sources.iter().find(|(key, _)| *key == dimension) else {
+            panic!("{dimension} has no noise generator in the list");
+        };
         assert!(
             **held == *expected_source,
             "{dimension} was given another dimension's biome source"

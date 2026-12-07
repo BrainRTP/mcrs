@@ -1,0 +1,39 @@
+[package]
+name = "mcrs_minecraft_registry_catalog"
+description = "The STATIC_REGISTRIES table: the entry locations of every static registry"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+mcrs_minecraft_resource.workspace = true
+mcrs_minecraft_attribute_key.workspace = true
+mcrs_minecraft_block_key.workspace = true
+mcrs_minecraft_chunk_key.workspace = true
+mcrs_minecraft_dimension_key.workspace = true
+mcrs_minecraft_enchantment_key.workspace = true
+mcrs_minecraft_entity_data_key.workspace = true
+mcrs_minecraft_entity_type_key.workspace = true
+mcrs_minecraft_environment_key.workspace = true
+mcrs_minecraft_game_rule_key.workspace = true
+mcrs_minecraft_item_component.workspace = true
+mcrs_minecraft_item_component_key.workspace = true
+mcrs_minecraft_item_key.workspace = true
+mcrs_minecraft_keys.workspace = true
+mcrs_minecraft_loot.workspace = true
+mcrs_minecraft_map_decoration.workspace = true
+mcrs_minecraft_menu_key.workspace = true
+mcrs_minecraft_mob_effect_key.workspace = true
+mcrs_minecraft_particle_key.workspace = true
+mcrs_minecraft_potion.workspace = true
+mcrs_minecraft_predicate_key.workspace = true
+mcrs_minecraft_recipe_key.workspace = true
+mcrs_minecraft_sound_key.workspace = true
+mcrs_minecraft_value_provider_key.workspace = true
+mcrs_minecraft_worldgen_key.workspace = true

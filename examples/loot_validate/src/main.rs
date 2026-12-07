@@ -4,13 +4,15 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Context;
-use mcrs_minecraft_block::block_keys::Block;
 use mcrs_minecraft_block::definition::{self, BlockDefinitions, CORPUS_DIRECTORY};
+use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_datapack::{DirectoryPacks, Level, PackDiagnostic, PackSource};
-use mcrs_minecraft_game_registries::registry_load::load_registries;
+use mcrs_minecraft_game_registries::packs::{DATAPACK_REPORT, REGISTRY_REPORT, Reports};
+use mcrs_minecraft_game_registries::registries::declarations;
 use mcrs_minecraft_item_table::ItemTable;
-use mcrs_minecraft_loot_table::{LootIssue, LootTables};
-use mcrs_minecraft_registries::{Diagnostic, RegistryAdditions};
+use mcrs_minecraft_loot_table::{LootIssue, LootTables, add_loot_tables};
+use mcrs_minecraft_registries::{Diagnostic, RegistriesBuilder};
+use mcrs_minecraft_registry_load::{Loaded, RegistryAdditions, load_packs};
 
 const USAGE: &str = "usage: mcrs_minecraft_loot_validate \
                      <data pack directory> <vanilla directory> <assets directory>";
@@ -67,7 +69,21 @@ fn run() -> anyhow::Result<Findings> {
         .cloned()
         .context("the data pack has no name")?;
     let pack_id = format!("file/{name}");
-    let (registries, diagnostics) = load_registries(&packs, RegistryAdditions::default())?;
+    let mut additions = RegistryAdditions::default();
+    add_loot_tables(&mut additions);
+    let extra = std::mem::take(&mut additions.declarations);
+    let reports = Reports {
+        datapack: &packs.read(DATAPACK_REPORT)?,
+        registries: &packs.read(REGISTRY_REPORT)?,
+    };
+    let declarations = declarations(reports, extra)?;
+    let builder =
+        RegistriesBuilder::new(declarations).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let Loaded {
+        registries,
+        diagnostics,
+        ..
+    } = load_packs(&packs, builder, additions)?;
     let mut reported = Vec::new();
     for diagnostic in diagnostics {
         if let Diagnostic::Pack(
@@ -85,7 +101,7 @@ fn run() -> anyhow::Result<Findings> {
         }
     }
     let blocks = block_definitions(&assets)?;
-    let (_, issues) = LootTables::bake(&blocks, &registries, &ItemTable::leak(Vec::new()));
+    let (_, issues) = LootTables::bake(&blocks, &registries, &ItemTable::leak(Vec::new()))?;
     Ok(Findings {
         diagnostics: reported,
         issues,

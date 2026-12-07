@@ -1,0 +1,498 @@
+use crate::feature_compile::{compile_generator, compile_nested, compile_placed};
+use crate::features::FeatureTables;
+use crate::generator::{Generator, Nested, Run, RunScratch};
+use crate::resolver::{Compiled, Resolver, block_tag};
+use crate::trees::build_tree_tables;
+use fixedbitset::FixedBitSet;
+use mcrs_minecraft_block::definition::BlockDefinitions;
+use mcrs_minecraft_block_predicate::provider::Holder;
+use mcrs_minecraft_chunk::VoxelId;
+use mcrs_minecraft_registries::Registries;
+use mcrs_minecraft_worldgen_feature::compile::{FeatureCompileError, LoadedFeatures};
+use mcrs_minecraft_worldgen_feature::placement::DecorationStep;
+use mcrs_minecraft_worldgen_feature::placer::{Modifier, WorldStates};
+use mcrs_minecraft_worldgen_feature::pool::LiquidSettings;
+use mcrs_minecraft_worldgen_feature::proto::{ProcessorList, processor_list};
+use mcrs_minecraft_worldgen_feature::template::{FrozenTemplate, TemplateManifest};
+use mcrs_minecraft_worldgen_feature_place::template::{ChainKind, CompiledChain, compile_chain};
+use mcrs_minecraft_worldgen_feature_place::terrain_skin::BiomeClimate;
+use mcrs_minecraft_worldgen_feature_place::tree::TreeTables;
+use mcrs_minecraft_worldgen_structure::frozen::{
+    ElementId, FrozenElement, FrozenStructure, FrozenStructures, StructureId, StructureKind,
+};
+use mcrs_minecraft_worldgen_structure_place::buried_treasure::BuriedTreasureBlocks;
+use mcrs_minecraft_worldgen_structure_place::end_city::EndCityChains;
+use mcrs_minecraft_worldgen_structure_place::fortress::FortressBlocks;
+use mcrs_minecraft_worldgen_structure_place::jungle_temple::JungleTempleBlocks;
+use mcrs_minecraft_worldgen_structure_place::mineshaft::MineshaftBlocks;
+use mcrs_minecraft_worldgen_structure_place::nether_fossil::NetherFossilBlocks;
+use mcrs_minecraft_worldgen_structure_place::ocean_monument::OceanMonumentBlocks;
+use mcrs_minecraft_worldgen_structure_place::portal::RuinedPortalBlocks;
+use mcrs_minecraft_worldgen_structure_place::scattered::{DesertPyramidBlocks, SwampHutBlocks};
+use mcrs_minecraft_worldgen_structure_place::stronghold::StrongholdBlocks;
+use mcrs_minecraft_worldgen_structure_place::template::OceanRuinBlocks;
+use mcrs_minecraft_worldgen_structure_place::template_piece::{
+    IglooBlocks, ignore_structure_and_air,
+};
+use mcrs_minecraft_worldgen_structure_place::woodland_mansion::WoodlandMansionBlocks;
+use mcrs_voxel::BlockPos;
+use std::ops::Range;
+use std::sync::Arc;
+
+pub enum CompiledElement {
+    Single {
+        template: Arc<FrozenTemplate>,
+        manifest: Arc<TemplateManifest>,
+        chain: Option<Arc<CompiledChain>>,
+        liquid: Option<LiquidSettings>,
+    },
+    List(Vec<ElementId>),
+    Feature(Nested),
+    Empty,
+}
+
+#[derive(Clone)]
+pub enum CompiledStructure {
+    DesertPyramid(Box<DesertPyramidBlocks>),
+    JungleTemple(Box<JungleTempleBlocks>),
+    SwampHut(Box<SwampHutBlocks>),
+    BuriedTreasure(Box<BuriedTreasureBlocks>),
+    Fortress(Box<FortressBlocks>),
+    Shipwreck(CompiledChain),
+    OceanRuin(Box<OceanRuinBlocks>),
+    RuinedPortal(Box<RuinedPortalBlocks>),
+    OceanMonument(Box<OceanMonumentBlocks>),
+    Mineshaft(Box<MineshaftBlocks>),
+    Igloo(Box<IglooBlocks>),
+    NetherFossil(Box<NetherFossilBlocks>),
+    Stronghold(Box<StrongholdBlocks>),
+    EndCity(EndCityChains),
+    WoodlandMansion(Box<WoodlandMansionBlocks>),
+}
+
+pub struct FeatureProgram {
+    features: Vec<Vec<Nested>>,
+    per_biome: Vec<Vec<FixedBitSet>>,
+    token: Vec<Vec<usize>>,
+    carried: Vec<FixedBitSet>,
+    biome_slot: [Option<u16>; 256],
+    trees: Arc<TreeTables>,
+    moss_patch: Option<Box<Generator>>,
+    elements: Vec<CompiledElement>,
+    structures: Vec<Option<CompiledStructure>>,
+    rungs: Arc<[Range<usize>]>,
+    pub climate: Arc<[BiomeClimate]>,
+}
+
+const DECORATION_STEPS: usize = DecorationStep::TopLayerModification as usize + 1;
+
+const RUNG_STARTS: [usize; 3] = [6, 9, 10];
+
+fn rungs_of(steps: &[Vec<Nested>], structures: &[FrozenStructure]) -> Arc<[Range<usize>]> {
+    let bounds = std::iter::once(0)
+        .chain(RUNG_STARTS)
+        .chain(std::iter::once(steps.len()))
+        .filter(|bound| *bound <= steps.len());
+    let mut cuts: Vec<usize> = bounds.collect();
+    cuts.dedup();
+    cuts.windows(2)
+        .map(|pair| pair[0]..pair[1])
+        .filter(|rung| {
+            steps[rung.clone()].iter().any(|step| !step.is_empty())
+                || structures.iter().any(|s| rung.contains(&(s.step as usize)))
+        })
+        .collect()
+}
+
+fn compile_steps(
+    tables: &FeatureTables,
+    trees: &Arc<TreeTables>,
+    resolver: &Resolver<'_>,
+    world: &WorldStates,
+    corpus: &LoadedFeatures,
+) -> Compiled<Vec<Vec<Nested>>> {
+    let mut steps = Vec::with_capacity(tables.features.steps.len());
+
+    for (step, features) in tables.features.steps.iter().enumerate() {
+        let mut compiled = Vec::with_capacity(features.len());
+        for (index, feature) in features.iter().enumerate() {
+            let name = feature.id.as_ref().map_or_else(
+                || format!("step {step} index {index}"),
+                std::string::ToString::to_string,
+            );
+            match compile_placed(&feature.placed, trees, resolver, world, corpus) {
+                Ok(nested) => compiled.push(nested),
+                Err(error) if error.is_unsupported() => {
+                    tracing::warn!(feature = %name, %error, "the feature places nothing");
+                    compiled.push(Nested {
+                        placement: Vec::new(),
+                        generator: None,
+                    });
+                }
+                Err(error) => return Err(error.within(name)),
+            }
+        }
+        steps.push(compiled);
+    }
+    Ok(steps)
+}
+
+impl FeatureProgram {
+    pub fn build(
+        tables: &FeatureTables,
+        corpus: &LoadedFeatures,
+        blocks: &BlockDefinitions,
+        registries: &Registries,
+        world_seed: i64,
+        structures: Option<&FrozenStructures>,
+        world: &WorldStates,
+    ) -> Result<Self, FeatureCompileError> {
+        let biomes = registries
+            .registry::<mcrs_minecraft_biome_file::BiomeFile>()
+            .ok_or_else(|| {
+                FeatureCompileError::UnknownBiome("the biomes are not loaded".to_owned())
+            })?;
+        let climate: Vec<BiomeClimate> = biomes
+            .iter()
+            .map(|(_, name, _)| {
+                tables
+                    .climate
+                    .get(name)
+                    .copied()
+                    .ok_or_else(|| FeatureCompileError::UnknownBiome(name.to_string()))
+            })
+            .collect::<Result<_, _>>()?;
+        let resolver = Resolver::new(
+            blocks,
+            registries,
+            world_seed,
+            &climate,
+            &corpus.block_state_providers,
+        )?;
+        let trees =
+            Arc::new(build_tree_tables(&resolver, world).map_err(|e| e.within("tree tables"))?);
+        let mut steps = compile_steps(tables, &trees, &resolver, world, corpus)?;
+        steps.resize_with(steps.len().max(DECORATION_STEPS), Vec::new);
+
+        let mut biome_slot = [None; 256];
+        for (slot, id) in tables.biome_order.iter().enumerate() {
+            if let Some(id) = biomes.by_name(id)
+                && let Ok(byte) = id.narrow::<u8>()
+            {
+                biome_slot[usize::from(byte)] = Some(slot as u16);
+            }
+        }
+
+        let tokens = tables.features.token.iter().flatten().count();
+        let carried: Vec<FixedBitSet> = tables
+            .features
+            .per_biome
+            .iter()
+            .map(|per_step| {
+                let mut bits = FixedBitSet::with_capacity(tokens);
+                for (step, present) in per_step.iter().enumerate() {
+                    bits.extend(
+                        present
+                            .ones()
+                            .map(|index| tables.features.token[step][index]),
+                    );
+                }
+                bits
+            })
+            .collect();
+
+        let moss_id = mcrs_minecraft_worldgen_feature::feature_keys::PALE_MOSS_PATCH
+            .location()
+            .to_buf();
+        let moss_patch = corpus
+            .features
+            .get(&moss_id)
+            .map(|feature| {
+                compile_generator(feature, &trees, &resolver, world, corpus)
+                    .map(Box::new)
+                    .map_err(|e| e.within(&moss_id))
+            })
+            .transpose()?;
+
+        let elements = match structures {
+            Some(frozen) => compile_elements(frozen, &trees, &resolver, world, corpus)?,
+            None => Vec::new(),
+        };
+        let compiled_structures = match structures {
+            Some(frozen) => compile_structures(frozen, &resolver, world)?,
+            None => Vec::new(),
+        };
+
+        Ok(FeatureProgram {
+            rungs: rungs_of(
+                &steps,
+                structures.map_or(&[][..], |f| f.structures.as_slice()),
+            ),
+            features: steps,
+            per_biome: tables.features.per_biome.clone(),
+            token: tables.features.token.clone(),
+            carried,
+            biome_slot,
+            moss_patch,
+            elements,
+            structures: compiled_structures,
+            trees,
+            climate: Arc::from(climate),
+        })
+    }
+
+    pub fn element(&self, id: ElementId) -> &CompiledElement {
+        &self.elements[id.0 as usize]
+    }
+
+    pub fn structure(&self, id: StructureId) -> Option<&CompiledStructure> {
+        self.structures[usize::from(id.0)].as_ref()
+    }
+
+    pub fn chain(&self, step: usize, index: usize) -> &[Modifier] {
+        &self.features[step][index].placement
+    }
+
+    #[must_use]
+    pub fn rung_steps(&self, rung: usize) -> Option<Range<usize>> {
+        self.rungs.get(rung).cloned()
+    }
+
+    #[must_use]
+    pub fn rung_count(&self) -> usize {
+        self.rungs.len()
+    }
+
+    pub fn slot_of(&self, palette_biome: u16) -> Option<usize> {
+        let byte = u8::try_from(palette_biome).ok()?;
+        self.biome_slot[usize::from(byte)].map(usize::from)
+    }
+
+    pub fn carries(&self, palette_biome: u16, step: usize, index: usize) -> bool {
+        self.slot_of(palette_biome).is_some_and(|slot| {
+            self.token
+                .get(step)
+                .and_then(|row| row.get(index))
+                .is_some_and(|token| self.carried[slot].contains(*token))
+        })
+    }
+
+    pub fn present(&self, slots: &[usize]) -> Vec<FixedBitSet> {
+        self.features
+            .iter()
+            .enumerate()
+            .map(|(step, features)| {
+                let mut wanted = FixedBitSet::with_capacity(features.len());
+                for &slot in slots {
+                    if let Some(bits) = self.per_biome[slot].get(step) {
+                        wanted.union_with(bits);
+                    }
+                }
+                wanted
+            })
+            .collect()
+    }
+
+    pub fn run(&self, scratch: RunScratch) -> Run<'_> {
+        Run {
+            spawns: Vec::new(),
+            moss_patch: self.moss_patch.as_deref(),
+            scratch,
+        }
+    }
+
+    pub fn generator_at(&self, step: usize, index: usize) -> Option<&Generator> {
+        self.features.get(step)?.get(index)?.generator.as_ref()
+    }
+
+    pub fn would_survive(
+        &self,
+        world: &WorldStates,
+        state: VoxelId,
+        p: BlockPos,
+        get: impl Fn(BlockPos) -> VoxelId,
+    ) -> bool {
+        world
+            .block_of(state)
+            .and_then(|block| self.trees.survive.get(&block))
+            .is_none_or(|rule| rule.test(state, p, get))
+    }
+}
+
+fn compile_elements(
+    frozen: &FrozenStructures,
+    trees: &Arc<TreeTables>,
+    resolver: &Resolver<'_>,
+    world: &WorldStates,
+    corpus: &LoadedFeatures,
+) -> Compiled<Vec<CompiledElement>> {
+    type ChainEntry<'a> = ((&'a Holder<ProcessorList>, ChainKind), Arc<CompiledChain>);
+    let mut chains: Vec<ChainEntry<'_>> = Vec::new();
+    frozen
+        .elements
+        .iter()
+        .enumerate()
+        .map(|(index, element)| {
+            let within =
+                |error: FeatureCompileError| error.within(format!("template pool element {index}"));
+            Ok(match element {
+                FrozenElement::Single {
+                    template,
+                    legacy,
+                    processors,
+                    projection,
+                    liquid_settings,
+                } => {
+                    let kind = ChainKind::Piece {
+                        projection: *projection,
+                        legacy: *legacy,
+                    };
+                    let key = (processors, kind);
+                    let chain = if let Some((_, chain)) = chains.iter().find(|(k, _)| *k == key) {
+                        Some(Arc::clone(chain))
+                    } else {
+                        let list = match processors {
+                            Holder::Reference(id) => {
+                                corpus.processor_lists.get(id).ok_or_else(|| {
+                                    within(FeatureCompileError::UnknownProcessorList(id.clone()))
+                                })?
+                            }
+                            Holder::Inline(list) => list,
+                        };
+                        match compile_chain(
+                            processor_list(list),
+                            kind,
+                            resolver,
+                            resolver.world_seed,
+                        ) {
+                            Ok(chain) => {
+                                let chain = Arc::new(chain);
+                                chains.push((key, Arc::clone(&chain)));
+                                Some(chain)
+                            }
+                            Err(error) if error.is_unsupported() => {
+                                tracing::warn!(
+                                    element = index,
+                                    %error,
+                                    "the pool element places nothing"
+                                );
+                                None
+                            }
+                            Err(error) => return Err(within(error)),
+                        }
+                    };
+                    CompiledElement::Single {
+                        template: Arc::clone(&frozen.templates[template.0 as usize]),
+                        manifest: Arc::clone(&frozen.manifests[template.0 as usize]),
+                        chain,
+                        liquid: *liquid_settings,
+                    }
+                }
+                FrozenElement::List { elements, .. } => CompiledElement::List(elements.clone()),
+                FrozenElement::Feature { feature, .. } => CompiledElement::Feature(
+                    compile_nested(feature, trees, resolver, world, corpus).map_err(within)?,
+                ),
+                FrozenElement::Empty => CompiledElement::Empty,
+            })
+        })
+        .collect()
+}
+
+fn compile_structures(
+    frozen: &FrozenStructures,
+    resolver: &Resolver<'_>,
+    world: &WorldStates,
+) -> Compiled<Vec<Option<CompiledStructure>>> {
+    frozen
+        .structures
+        .iter()
+        .map(|structure| {
+            Ok(match &structure.kind {
+                StructureKind::DesertPyramid => Some(CompiledStructure::DesertPyramid(Box::new(
+                    DesertPyramidBlocks::compile(resolver, world, resolver.world_seed)
+                        .map_err(|error| error.within(&structure.id))?,
+                ))),
+                StructureKind::JungleTemple => Some(CompiledStructure::JungleTemple(Box::new(
+                    JungleTempleBlocks::compile(resolver, world)
+                        .map_err(|error| error.within(&structure.id))?,
+                ))),
+                StructureKind::SwampHut => Some(CompiledStructure::SwampHut(Box::new(
+                    SwampHutBlocks::compile(resolver, world)
+                        .map_err(|error| error.within(&structure.id))?,
+                ))),
+                StructureKind::BuriedTreasure => Some(CompiledStructure::BuriedTreasure(Box::new(
+                    BuriedTreasureBlocks::compile(resolver, world)
+                        .map_err(|error| error.within(&structure.id))?,
+                ))),
+                StructureKind::Fortress => Some(CompiledStructure::Fortress(Box::new(
+                    FortressBlocks::compile(resolver, world)
+                        .map_err(|error| error.within(&structure.id))?,
+                ))),
+                StructureKind::Shipwreck { .. } => Some(CompiledStructure::Shipwreck(
+                    ignore_structure_and_air(resolver)
+                        .map_err(|error| error.within(&structure.id))?,
+                )),
+                StructureKind::OceanRuin(config) => Some(CompiledStructure::OceanRuin(Box::new(
+                    OceanRuinBlocks::compile(resolver, config.biome_temp, resolver.world_seed)
+                        .map_err(|error| error.within(&structure.id))?,
+                ))),
+                StructureKind::RuinedPortal { setups, .. } => {
+                    let features_cannot_replace = block_tag(
+                        mcrs_minecraft_block_key::block_tag_keys::FEATURES_CANNOT_REPLACE,
+                    );
+                    Some(CompiledStructure::RuinedPortal(Box::new(
+                        RuinedPortalBlocks::compile(
+                            setups,
+                            resolver,
+                            &features_cannot_replace,
+                            resolver.world_seed,
+                        )
+                        .map_err(|error| error.within(&structure.id))?,
+                    )))
+                }
+                StructureKind::OceanMonument { .. } => {
+                    Some(CompiledStructure::OceanMonument(Box::new(
+                        OceanMonumentBlocks::compile(resolver, world)
+                            .map_err(|error| error.within(&structure.id))?,
+                    )))
+                }
+                StructureKind::Mineshaft {
+                    mineshaft_type,
+                    blocking,
+                } => Some(CompiledStructure::Mineshaft(Box::new(
+                    MineshaftBlocks::compile(
+                        resolver,
+                        world,
+                        *mineshaft_type,
+                        Arc::clone(blocking),
+                    )
+                    .map_err(|error| error.within(&structure.id))?,
+                ))),
+                StructureKind::Igloo => Some(CompiledStructure::Igloo(Box::new(
+                    IglooBlocks::compile(resolver).map_err(|error| error.within(&structure.id))?,
+                ))),
+                StructureKind::NetherFossil { .. } => {
+                    Some(CompiledStructure::NetherFossil(Box::new(
+                        NetherFossilBlocks::compile(resolver, resolver.world_seed)
+                            .map_err(|error| error.within(&structure.id))?,
+                    )))
+                }
+                StructureKind::Stronghold => Some(CompiledStructure::Stronghold(Box::new(
+                    StrongholdBlocks::compile(resolver, world)
+                        .map_err(|error| error.within(&structure.id))?,
+                ))),
+                StructureKind::EndCity => Some(CompiledStructure::EndCity(
+                    EndCityChains::compile(resolver)
+                        .map_err(|error| error.within(&structure.id))?,
+                )),
+                StructureKind::WoodlandMansion => {
+                    Some(CompiledStructure::WoodlandMansion(Box::new(
+                        WoodlandMansionBlocks::compile(resolver)
+                            .map_err(|error| error.within(&structure.id))?,
+                    )))
+                }
+                StructureKind::Jigsaw { .. } => None,
+            })
+        })
+        .collect()
+}

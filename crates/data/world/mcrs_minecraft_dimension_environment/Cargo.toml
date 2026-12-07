@@ -1,0 +1,38 @@
+[package]
+name = "mcrs_minecraft_dimension_environment"
+description = "Dimension types and the environment attribute layers of a dimension"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+mcrs_minecraft_resource.workspace = true
+mcrs_minecraft_resource_id.workspace = true
+mcrs_minecraft_registries.workspace = true
+mcrs_minecraft_value_provider.workspace = true
+mcrs_minecraft_dimension.workspace = true
+bevy_ecs = { workspace = true, optional = true }
+mcrs_minecraft_block_key.workspace = true
+mcrs_minecraft_codec.workspace = true
+mcrs_minecraft_environment.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+mcrs_minecraft_dimension_key.workspace = true
+mcrs_minecraft_environment_key.workspace = true
+
+[features]
+default = []
+bevy = [
+    "dep:bevy_ecs",
+    "mcrs_minecraft_environment/bevy",
+]
+
+[dev-dependencies]
+mcrs_minecraft_dimension_environment = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_worldgen_fixtures.workspace = true
