@@ -9,29 +9,29 @@ stability: changing
 tracking: [299, 316, 317, 876, 956, 1161, 1175]
 sources:
   - src/main.rs
-  - crates/mcrs_minecraft_engine_server/src/server_core_plugin.rs
-  - crates/mcrs_minecraft_engine_server/src/data_pack.rs
-  - crates/mcrs_minecraft_server/src/lib.rs
-  - crates/mcrs_minecraft_server_settings/src/server_settings.rs
-  - crates/mcrs_minecraft_client/src/local_server.rs
-  - crates/mcrs_minecraft_datapack/src/root.rs
-  - crates/mcrs_minecraft_datapack/src/stack.rs
-  - crates/mcrs_minecraft_datapack/src/pack.rs
-  - crates/mcrs_minecraft_assets/src/packs.rs
-  - crates/mcrs_minecraft_engine_registries/src/registry_load_plugin.rs
-  - crates/mcrs_minecraft_game_registries/src/registry_load.rs
-  - crates/mcrs_minecraft_registries/src/load.rs
-  - crates/mcrs_minecraft_game_registries/examples/check_pack.rs
-  - crates/mcrs_minecraft_vanilla_worldgen/src/dimension_plans.rs
-  - crates/mcrs_minecraft_vanilla_worldgen/src/world_gen_plugin.rs
-  - crates/mcrs_minecraft_worldgen_generator/src/plan_error.rs
-  - crates/mcrs_minecraft_worldgen_generator/Cargo.toml
-  - crates/mcrs_minecraft_worldgen_generator/src/world_tables.rs
-  - crates/mcrs_minecraft_worldgen_generator/src/dimension_plan.rs
-  - crates/mcrs_minecraft_worldgen_generator/src/generate_area.rs
-  - crates/mcrs_minecraft_server/src/vanilla_blocks.rs
-  - crates/mcrs_minecraft_loot_table/src/loot_tables.rs
-  - crates/mcrs_minecraft_loot_table/src/loot_issue.rs
+  - crates/engine/core/mcrs_minecraft_engine_server/src/server_core_plugin.rs
+  - crates/engine/core/mcrs_minecraft_engine_server/src/data_pack.rs
+  - crates/vanilla/server/mcrs_minecraft_server/src/lib.rs
+  - crates/app/mcrs_minecraft_server_settings/src/server_settings.rs
+  - crates/app/mcrs_minecraft_client/src/local_server.rs
+  - crates/data/registry/mcrs_minecraft_datapack/src/root.rs
+  - crates/data/registry/mcrs_minecraft_datapack/src/stack.rs
+  - crates/data/registry/mcrs_minecraft_datapack/src/pack.rs
+  - crates/engine/core/mcrs_minecraft_assets/src/packs.rs
+  - crates/engine/core/mcrs_minecraft_engine_registries/src/registry_load_plugin.rs
+  - crates/data/registry/mcrs_minecraft_game_registries/src/registry_load.rs
+  - crates/data/registry/mcrs_minecraft_registry_load/src/load.rs
+  - crates/data/registry/mcrs_minecraft_game_registries/examples/check_pack.rs
+  - crates/vanilla/world/mcrs_minecraft_vanilla_worldgen/src/dimension_plans.rs
+  - crates/vanilla/world/mcrs_minecraft_vanilla_worldgen/src/world_gen_plugin.rs
+  - crates/rules/worldgen/mcrs_minecraft_worldgen_generator/src/plan_error.rs
+  - crates/rules/worldgen/mcrs_minecraft_worldgen_generator/Cargo.toml
+  - crates/rules/worldgen/mcrs_minecraft_worldgen_generator/src/world_tables.rs
+  - crates/rules/worldgen/mcrs_minecraft_worldgen_generator/src/dimension_plan.rs
+  - crates/rules/worldgen/mcrs_minecraft_worldgen_generator/src/generate_area.rs
+  - crates/vanilla/server/mcrs_minecraft_server/src/vanilla_blocks.rs
+  - crates/rules/inventory/mcrs_minecraft_loot_table/src/loot_tables.rs
+  - crates/rules/inventory/mcrs_minecraft_loot_table/src/loot_issue.rs
   - examples/loot_validate/README.md
   - examples/loot_validate/src/main.rs
   - examples/worldgen_preview/README.md
@@ -48,6 +48,7 @@ verified:
   date: 2026-11-30
 ---
 import Status from '~/components/Status.astro';
+import Media from '~/components/Media.astro';
 
 This page is for an admin who wants to add a local data pack to the server. It covers pack selection and precedence, checks for registry and loot errors, and terrain previews without a running server.
 
@@ -67,7 +68,7 @@ Local packs are layered by folder name in ascending order, and a later name wins
 
 ## Validate a pack
 
-The [`check_pack` example](https://github.com/PfauLabs/mcrs/blob/main/crates/mcrs_minecraft_game_registries/examples/check_pack.rs) of `mcrs_minecraft_game_registries` accepts an arbitrary standard pack directory with `pack.mcmeta` and `data/`. It layers that pack above the test base of vanilla plus the repository's `mcrs` and `beta` packs, prints registry diagnostics without starting a server, and exits with an error if loading fails or any diagnostic is an error. A standard pack cannot have the same folder name as an enabled local pack.[^1097]
+The [`check_pack` example](https://github.com/PfauLabs/mcrs/blob/main/crates/data/registry/mcrs_minecraft_game_registries/examples/check_pack.rs) of `mcrs_minecraft_game_registries` accepts an arbitrary standard pack directory with `pack.mcmeta` and `data/`. It layers that pack above the test base of vanilla plus the repository's `mcrs` and `beta` packs, prints registry diagnostics without starting a server, and exits with an error if loading fails or any diagnostic is an error. A standard pack cannot have the same folder name as an enabled local pack.[^1097]
 
 A block drops what its loot table yields, and the server looks the table up by name among the tables of all loaded packs, so a table under the same name in a local pack changes the drop. When each dimension world starts, the server checks the tables and writes every problem to the log as an error, such as an unknown item, a missing table or a table that refers back to itself. The [`loot_validate` example](https://github.com/PfauLabs/mcrs/blob/main/examples/loot_validate/README.md) runs the same loot-table check without a server and prints each problem on its own line; it loads the supplied standard pack over vanilla, without the repository's local packs.
 
@@ -76,6 +77,13 @@ Invalid world-generation data can stop startup. If the server cannot build the s
 ## Preview terrain
 
 The same generator can run without a server or Bevy. The [`worldgen_preview` example](https://github.com/PfauLabs/mcrs/blob/main/examples/worldgen_preview/README.md) writes top views and vertical slices as PNG images, including terrain from extra standard data packs. [Use mcrs as a library](/docs/en/crates/use-as-library/#library-entry-points) describes the generator API.[^1097]
+
+<div class="mcrs-media-row">
+<Media src="picture/worldgen-preview-top-block.png" alt="Top view of 384 by 384 blocks: forest, plains, a river and lakes" caption="top_block.png, the map colour of the highest block" />
+<Media src="picture/worldgen-preview-height.png" alt="Grey heightmap of the same area" caption="height.png, the surface height" />
+<Media src="picture/worldgen-preview-biome.png" alt="Biome map of the same area in flat colours" caption="biome.png, one colour per biome" />
+<Media src="picture/worldgen-preview-slice.png" alt="Vertical slice from the top of the world to bedrock with caves" caption="slice_z0.png, a vertical slice at z=0" />
+</div>
 
 ## Restart after a change
 

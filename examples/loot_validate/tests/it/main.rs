@@ -1,11 +1,11 @@
-#![expect(clippy::expect_used, reason = "a test reports a failure by panicking")]
+#![cfg(test)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use mcrs_minecraft_client_jar::vanilla_dir;
 use mcrs_minecraft_core::VERSION;
-use mcrs_minecraft_fixtures::vanilla_dir;
 
 const VALID_TABLE: &str = r#"{"type": "minecraft:chest", "pools": [{"rolls": 1, "entries": [
     {"type": "minecraft:item", "name": "minecraft:stick"}]}]}"#;
@@ -32,8 +32,8 @@ fn validate(name: &str, table: &str) -> Output {
 fn run(root: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mcrs_minecraft_loot_validate"))
         .arg(root)
-        .arg(vanilla_dir())
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
+        .arg(vanilla_dir().expect("the vanilla data pack is installed"))
+        .arg(Path::new(env!("MCRS_WORKSPACE_ROOT")).join("assets"))
         .output()
         .expect("the validator runs")
 }

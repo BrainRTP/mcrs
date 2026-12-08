@@ -10,7 +10,7 @@ use std::path::Path;
 use syn::{Item, Visibility};
 
 pub const TABLE: &str = "tools/fixtures.json";
-pub const LOADER_SOURCE: &str = "tools/mcrs_minecraft_fixtures/src/lib.rs";
+pub const LOADER_SOURCE: &str = "crates/wire/core/mcrs_minecraft_fixtures/src/lib.rs";
 
 pub enum Selection<'a> {
     Every,
@@ -40,10 +40,9 @@ struct Report {
 }
 
 fn crate_of(path: &str) -> &str {
-    match path.split_once('/') {
-        Some(("crates", rest)) => rest.split_once('/').map_or("mcrs", |(name, _)| name),
-        Some(("xtask", _)) => "xtask",
-        _ => "mcrs",
+    match route::crate_root(path) {
+        "" => "mcrs",
+        root => root.rsplit('/').next().unwrap_or(root),
     }
 }
 
@@ -333,7 +332,7 @@ mod tests {
                 true,
             ),
             (
-                "tools/mcrs_minecraft_fixtures/src/owner.rs",
+                "crates/wire/core/mcrs_minecraft_fixtures/src/owner.rs",
                 "const P: &str = \"tests/fixtures/demo.bin\";\n",
                 false,
             ),
@@ -636,6 +635,7 @@ mod tests {
             ("crates/a/src/x.rs", "a"),
             ("crates/b/tests/it/y.rs", "b"),
             ("crates/a_b/src/lib.rs", "a_b"),
+            ("crates/l/g/c/tests/it/y.rs", "c"),
             ("xtask/src/z.rs", "xtask"),
             ("src/m.rs", "mcrs"),
             ("build.rs", "mcrs"),

@@ -1,0 +1,158 @@
+use bevy_ecs::prelude::Component;
+use mcrs_voxel::{ColumnPos, SectionPos};
+
+#[derive(Component, Debug, Clone, Copy)]
+pub struct PlayerViewDistance {
+    pub distance: u8,
+    pub vert_distance: u8,
+}
+
+impl Default for PlayerViewDistance {
+    fn default() -> Self {
+        Self {
+            distance: 12,
+            vert_distance: 8,
+        }
+    }
+}
+
+pub const VIEW_MARGIN: u8 = 1;
+
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SentChunkView(pub Option<ChunkTrackingView>);
+
+#[derive(Debug, PartialEq, Eq, Hash, Copy, Clone)]
+pub struct ChunkTrackingView {
+    pub center: SectionPos,
+    pub distance: u8,
+    pub vert_distance: u8,
+    pub min_section_y: i32,
+    pub max_section_y: i32,
+}
+
+impl Default for ChunkTrackingView {
+    fn default() -> Self {
+        Self {
+            center: SectionPos::new(0, 0, 0),
+            distance: 12,
+            vert_distance: 8,
+            min_section_y: i32::MIN,
+            max_section_y: i32::MAX,
+        }
+    }
+}
+
+impl ChunkTrackingView {
+    pub fn new(center: SectionPos, distance: u8, vert_distance: u8) -> Self {
+        Self::with_y_bounds(center, distance, vert_distance, i32::MIN, i32::MAX)
+    }
+
+    pub fn with_y_bounds(
+        center: SectionPos,
+        distance: u8,
+        vert_distance: u8,
+        min_section_y: i32,
+        max_section_y: i32,
+    ) -> Self {
+        Self {
+            center,
+            distance,
+            vert_distance,
+            min_section_y,
+            max_section_y,
+        }
+    }
+
+    fn min_x(&self) -> i32 {
+        self.center.x - (i32::from(self.distance) + 1)
+    }
+    fn min_z(&self) -> i32 {
+        self.center.z - (i32::from(self.distance) + 1)
+    }
+    fn max_x(&self) -> i32 {
+        self.center.x + (i32::from(self.distance) + 1)
+    }
+    fn max_z(&self) -> i32 {
+        self.center.z + (i32::from(self.distance) + 1)
+    }
+
+    #[must_use]
+    pub fn reaches(&self, column: ColumnPos, slack: i32) -> bool {
+        let reach = i64::from(self.distance) + i64::from(slack);
+        i64::from(column.x.abs_diff(self.center.x)) <= reach
+            && i64::from(column.z.abs_diff(self.center.z)) <= reach
+    }
+
+    pub fn contains(&self, pos: &SectionPos) -> bool {
+        let dy = pos.y.saturating_sub(self.center.y).unsigned_abs();
+        let dx = pos.x.saturating_sub(self.center.x).unsigned_abs();
+        let dz = pos.z.saturating_sub(self.center.z).unsigned_abs();
+        pos.y >= self.min_section_y
+            && pos.y <= self.max_section_y
+            && dy <= u32::from(self.vert_distance)
+            && dx <= u32::from(self.distance)
+            && dz <= u32::from(self.distance)
+    }
+
+    pub fn each_column(&self, mut f: impl FnMut(ColumnPos)) {
+        let d = i32::from(self.distance);
+        for x in self.center.x.saturating_sub(d)..=self.center.x.saturating_add(d) {
+            for z in self.center.z.saturating_sub(d)..=self.center.z.saturating_add(d) {
+                f(ColumnPos::new(x, z));
+            }
+        }
+    }
+
+    pub fn diff_columns(
+        old: &ChunkTrackingView,
+        new: &ChunkTrackingView,
+        mut on_load: impl FnMut(ColumnPos),
+        mut on_unload: impl FnMut(ColumnPos),
+    ) {
+        if old.center.x == new.center.x
+            && old.center.z == new.center.z
+            && old.distance == new.distance
+        {
+            return;
+        }
+        let min_x = old.min_x().min(new.min_x());
+        let max_x = old.max_x().max(new.max_x());
+        let min_z = old.min_z().min(new.min_z());
+        let max_z = old.max_z().max(new.max_z());
+        for x in min_x..=max_x {
+            for z in min_z..=max_z {
+                let column = ColumnPos::new(x, z);
+                match (old.reaches(column, 0), new.reaches(column, 0)) {
+                    (false, true) => on_load(column),
+                    (true, false) => on_unload(column),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod contains_column_tests {
+    use super::*;
+
+    #[test]
+    fn a_vertical_step_keeps_every_column_the_view_already_held() {
+        let view = ChunkTrackingView::new(SectionPos::new(0, 4, 0), 12, 8);
+        let stepped = ChunkTrackingView::new(SectionPos::new(0, 5, 0), 12, 8);
+
+        let evicted = SectionPos::new(3, -4, 7);
+        assert!(view.contains(&evicted));
+        assert!(!stepped.contains(&evicted));
+
+        assert!(stepped.reaches(ColumnPos::new(evicted.x, evicted.z), 0));
+    }
+
+    #[test]
+    fn a_column_outside_the_horizontal_reach_is_gone() {
+        let view = ChunkTrackingView::new(SectionPos::new(0, 4, 0), 12, 8);
+        assert!(view.reaches(ColumnPos::new(12, -12), 0));
+        assert!(!view.reaches(ColumnPos::new(13, 0), 0));
+        assert!(!view.reaches(ColumnPos::new(0, -13), 0));
+    }
+}

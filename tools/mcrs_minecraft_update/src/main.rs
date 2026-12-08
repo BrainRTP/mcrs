@@ -18,20 +18,32 @@ use std::process::Command;
 
 use mcrs_minecraft_client_jar::{RELEASE, get, official_dir};
 
+use crate::crate_dirs::CrateDirs;
+
 mod block_entity_assets;
 mod blocks;
+mod catalog;
+mod constant_name;
 mod corpus;
+mod crate_dirs;
 mod creative_tabs;
 mod definitions;
 mod fixtures;
 mod game_rules;
 mod gradle;
+#[cfg(test)]
+mod key_fixture;
+mod key_module;
+mod key_writer;
 mod keys;
 mod names;
+mod owner;
 mod owners;
 mod potions;
 mod registries;
 mod release;
+mod rustfmt;
+mod target;
 #[cfg(test)]
 mod testing;
 
@@ -73,15 +85,15 @@ report.
 block-entities writes the geometry files and the data files of the static block entities under
 assets/mcrs from the oracle artefacts and the shape table; --check fails when they differ.
 keys writes the registry key sources from the stored reports alone: the src/*_keys.rs modules
-of every crate that owns a registry type, crates/mcrs_minecraft_keys for the registries no crate
-owns, and crates/mcrs_minecraft_registry_catalog. A source file there the generator no longer
+of every crate that owns a registry type, crates/data/registry/mcrs_minecraft_keys for the registries no crate
+owns, and crates/data/registry/mcrs_minecraft_registry_catalog. A source file there the generator no longer
 produces is deleted. An owning crate declares each of its key modules in its own lib.rs; the
 generator stops and names a declaration that is missing.";
 
 const VERSION_FILE: &str = "assets/minecraft/version.json";
-const DESCRIPTOR: &str = "crates/mcrs_minecraft_client_jar/src/release.json";
-const FONT_HINT: &str = "crates/mcrs_minecraft_client_jar/src/font_hint.json";
-const INDEX_OBJECTS: &str = "crates/mcrs_minecraft_client_jar/src/index_objects.json";
+const DESCRIPTOR: &str = "crates/data/registry/mcrs_minecraft_client_jar/src/release.json";
+const FONT_HINT: &str = "crates/data/registry/mcrs_minecraft_client_jar/src/font_hint.json";
+const INDEX_OBJECTS: &str = "crates/data/registry/mcrs_minecraft_client_jar/src/index_objects.json";
 const REPORTS: &str = "assets/mcrs/reports";
 const REPORT_FILES: [&str; 3] = ["registries.json", "packets.json", "datapack.json"];
 const NAMES_FILE: &str = "names.json";
@@ -308,7 +320,7 @@ fn launcher_dir() -> Result<PathBuf, String> {
 }
 
 fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    PathBuf::from(env!("MCRS_WORKSPACE_ROOT"))
 }
 
 fn datapack_report(stored: &Path) -> Result<names::Datapack, String> {
@@ -317,36 +329,40 @@ fn datapack_report(stored: &Path) -> Result<names::Datapack, String> {
     names::Datapack::parse(&text).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn keys_files(root: &Path, names: Option<&names::Names>) -> Result<keys::Files, String> {
+fn keys_files(
+    root: &Path,
+    names: Option<&names::Names>,
+    dirs: &CrateDirs,
+) -> Result<keys::Files, String> {
     let stored = root.join(REPORTS);
     let read;
-    let names = match names {
-        Some(names) => names,
-        None => {
-            read = names::read(&stored.join(NAMES_FILE))?;
-            &read
-        }
+    let names = if let Some(names) = names {
+        names
+    } else {
+        read = names::read(&stored.join(NAMES_FILE))?;
+        &read
     };
     let registries = registries::read(&stored.join("registries.json"))?;
-    let above = keys::above_catalog(root, owners::OWNERS)?;
+    let crates = owner::Crates {
+        above_catalog: catalog::above_catalog(root, owners::OWNERS, dirs)?,
+        own_lists: owners::OWN_LISTS
+            .iter()
+            .map(|krate| (*krate).to_owned())
+            .collect(),
+        key_crates: owners::KEY_CRATES
+            .iter()
+            .map(|krate| (*krate).to_owned())
+            .collect(),
+    };
     let mut files = keys::generate(
         &registries,
         &datapack_report(&stored)?,
         names,
         owners::OWNERS,
-        &above,
-        &owners::OWN_LISTS
-            .iter()
-            .map(|krate| (*krate).to_owned())
-            .collect(),
+        &crates,
+        dirs,
     )?;
     let appended = [
-        AppendedImpl {
-            registry: game_rules::REGISTRY,
-            definitions: game_rules::DEFINITIONS,
-            enum_file: game_rules::ENUM_FILE,
-            implementation: game_rules::definition_impl,
-        },
         AppendedImpl {
             registry: potions::POTION,
             definitions: potions::POTION_DEFINITIONS,
@@ -361,21 +377,37 @@ fn keys_files(root: &Path, names: Option<&names::Names>) -> Result<keys::Files, 
         },
     ];
     for appended in appended {
-        let path = root.join(appended.definitions);
-        let json = fs::read_to_string(&path).map_err(|error| corpus::io(&path, error))?;
-        registries::check_definition_keys(
-            &registries,
-            appended.registry,
-            appended.definitions,
-            &json,
-        )?;
+        let json = definitions_json(root, &registries, appended.registry, appended.definitions)?;
         let source = files
             .get_mut(appended.enum_file)
             .ok_or_else(|| format!("{}: not generated", appended.enum_file))?;
         source.push_str(&(appended.implementation)(&json)?);
-        *source = keys::rustfmt(appended.enum_file, source)?;
+        *source = rustfmt::rustfmt(appended.enum_file, source)?;
     }
+    let json = definitions_json(
+        root,
+        &registries,
+        game_rules::REGISTRY,
+        game_rules::DEFINITIONS,
+    )?;
+    let definition_file = rustfmt::rustfmt(
+        game_rules::DEFINITION_FILE,
+        &game_rules::definition_impl(&json)?,
+    )?;
+    files.insert(game_rules::DEFINITION_FILE.to_owned(), definition_file);
     Ok(files)
+}
+
+fn definitions_json(
+    root: &Path,
+    registries: &registries::Report,
+    registry: &str,
+    definitions: &str,
+) -> Result<String, String> {
+    let path = root.join(definitions);
+    let json = fs::read_to_string(&path).map_err(|error| corpus::io(&path, error))?;
+    registries::check_definition_keys(registries, registry, definitions, &json)?;
+    Ok(json)
 }
 
 struct AppendedImpl {
@@ -386,7 +418,8 @@ struct AppendedImpl {
 }
 
 fn write_keys(root: &Path, names: Option<&names::Names>) -> Result<(), String> {
-    keys::write(root, &keys_files(root, names)?)
+    let dirs = CrateDirs::read(root)?;
+    key_writer::write(root, &keys_files(root, names, &dirs)?, &dirs)
 }
 
 fn with_gradle_output(
@@ -491,7 +524,7 @@ mod tests {
             (&["creative-tabs"], true),
             (&["creative-tabs", "--allow-dirty"], false),
         ] {
-            let parsed = command(args.iter().map(|arg| arg.to_string()).collect());
+            let parsed = command(args.iter().map(std::string::ToString::to_string).collect());
             assert_eq!(
                 matches!(
                     parsed,
@@ -515,7 +548,7 @@ mod tests {
             (&["beard", "surface"], None),
             (&["--all", "beard"], None),
         ] {
-            let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            let args: Vec<String> = args.iter().map(std::string::ToString::to_string).collect();
             let target = recapture_target(&args);
             assert_eq!(target, expected, "{args:?}");
             let invoked = command(
@@ -583,9 +616,9 @@ printf MC > "$out/beard.bin"
         recapture_in(&root, &Recapture::One("beard".to_owned())).unwrap();
         assert_eq!(calls(&root), ["dumpBeard"]);
         assert_eq!(
-            std::fs::read(
-                root.join("crates/mcrs_minecraft_worldgen/tests/fixtures/vanilla/beard.bin")
-            )
+            std::fs::read(root.join(
+                "crates/rules/worldgen/mcrs_minecraft_worldgen/tests/fixtures/vanilla/beard.bin"
+            ))
             .unwrap(),
             b"MC"
         );
@@ -644,8 +677,10 @@ printf MC > "$out/beard.bin"
             .collect();
         assert_eq!(error, format!("recapture failed for {}", failed.join(", ")));
         assert!(
-            root.join("crates/mcrs_minecraft_worldgen/tests/fixtures/vanilla/beard.bin")
-                .is_file()
+            root.join(
+                "crates/rules/worldgen/mcrs_minecraft_worldgen/tests/fixtures/vanilla/beard.bin"
+            )
+            .is_file()
         );
     }
 

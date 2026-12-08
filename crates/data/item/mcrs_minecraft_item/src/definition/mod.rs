@@ -1,0 +1,244 @@
+pub mod schema;
+
+use std::sync::Arc;
+
+use crate::{ComponentMap, Template};
+#[cfg(feature = "bevy")]
+use bevy_ecs::resource::Resource;
+use mcrs_minecraft_item_key::item_keys::Item;
+use mcrs_minecraft_resource::{ResourceLocation, ResourceLocationBuf};
+use mcrs_minecraft_resource_id::Id;
+use mcrs_voxel::BlockStateId;
+
+pub const CORPUS_DIRECTORY: &str = "mcrs/item_definition";
+pub const FORMAT_VERSION: &str = "1.21.130";
+
+#[derive(Debug)]
+pub struct ItemEntry {
+    pub identifier: ResourceLocationBuf,
+    pub id: Id<Item>,
+    pub prototype: ComponentMap,
+    pub block_placer: Option<BlockStateId>,
+    pub container_slots: Option<u8>,
+    pub crafting_remainder: Option<Template>,
+}
+
+#[derive(Debug, Default)]
+pub struct ItemDefinitions {
+    entries: Vec<ItemEntry>,
+    ids: hashbrown::HashMap<ResourceLocationBuf, Id<Item>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{identifier}` is defined at positions {first} and {second}")]
+pub struct DuplicateItem {
+    pub identifier: ResourceLocationBuf,
+    pub first: usize,
+    pub second: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ItemTableError {
+    #[error("the item registry holds no `{0}`")]
+    Unknown(ResourceLocationBuf),
+    #[error(transparent)]
+    Duplicate(#[from] DuplicateItem),
+    #[error("the registries report lists item `{identifier}` but no entry defines it")]
+    Missing { identifier: ResourceLocationBuf },
+}
+
+impl ItemDefinitions {
+    pub fn from_entries(
+        items: &[ResourceLocationBuf],
+        entries: Vec<ItemEntry>,
+    ) -> Result<Self, ItemTableError> {
+        let ids: hashbrown::HashMap<ResourceLocationBuf, Id<Item>> = (0..=u16::MAX)
+            .zip(items)
+            .filter_map(|(number, name)| Some((name.clone(), Id::checked(number, items.len())?)))
+            .collect();
+        let mut placed: Vec<Option<(usize, ItemEntry)>> =
+            std::iter::repeat_with(|| None).take(items.len()).collect();
+        for (position, mut entry) in entries.into_iter().enumerate() {
+            let id = *ids
+                .get(&entry.identifier)
+                .ok_or_else(|| ItemTableError::Unknown(entry.identifier.clone()))?;
+            entry.id = id;
+            let Some(slot) = placed.get_mut(id.index()) else {
+                return Err(ItemTableError::Unknown(entry.identifier));
+            };
+            if let Some((first, _)) = slot {
+                return Err(DuplicateItem {
+                    identifier: entry.identifier,
+                    first: *first,
+                    second: position,
+                }
+                .into());
+            }
+            *slot = Some((position, entry));
+        }
+        let entries = placed
+            .into_iter()
+            .zip(items)
+            .map(|(slot, name)| {
+                slot.map(|(_, entry)| entry)
+                    .ok_or_else(|| ItemTableError::Missing {
+                        identifier: name.clone(),
+                    })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self { entries, ids })
+    }
+
+    pub fn get(&self, id: Id<Item>) -> Option<&ItemEntry> {
+        self.entries.get(id.index())
+    }
+
+    pub fn id_of(&self, location: &str) -> Option<Id<Item>> {
+        self.ids
+            .get(&ResourceLocation::read(location).ok()?)
+            .copied()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &ItemEntry> {
+        self.entries.iter()
+    }
+
+    #[expect(
+        clippy::len_without_is_empty,
+        reason = "the table is addressed by registry id and nothing asks whether it is empty"
+    )]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+#[cfg(feature = "bevy")]
+#[derive(Resource, Clone, Debug)]
+pub struct Items(pub Arc<ItemDefinitions>);
+
+#[cfg(feature = "bevy")]
+impl std::ops::Deref for Items {
+    type Target = ItemDefinitions;
+
+    fn deref(&self) -> &ItemDefinitions {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ComponentMap;
+    use mcrs_minecraft_resource::rl;
+
+    fn entry(name: &str) -> ItemEntry {
+        ItemEntry {
+            identifier: ResourceLocationBuf::minecraft(name).unwrap(),
+            id: mcrs_minecraft_item_key::item_keys::Item::Air.id(),
+            prototype: ComponentMap::default(),
+            block_placer: None,
+            container_slots: None,
+            crafting_remainder: None,
+        }
+    }
+
+    fn registry(names: &[&str]) -> Vec<ResourceLocationBuf> {
+        names
+            .iter()
+            .map(|name| ResourceLocationBuf::minecraft(name).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn entries_sit_at_their_report_id_whatever_their_order() {
+        let table = ItemDefinitions::from_entries(
+            &registry(&["stone", "apple", "dirt"]),
+            vec![entry("dirt"), entry("stone"), entry("apple")],
+        )
+        .unwrap();
+        let names: Vec<_> = table.iter().map(|e| e.identifier.as_str()).collect();
+        assert_eq!(
+            names,
+            ["minecraft:stone", "minecraft:apple", "minecraft:dirt"]
+        );
+        let ids: Vec<_> = table.iter().map(|entry| entry.id.number()).collect();
+        assert_eq!(ids, [0, 1, 2]);
+        let id_of = |name| table.id_of(name).map(Id::number);
+        assert_eq!(id_of("minecraft:stone"), Some(0));
+        assert_eq!(id_of("minecraft:apple"), Some(1));
+        assert_eq!(id_of("minecraft:dirt"), Some(2));
+        let apple = table.id_of("minecraft:apple").unwrap();
+        assert_eq!(
+            table.get(apple).unwrap().identifier.as_str(),
+            "minecraft:apple"
+        );
+    }
+
+    #[test]
+    fn a_repeated_identifier_does_not_build() {
+        let result = ItemDefinitions::from_entries(
+            &registry(&["stone", "apple"]),
+            vec![entry("stone"), entry("stone")],
+        );
+        assert_eq!(
+            result.err(),
+            Some(ItemTableError::Duplicate(DuplicateItem {
+                identifier: rl!("minecraft:stone").to_buf(),
+                first: 0,
+                second: 1,
+            }))
+        );
+    }
+
+    #[test]
+    fn an_item_the_report_does_not_name_does_not_build() {
+        let error =
+            ItemDefinitions::from_entries(&registry(&["stone"]), vec![entry("apple")]).unwrap_err();
+        assert!(matches!(error, ItemTableError::Unknown(_)), "{error}");
+        assert!(error.to_string().contains("minecraft:apple"), "{error}");
+    }
+
+    #[test]
+    fn a_report_item_without_an_entry_does_not_build() {
+        let error =
+            ItemDefinitions::from_entries(&registry(&["stone", "apple"]), vec![entry("stone")])
+                .unwrap_err();
+        assert_eq!(
+            error,
+            ItemTableError::Missing {
+                identifier: rl!("minecraft:apple").to_buf()
+            }
+        );
+    }
+
+    #[test]
+    fn an_item_table_fills_all_sixteen_bits() {
+        let names: Vec<String> = (0..=usize::from(u16::MAX))
+            .map(|n| format!("n{n}"))
+            .collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let last = names[names.len() - 1];
+        let mut entries: Vec<_> = names.iter().map(|name| entry(name)).collect();
+        entries.reverse();
+        let table = ItemDefinitions::from_entries(&registry(&names), entries).unwrap();
+        assert!(
+            table
+                .iter()
+                .enumerate()
+                .all(|(position, entry)| entry.id.index() == position)
+        );
+        let last_id = table.id_of(&format!("minecraft:{last}")).unwrap();
+        assert_eq!(last_id.number(), u16::MAX);
+        assert_eq!(
+            table.get(last_id).unwrap().identifier.as_str(),
+            format!("minecraft:{last}")
+        );
+    }
+
+    #[test]
+    fn no_entries_build_an_empty_table() {
+        let table = ItemDefinitions::from_entries(&registry(&[]), Vec::new()).unwrap();
+        assert_eq!(table.len(), 0);
+        assert_eq!(table.id_of("minecraft:stone"), None);
+    }
+}

@@ -26,9 +26,7 @@ use mcrs_minecraft_protocol::packets::login::clientbound::{
     ClientboundLoginDisconnect, ClientboundLoginFinished, ClientboundLoginFinishedWithOptions,
     LoginCompression, OptionFlags,
 };
-use mcrs_minecraft_protocol::packets::login::serverbound::{
-    ServerboundHello, ServerboundLoginAcknowledged,
-};
+use mcrs_minecraft_protocol::packets::login::serverbound::ServerboundHello;
 use mcrs_minecraft_protocol::setting::{ChatMode, DisplayedSkinParts, MainArm, ParticleStatus};
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{
@@ -192,7 +190,6 @@ pub(crate) async fn log_in(address: SocketAddr, name: &str) -> anyhow::Result<Lo
     .await?;
 
     let mut state = ConnectionState::Login;
-    let mut stored_threshold = CompressionThreshold(0);
     let mut configuration = Configuration::default();
     loop {
         let (id, body) = match io.recv_frame().await {
@@ -213,14 +210,11 @@ pub(crate) async fn log_in(address: SocketAddr, name: &str) -> anyhow::Result<Lo
             ConnectionState::Login if id == LoginCompression::ID => {
                 let packet: LoginCompression = decode(&body)?;
                 let threshold = CompressionThreshold(packet.threshold.0);
-                match switch_mode {
-                    SwitchMode::Immediate => io.set_compression(threshold),
-                    SwitchMode::Acknowledged => stored_threshold = threshold,
-                }
+                io.compression_announced(threshold, switch_mode);
                 None
             }
             ConnectionState::Login if id == ClientboundLoginFinished::ID => {
-                acknowledge_login(&mut io, switch_mode, stored_threshold, &body).await?;
+                acknowledge_login(&mut io, switch_mode, &body).await?;
                 state = ConnectionState::Configuration;
                 None
             }
@@ -259,7 +253,6 @@ pub(crate) async fn log_in(address: SocketAddr, name: &str) -> anyhow::Result<Lo
 async fn acknowledge_login(
     io: &mut PacketIo<TcpStream>,
     switch_mode: SwitchMode,
-    stored_threshold: CompressionThreshold,
     body: &[u8],
 ) -> anyhow::Result<()> {
     let options = match switch_mode {
@@ -270,21 +263,10 @@ async fn acknowledge_login(
         }
     };
     anyhow::ensure!(!options.cipher(), "the server asked for encryption");
-    let compression = options.compression().then_some(stored_threshold);
-    if let Some(threshold) = compression {
-        io.set_inbound_compression(threshold);
-    }
-    io.send_packet(&ServerboundLoginAcknowledged).await?;
-    if let Some(threshold) = compression {
-        io.set_outbound_compression(threshold);
-    }
+    io.acknowledge_login(options).await?;
     io.send_packet(&ConfigClientInformation(client_information(MainArm::Right)))
         .await?;
     Ok(())
-}
-
-pub(crate) fn needs_world_acks(observe: &Observe) -> bool {
-    observe.inventory || observe.swing || observe.animate || observe.packet_order
 }
 
 fn client_information(main_arm: MainArm) -> ClientInformation<'static> {
@@ -323,7 +305,7 @@ pub(crate) async fn session(
         load_signal,
     } = config;
     if load_signal == LoadSignal::Send
-        && needs_world_acks(&observe)
+        && observe.needs_world_acks()
         && let Err(error) = automatic_reply(&mut io, &ServerboundPlayerLoaded).await
     {
         let signal = failure(&client, &error);
@@ -811,7 +793,7 @@ async fn read_game_packet(
         state.awaiting_respawn_pos = state.tracks_pose;
     } else if state.tracks_pose && id == ClientboundPlayerPosition::ID {
         return accept_position(io, state, body).await.map(Some);
-    } else if needs_world_acks(state.observe) && id == ClientboundChunkBatchFinished::ID {
+    } else if state.observe.needs_world_acks() && id == ClientboundChunkBatchFinished::ID {
         automatic_reply(
             io,
             &ServerboundChunkBatchReceived {

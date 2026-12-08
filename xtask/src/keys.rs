@@ -1,10 +1,13 @@
 use crate::scope::{self, Head};
+use crate::source;
 use std::path::Path;
+use syn::visit::{self, Visit};
+use syn::{Attribute, Item, ItemFn, ItemImpl, ItemMod};
 
 pub(crate) const MARKED: [&str; 3] = [
-    "crates/*/src/*_keys.rs",
-    "crates/mcrs_minecraft_keys/src/**",
-    "crates/mcrs_minecraft_registry_catalog/src/**",
+    "crates/**/src/*_keys.rs",
+    "crates/**/mcrs_minecraft_keys/src/**",
+    "crates/**/mcrs_minecraft_registry_catalog/src/**",
 ];
 
 pub(crate) const GENERATE: [&str; 6] = [
@@ -24,23 +27,23 @@ fn segment_matches(glob: &str, segment: &str) -> bool {
     }
 }
 
+fn segments_match(glob: &[&str], path: &[&str]) -> bool {
+    match glob.split_first() {
+        None => path.is_empty(),
+        Some((&"**", [])) => !path.is_empty(),
+        Some((&"**", rest)) => (0..=path.len())
+            .filter_map(|skipped| path.get(skipped..))
+            .any(|tail| segments_match(rest, tail)),
+        Some((glob, rest)) => path.split_first().is_some_and(|(segment, tail)| {
+            segment_matches(glob, segment) && segments_match(rest, tail)
+        }),
+    }
+}
+
 fn matches(glob: &str, path: &str) -> bool {
     let glob: Vec<&str> = glob.split('/').collect();
     let path: Vec<&str> = path.split('/').collect();
-    let (literal, rest_needed) = match glob.split_last() {
-        Some((&"**", head)) => (head, true),
-        _ => (glob.as_slice(), false),
-    };
-    let length_fits = if rest_needed {
-        path.len() > literal.len()
-    } else {
-        path.len() == literal.len()
-    };
-    length_fits
-        && literal
-            .iter()
-            .zip(&path)
-            .all(|(glob, segment)| segment_matches(glob, segment))
+    segments_match(&glob, &path)
 }
 
 pub(crate) fn is_marked(path: &str) -> bool {
@@ -112,7 +115,7 @@ pub(crate) fn check(
         return Err(failure(
             "these files sit under the key paths but the generator did not write them:",
             &marked.foreign,
-            "only cargo run -p mcrs_minecraft_update -- keys writes crates/*/src/*_keys.rs and under crates/mcrs_minecraft_keys/src and crates/mcrs_minecraft_registry_catalog/src; rename hand-written files or move them out",
+            "only cargo run -p mcrs_minecraft_update -- keys writes the src/*_keys.rs files of a crate and the src directories of mcrs_minecraft_keys and mcrs_minecraft_registry_catalog; rename hand-written files or move them out",
         ));
     }
     let before = dirty(repo)?;
@@ -140,6 +143,126 @@ pub(crate) fn check(
     ))
 }
 
+const TEST_DIRECTORIES: [&str; 2] = ["tests", "benches"];
+
+pub(crate) enum Selection<'a> {
+    Every,
+    Changed(&'a [String]),
+}
+
+fn is_test_path(path: &str) -> bool {
+    path.split('/')
+        .any(|segment| TEST_DIRECTORIES.contains(&segment))
+}
+
+fn is_cfg_test(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && attr.meta.require_list().is_ok_and(|list| {
+                list.tokens
+                    .clone()
+                    .into_iter()
+                    .any(|t| t.to_string() == "test")
+            })
+    })
+}
+
+fn is_registered(item: &ItemImpl) -> bool {
+    item.trait_
+        .as_ref()
+        .and_then(|(_, path, _)| path.segments.last())
+        .is_some_and(|segment| segment.ident == "Registered")
+}
+
+#[derive(Default)]
+struct Impls(Vec<usize>);
+
+impl<'ast> Visit<'ast> for Impls {
+    fn visit_item_mod(&mut self, item: &'ast ItemMod) {
+        if !is_cfg_test(&item.attrs) {
+            visit::visit_item_mod(self, item);
+        }
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast ItemFn) {
+        if !is_cfg_test(&item.attrs) {
+            visit::visit_item_fn(self, item);
+        }
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast ItemImpl) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        if is_registered(item) {
+            self.0.push(source::line(item.impl_token.span));
+        }
+        visit::visit_item_impl(self, item);
+    }
+}
+
+fn defines_static_registry(file: &syn::File) -> bool {
+    file.items.iter().any(|item| {
+        matches!(item, Item::Macro(item) if item.mac.path.segments.last()
+            .is_some_and(|segment| segment.ident == "static_registry"))
+    })
+}
+
+fn hand_written_impls(path: &str, text: &str) -> Result<Vec<usize>, String> {
+    if is_marked(path) || is_test_path(path) || !text.contains("Registered") {
+        return Ok(Vec::new());
+    }
+    let file = source::parse(path, text)?;
+    if defines_static_registry(&file) {
+        return Ok(Vec::new());
+    }
+    let mut impls = Impls::default();
+    impls.visit_file(&file);
+    Ok(impls.0)
+}
+
+fn registry_model_paths(
+    repo: &Path,
+    head: &Head,
+    selection: &Selection,
+) -> Result<Vec<String>, String> {
+    let mut rust = source::rust_files(repo, head)?;
+    if let Selection::Changed(changed) = selection {
+        rust.retain(|path| changed.contains(path));
+    }
+    Ok(rust)
+}
+
+pub(crate) fn check_registry_model(
+    repo: &Path,
+    head: &Head,
+    selection: &Selection,
+) -> Result<String, String> {
+    let paths = registry_model_paths(repo, head, selection)?;
+    let files = source::read_files(repo, head, &paths)?;
+    let mut found = Vec::new();
+    for (path, text) in &files {
+        for line in hand_written_impls(path, text)? {
+            found.push(format!("{path}:{line}: impl Registered written by hand"));
+        }
+    }
+    if found.is_empty() {
+        return Ok(format!(
+            "{} files; no registry identity written by hand",
+            files.len()
+        ));
+    }
+    found.insert(
+        0,
+        "these files implement Registered, and the key generator did not write them:".to_owned(),
+    );
+    found.push(
+        "fix: give the registry a Marker row in tools/mcrs_minecraft_update/src/owners.rs, run cargo run -p mcrs_minecraft_update -- keys, and implement RegistryValue for the value type"
+            .to_owned(),
+    );
+    Err(found.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,22 +272,34 @@ mod tests {
     #[test]
     fn a_change_reaches_the_generator_only_through_its_inputs_and_outputs() {
         let rows = [
-            ("crates/mcrs_minecraft_block/src/block_keys.rs", true),
-            ("crates/mcrs_minecraft_block/src/registry_keys.rs", true),
-            ("crates/mcrs_minecraft_keys/src/lib.rs", true),
-            ("crates/mcrs_minecraft_registry_catalog/src/lib.rs", true),
+            (
+                "crates/data/block/mcrs_minecraft_block/src/block_keys.rs",
+                true,
+            ),
+            (
+                "crates/data/block/mcrs_minecraft_block/src/registry_keys.rs",
+                true,
+            ),
+            ("crates/data/registry/mcrs_minecraft_keys/src/lib.rs", true),
+            (
+                "crates/data/registry/mcrs_minecraft_registry_catalog/src/lib.rs",
+                true,
+            ),
             ("assets/mcrs/reports/names.json", true),
             ("assets/mcrs/registry_definition/potion.json", true),
             ("tools/mcrs_minecraft_update/src/owners.rs", true),
             ("Cargo.lock", true),
             ("Cargo.toml", true),
-            ("crates/mcrs_minecraft_engine_world/Cargo.toml", true),
-            ("crates/mcrs_minecraft_block/src/lib.rs", false),
-            ("crates/mcrs_minecraft_block/src/keys.rs", false),
-            ("crates/a/b/src/x_keys.rs", false),
+            (
+                "crates/engine/world/mcrs_minecraft_engine_world/Cargo.toml",
+                true,
+            ),
+            ("crates/data/block/mcrs_minecraft_block/src/lib.rs", false),
+            ("crates/data/block/mcrs_minecraft_block/src/keys.rs", false),
+            ("crates/a/b/src/x_keys.rs", true),
             ("crates/a/src/_keys.rs", false),
             ("crates/a/src/keys/x.rs", false),
-            ("crates/mcrs_minecraft_keys/README.md", false),
+            ("crates/data/registry/mcrs_minecraft_keys/README.md", false),
             ("assets/mcrs/reports_old/x.json", false),
             ("tools/mcrs_minecraft_update_extra/src/lib.rs", false),
             ("docs/Cargo.toml.md", false),
@@ -200,9 +335,12 @@ mod tests {
         let repo = Repo::new("keys-foreign");
         repo.init();
         repo.write("crates/a/src/registry_keys.rs", "pub const A: u8 = 1;\n");
-        repo.write("crates/mcrs_minecraft_keys/src/data.json", "{}\n");
         repo.write(
-            "crates/mcrs_minecraft_keys/src/lib.rs",
+            "crates/data/registry/mcrs_minecraft_keys/src/data.json",
+            "{}\n",
+        );
+        repo.write(
+            "crates/data/registry/mcrs_minecraft_keys/src/lib.rs",
             "pub const A: u8 = 1;\n",
         );
         repo.write("crates/a/src/notes.txt", "notes\n");
@@ -215,7 +353,10 @@ mod tests {
             .map(|line| line.split(": ").next().unwrap())
             .collect();
         assert_eq!(found.count, 3);
-        assert_eq!(paths, ["crates/mcrs_minecraft_keys/src/data.json"]);
+        assert_eq!(
+            paths,
+            ["crates/data/registry/mcrs_minecraft_keys/src/data.json"]
+        );
     }
 
     struct Row {
@@ -297,6 +438,41 @@ mod tests {
             };
             assert_eq!(verdict, row.passes, "{}: {text}", row.name);
             assert!(text.contains(row.fragment), "{}: {text}", row.name);
+        }
+    }
+
+    const GENERATED: &str = "crates/data/x/mcrs_minecraft_x/src/registry_keys.rs";
+    const WRITTEN: &str = "crates/data/x/mcrs_minecraft_x/src/thing.rs";
+    const IMPL: &str =
+        "impl Registered for Thing {\n    const REGISTRY: RegistryKey<Self> = KEY;\n}\n";
+
+    fn found(path: &str, text: &str) -> Vec<usize> {
+        hand_written_impls(path, text).unwrap()
+    }
+
+    #[test]
+    fn an_impl_is_rejected_outside_a_generated_file_and_test_code() {
+        let in_test_module = format!("#[cfg(test)]\nmod tests {{\n{IMPL}}}\n");
+        let in_test_function = format!("#[cfg(test)]\nfn fixture() {{\n{IMPL}}}\n");
+        let with_registry = format!("static_registry! {{\n    pub enum Thing;\n}}\n{IMPL}");
+        let by_path = "impl mcrs_minecraft_resource::Registered for Thing {}\n".to_owned();
+        let rows = [
+            (WRITTEN, IMPL.to_owned(), vec![1]),
+            (WRITTEN, by_path, vec![1]),
+            (WRITTEN, format!("fn a() {{}}\n{IMPL}"), vec![2]),
+            (GENERATED, IMPL.to_owned(), vec![]),
+            ("crates/x/tests/it/support.rs", IMPL.to_owned(), vec![]),
+            (WRITTEN, in_test_module, vec![]),
+            (WRITTEN, in_test_function, vec![]),
+            (WRITTEN, with_registry, vec![]),
+            (
+                WRITTEN,
+                "impl RegistryValue for Thing {}\n".to_owned(),
+                vec![],
+            ),
+        ];
+        for (path, text, expected) in rows {
+            assert_eq!(found(path, &text), expected, "{path}: {text}");
         }
     }
 }

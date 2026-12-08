@@ -1,0 +1,22 @@
+[package]
+name = "mcrs_minecraft_dimension"
+description = "The dimension and dimension type registry values"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+mcrs_minecraft_core.workspace = true
+mcrs_minecraft_resource.workspace = true
+mcrs_minecraft_resource_id.workspace = true
+mcrs_minecraft_value_provider.workspace = true
+mcrs_minecraft_block_key.workspace = true
+mcrs_minecraft_dimension_key.workspace = true
+mcrs_minecraft_registries.workspace = true
+serde.workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "mcrs_minecraft_core"
+description = "Directions and axes, rotation and mirror, heightmap names, codec helpers such as is_default, and the game version"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+serde_json.workspace = true
+
+[dependencies]
+bevy_ecs = { workspace = true, optional = true }
+glam = { workspace = true, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+mcrs_minecraft_wire = { workspace = true, features = ["serde", "voxel", "resource"] }
+mcrs_minecraft_resource.workspace = true
+mcrs_voxel.workspace = true
+
+[features]
+default = []
+bevy = ["dep:bevy_ecs", "mcrs_minecraft_resource/bevy", "mcrs_voxel/bevy"]
+
+[dev-dependencies]
+mcrs_minecraft_resource.workspace = true

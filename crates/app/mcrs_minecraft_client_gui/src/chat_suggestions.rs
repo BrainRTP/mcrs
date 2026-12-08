@@ -1,0 +1,221 @@
+use bevy::math::{IRect, IVec2};
+use mcrs_minecraft_chat_client::{ChatScreen, Hint, LIST_ROWS};
+use mcrs_minecraft_item::ItemHoverMap;
+
+use crate::chat_view::{GRAY, RED};
+use mcrs_minecraft_font::text_spans;
+use mcrs_minecraft_font::{ClientLanguage, Font, Span};
+use mcrs_minecraft_gui_primitives::Shadow;
+use mcrs_minecraft_gui_primitives::{draw_str, draw_text};
+use mcrs_minecraft_gui_scene::GuiQuad;
+use mcrs_minecraft_gui_scene::GuiSize;
+use mcrs_minecraft_gui_scene::QuadSink;
+use mcrs_minecraft_gui_scene::WHITE;
+
+const ROW: i32 = 12;
+const ROW_FILL: u32 = 0xD000_0000;
+const SELECTED: u32 = 0xFFFF_FF00;
+const ERROR_LINE: u32 = 0xFFFF_FFFF;
+
+fn column(size: GuiSize, font: &Font, input: &str, start: usize, width: i32) -> i32 {
+    let x0 = input
+        .get(..start)
+        .map_or(4, |before| 4 + font.str_width(before));
+    x0.clamp(0, (size.width - width).max(0))
+}
+
+pub fn row_at(rect: IRect, point: IVec2) -> Option<usize> {
+    let dy = point.y - rect.min.y;
+    let inside = rect.min.x < point.x && point.x < rect.max.x && 0 < dy && point.y < rect.max.y;
+    (inside && dy % ROW != 0).then_some((dy / ROW) as usize)
+}
+
+pub fn row_under(rect: IRect, point: IVec2) -> Option<usize> {
+    rect.contains(point)
+        .then(|| ((point.y - rect.min.y) / ROW) as usize)
+}
+
+pub(crate) struct ListRows {
+    pub rect: IRect,
+    pub first: usize,
+}
+
+pub(crate) fn list_rows(size: GuiSize, font: &Font, screen: &ChatScreen) -> Option<ListRows> {
+    let width = screen
+        .suggestion_texts()
+        .map(|text| font.str_width(text))
+        .max()?;
+    let rows = screen.suggestion_len().min(LIST_ROWS) as i32;
+    let x = column(
+        size,
+        font,
+        screen.input(),
+        screen.suggestion_start()?,
+        width,
+    );
+    let top = size.height - 15 - ROW * rows;
+    Some(ListRows {
+        rect: IRect::new(x - 1, top, x + width, top + ROW * rows),
+        first: screen.suggestion_offset(),
+    })
+}
+
+pub(super) fn suggestion_list(
+    font: &Font,
+    screen: &ChatScreen,
+    rows: &ListRows,
+    out: &mut impl QuadSink,
+) {
+    let count = screen.suggestion_len();
+    let rect = rows.rect;
+    if count > LIST_ROWS {
+        for (y, dotted) in [
+            (rect.min.y - 1, screen.suggestion_offset() > 0),
+            (rect.max.y, screen.suggestion_offset() + LIST_ROWS < count),
+        ] {
+            out.push(GuiQuad::Fill {
+                rect: IRect::new(rect.min.x, y, rect.max.x, y + 1),
+                color: ROW_FILL,
+            });
+            if dotted {
+                for x in (rect.min.x..rect.max.x).step_by(2) {
+                    out.push(GuiQuad::Fill {
+                        rect: IRect::new(x, y, x + 1, y + 1),
+                        color: WHITE,
+                    });
+                }
+            }
+        }
+    }
+    for (row, (index, text)) in screen.suggestion_rows().enumerate() {
+        let top = rect.min.y + ROW * row as i32;
+        out.push(GuiQuad::Fill {
+            rect: IRect::new(rect.min.x, top, rect.max.x, top + ROW),
+            color: ROW_FILL,
+        });
+        let colour = if Some(index) == screen.selected_suggestion() {
+            SELECTED
+        } else {
+            GRAY
+        };
+        draw_text(
+            font,
+            IVec2::new(rect.min.x + 1, top + 2),
+            &[Span::new(text, colour)],
+            Shadow::Drawn,
+            out,
+        );
+    }
+}
+
+pub(super) fn hint_lines(
+    size: GuiSize,
+    font: &Font,
+    language: &ClientLanguage,
+    screen: &ChatScreen,
+    out: &mut impl QuadSink,
+) {
+    let hints = screen.hints();
+    let width = |hint: &Hint| match hint {
+        Hint::Error(_) => font.width(&error_spans(screen.hinted_input(), hint, language)),
+        Hint::Usage(range) => font.str_width(screen.usage_text(range.clone())),
+        Hint::Restriction(key) => font.str_width(language.get(key)),
+    };
+    let Some(width) = hints.iter().map(width).max() else {
+        return;
+    };
+    let x = screen.hint_start().map_or(0, |start| {
+        column(size, font, screen.hinted_input(), start, width)
+    });
+    for (index, hint) in hints.iter().enumerate() {
+        let top = size.height - 27 - ROW * index as i32;
+        out.push(GuiQuad::Fill {
+            rect: IRect::new(x - 1, top, x + width + 1, top + ROW),
+            color: ROW_FILL,
+        });
+        let at = IVec2::new(x, top + 2);
+        match hint {
+            Hint::Error(_) => {
+                draw_text(
+                    font,
+                    at,
+                    &error_spans(screen.hinted_input(), hint, language),
+                    Shadow::Drawn,
+                    out,
+                );
+            }
+            Hint::Usage(range) => {
+                draw_str(
+                    font,
+                    at.as_vec2(),
+                    screen.usage_text(range.clone()),
+                    GRAY,
+                    false,
+                    Shadow::Drawn,
+                    out,
+                );
+            }
+            Hint::Restriction(key) => {
+                draw_str(
+                    font,
+                    at.as_vec2(),
+                    language.get(key),
+                    RED,
+                    false,
+                    Shadow::Drawn,
+                    out,
+                );
+            }
+        }
+    }
+}
+
+fn error_spans(input: &str, hint: &Hint, language: &ClientLanguage) -> Vec<Span> {
+    let Hint::Error(error) = hint else {
+        return Vec::new();
+    };
+    let Ok(line) = mcrs_minecraft_command::parse_error_line(input, error).map(&ItemHoverMap) else {
+        return Vec::new();
+    };
+    text_spans(&line, language, ERROR_LINE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_answers_the_mouse_inside_its_edges_only() {
+        let rect = IRect::new(9, 100, 50, 124);
+        for (point, row) in [
+            ((10, 101), Some(0)),
+            ((49, 111), Some(0)),
+            ((20, 113), Some(1)),
+            ((20, 123), Some(1)),
+            ((9, 105), None),
+            ((50, 105), None),
+            ((20, 100), None),
+            ((20, 112), None),
+            ((20, 124), None),
+        ] {
+            assert_eq!(row_at(rect, IVec2::from(point)), row, "{point:?}");
+        }
+    }
+
+    #[test]
+    fn a_click_or_a_wheel_step_counts_the_edges_of_the_list() {
+        let rect = IRect::new(9, 100, 50, 124);
+        for (point, row) in [
+            ((9, 100), Some(0)),
+            ((20, 111), Some(0)),
+            ((20, 112), Some(1)),
+            ((50, 124), Some(2)),
+            ((8, 105), None),
+            ((51, 105), None),
+            ((20, 99), None),
+            ((20, 125), None),
+        ] {
+            assert_eq!(row_under(rect, IVec2::from(point)), row, "{point:?}");
+        }
+    }
+}

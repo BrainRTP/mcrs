@@ -93,7 +93,7 @@ The reference that the author read is the game version above. Each rule states i
 - The data pack of the client jar: `data/minecraft/predicate/` (3 entries),
   `data/minecraft/context_int_provider/` and `data/minecraft/context_float_provider/`, and the
   conditions inside `data/minecraft/loot_table/`, `advancement/` and `enchantment/`.
-  `tools/mcrs_minecraft_fixtures` installs it.
+  `crates/data/registry/mcrs_minecraft_client_jar` installs it.
 
 The vanilla data pack uses these condition types: `all_of`, `any_of`, `inverted`,
 `random_chance`, `random_chance_with_enchanted_bonus`, `entity_properties`, `killed_by_player`,
@@ -303,9 +303,25 @@ Provenance: `source_suggested`. Kind: semantic. Confidence: medium.
   3. When each entry passes, the condition passes. A `scores` object with no entries passes.
 - **Order:** the condition stops at the first entry that fails. It does not read the entries
   after it. The decode must keep the order of the entries of the file.
+- **Repeated objective:** when the object `scores` names one objective two or more times, the
+  decode does not fail. It makes one entry for that objective. The range of that entry is the
+  range of the last occurrence. The entry keeps the position of the first occurrence. The
+  condition never tests the ranges of the earlier occurrences.
 - **Draws:** the draws of the ranges that the condition tests, in the order of the entries.
+- **Example:** `"scores": {"kills": {"max": 5}, "kills": {"min": 6}}` is the same as
+  `"scores": {"kills": {"min": 6}}`. An entity with the score 7 for `kills` passes. An entity
+  with the score 3 fails.
+- **Experiment:** load a predicate `entity_scores` with
+  `"scores": {"kills": {"min": 9}, "kills": {"max": 5}}`, and a second predicate with the two
+  entries in the other order. Give an entity the score 3 for `kills`. Run `execute if predicate`
+  on that entity for each predicate. The first predicate passes, and the second predicate fails.
+  The server loads both predicates with no error. Repeat with the entries `"kills": {"max": 5}`
+  and `"kills": {"min": 6}` and with the score 7. The predicate passes. With the score 3, it
+  fails. A decode that keeps both entries fails in each of these runs. A decode that keeps the
+  first entry gives the opposite results.
 
-Provenance: `source_suggested`. Kind: semantic. Confidence: medium.
+Provenance: `source_suggested_black_box_confirmed`. Kind: semantic. Confidence: high for the
+range of a repeated objective, medium for its position (only the order of the draws shows it).
 
 ### LOOT-CND-013: `damage_source_properties`
 
@@ -823,9 +839,9 @@ semantic. Confidence: high.
 
 Provenance: `source_suggested`. Kind: semantic. Confidence: medium.
 
-## 7. Intentional deviations
+## 6. Intentional deviations
 
-### 7.1 Intentional deviations
+### 6.1 Intentional deviations
 
 **LOOT-CDV-001.**
 

@@ -56,8 +56,8 @@ fn main() -> anyhow::Result<()> {
         .ok()
         .map(|name| name.parse())
         .transpose()?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let names = Names::load(&root)?;
+    let root = Path::new(env!("MCRS_WORKSPACE_ROOT"));
+    let names = Names::load(root)?;
     let mut scenario: Scenario = fs::read_to_string(scenario)
         .with_context(|| format!("could not read {scenario}"))?
         .parse()?;
@@ -111,12 +111,9 @@ fn main() -> anyhow::Result<()> {
                 connection = None;
             }
         }
-        session.console.echo();
-        if terminal.try_iter().count() > 0 || session.is_scripted() {
-            session.enter()?;
-        }
+        session.idle(terminal.try_iter().count() > 0)?;
     }
-    session.console.stop()
+    session.close()
 }
 
 fn accept(
