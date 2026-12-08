@@ -1,0 +1,124 @@
+use mcrs_minecraft_resource::ResourceLocationBuf;
+use std::sync::Arc;
+
+use fixedbitset::FixedBitSet;
+use mcrs_minecraft_item::component::common::MinMaxBounds;
+use mcrs_minecraft_random::Random;
+use mcrs_minecraft_random::worldgen::WorldgenRandom;
+use mcrs_minecraft_registries::{KeySet, Named};
+
+pub use mcrs_minecraft_entity::spawn_condition::{SpawnCondition, SpawnSelector};
+
+pub type IdSet = Arc<FixedBitSet>;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpawnContext {
+    pub structure: Option<u16>,
+    pub biome: u16,
+    pub moon_brightness: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Condition {
+    Structure(IdSet),
+    Biome(IdSet),
+    MoonBrightness(MinMaxBounds<f64>),
+}
+
+impl Condition {
+    fn test(&self, ctx: &SpawnContext) -> bool {
+        match self {
+            Condition::Structure(set) => ctx
+                .structure
+                .is_some_and(|id| set.contains(usize::from(id))),
+            Condition::Biome(set) => set.contains(usize::from(ctx.biome)),
+            Condition::MoonBrightness(range) => range.matches(ctx.moon_brightness),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Selector {
+    variant: u16,
+    priority: i32,
+    condition: Option<Condition>,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct VariantTable {
+    pub ids: Vec<ResourceLocationBuf>,
+    selectors: Vec<Selector>,
+}
+
+impl VariantTable {
+    pub fn freeze<'a>(
+        entries: impl IntoIterator<Item = (ResourceLocationBuf, &'a [SpawnSelector<Named>])>,
+        structures: impl Fn(
+            &KeySet<mcrs_minecraft_worldgen_key::registry_keys::Structure>,
+        ) -> Result<IdSet, String>,
+        biomes: impl Fn(
+            &KeySet<mcrs_minecraft_worldgen_key::registry_keys::Biome>,
+        ) -> Result<IdSet, String>,
+    ) -> Result<Self, String> {
+        let mut table = VariantTable::default();
+        for (id, selectors) in entries {
+            let variant = u16::try_from(table.ids.len())
+                .map_err(|_| format!("{id}: the variant registry holds more than 65536 entries"))?;
+            for selector in selectors {
+                let condition = match &selector.condition {
+                    None => None,
+                    Some(SpawnCondition::Structure { structures: set }) => Some(
+                        Condition::Structure(structures(set).map_err(|e| format!("{id}: {e}"))?),
+                    ),
+                    Some(SpawnCondition::Biome { biomes: set }) => Some(Condition::Biome(
+                        biomes(set).map_err(|e| format!("{id}: {e}"))?,
+                    )),
+                    Some(SpawnCondition::MoonBrightness { range }) => {
+                        Some(Condition::MoonBrightness(*range))
+                    }
+                };
+                table.selectors.push(Selector {
+                    variant,
+                    priority: selector.priority,
+                    condition,
+                });
+            }
+            table.ids.push(id);
+        }
+        table
+            .selectors
+            .sort_by_key(|s| std::cmp::Reverse(s.priority));
+        Ok(table)
+    }
+
+    pub fn pick(
+        &self,
+        ctx: &SpawnContext,
+        rng: &mut WorldgenRandom,
+    ) -> Option<&ResourceLocationBuf> {
+        let mut highest = i32::MIN;
+        let mut candidates = Vec::new();
+        for selector in &self.selectors {
+            if selector.priority < highest {
+                break;
+            }
+            if selector.condition.as_ref().is_none_or(|c| c.test(ctx)) {
+                highest = selector.priority;
+                candidates.push(selector.variant);
+            }
+        }
+        if candidates.is_empty() {
+            return None;
+        }
+        let index = rng.next_i32_bound(candidates.len() as i32) as usize;
+        self.ids.get(usize::from(*candidates.get(index)?))
+    }
+}
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct VariantTables {
+    pub cats: VariantTable,
+    pub cat_sounds: Vec<ResourceLocationBuf>,
+    pub chickens: VariantTable,
+    pub chicken_sounds: Vec<ResourceLocationBuf>,
+    pub zombie_nautiluses: VariantTable,
+}

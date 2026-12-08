@@ -3,12 +3,13 @@ use std::fmt::Write as _;
 
 use serde::Deserialize;
 
-use crate::keys;
+use crate::constant_name;
 
 pub const POTION_DEFINITIONS: &str = "assets/mcrs/registry_definition/potion.json";
-pub const POTION_ENUM_FILE: &str = "crates/mcrs_minecraft_potion/src/potion_keys.rs";
+pub const POTION_ENUM_FILE: &str = "crates/data/item/mcrs_minecraft_potion/src/potion_keys.rs";
 pub const EFFECT_DEFINITIONS: &str = "assets/mcrs/registry_definition/mob_effect.json";
-pub const EFFECT_ENUM_FILE: &str = "crates/mcrs_minecraft_entity/src/mob_effect_keys.rs";
+pub const EFFECT_ENUM_FILE: &str =
+    "crates/data/entity/mcrs_minecraft_mob_effect_key/src/mob_effect_keys.rs";
 pub const POTION: &str = "minecraft:potion";
 pub const MOB_EFFECT: &str = "minecraft:mob_effect";
 
@@ -36,7 +37,9 @@ struct EffectDefinition {
 }
 
 fn variant(registry: &str, name: &str) -> Result<String, String> {
-    Ok(keys::variant(&keys::constant(registry, name)?))
+    Ok(constant_name::variant(&constant_name::constant(
+        registry, name,
+    )?))
 }
 
 pub fn potion_effects_impl(json: &str) -> Result<String, String> {
@@ -44,7 +47,7 @@ pub fn potion_effects_impl(json: &str) -> Result<String, String> {
         serde_json::from_str(json).map_err(|error| format!("{POTION_DEFINITIONS}: {error}"))?;
     let mut out = String::from(
         "\nuse crate::PotionEffect;\n\
-         use mcrs_minecraft_entity::mob_effect_keys::MobEffect;\n\n\
+         use mcrs_minecraft_mob_effect_key::mob_effect_keys::MobEffect;\n\n\
          impl Potion {\n\
          #[expect(clippy::too_many_lines, reason = \"one arm per potion the game ships\")]\n\
          pub const fn effects(self) -> &'static [PotionEffect] {\n\

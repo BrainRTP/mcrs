@@ -1,0 +1,250 @@
+use glam::IVec3;
+use mcrs_minecraft_core::{Mirror, Rotation};
+use mcrs_voxel::{BlockPos, BoundingBox};
+
+use crate::piece_box::PieceBox;
+use mcrs_minecraft_random::Random;
+
+pub fn random_rotation<R: Random>(rng: &mut R) -> Rotation {
+    match rng.next_i32_bound(4) {
+        0 => Rotation::None,
+        1 => Rotation::Clockwise90,
+        2 => Rotation::Clockwise180,
+        _ => Rotation::Counterclockwise90,
+    }
+}
+
+pub trait Boxed {
+    fn bounds(&self) -> PieceBox;
+    fn move_by(&mut self, delta: IVec3);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Orientation {
+    South = 0,
+    West = 1,
+    North = 2,
+    East = 3,
+}
+
+impl Orientation {
+    pub const ALL: [Orientation; 4] = [
+        Orientation::South,
+        Orientation::West,
+        Orientation::North,
+        Orientation::East,
+    ];
+
+    pub const HORIZONTAL: [Orientation; 4] = [
+        Orientation::North,
+        Orientation::East,
+        Orientation::South,
+        Orientation::West,
+    ];
+
+    pub fn random<R: Random>(rng: &mut R) -> Self {
+        match rng.next_i32_bound(4) {
+            0 => Orientation::North,
+            1 => Orientation::East,
+            2 => Orientation::South,
+            _ => Orientation::West,
+        }
+    }
+
+    pub fn from_data_2d(value: i32) -> Option<Self> {
+        Self::ALL.get(usize::try_from(value).ok()?).copied()
+    }
+
+    pub const fn data_2d(self) -> i32 {
+        self as i32
+    }
+
+    pub const fn mirror_rotation(self) -> (Mirror, Rotation) {
+        match self {
+            Orientation::South => (Mirror::LeftRight, Rotation::None),
+            Orientation::West => (Mirror::LeftRight, Rotation::Clockwise90),
+            Orientation::East => (Mirror::None, Rotation::Clockwise90),
+            Orientation::North => (Mirror::None, Rotation::None),
+        }
+    }
+}
+
+pub fn orient_box(
+    orientation: Orientation,
+    origin: IVec3,
+    width: i32,
+    height: i32,
+    depth: i32,
+) -> PieceBox {
+    let (span_x, span_z) = match orientation {
+        Orientation::North | Orientation::South => (width, depth),
+        Orientation::West | Orientation::East => (depth, width),
+    };
+    PieceBox {
+        min: origin.into(),
+        max: (origin + IVec3::new(span_x - 1, height - 1, span_z - 1)).into(),
+    }
+}
+
+pub fn orient_box_at(
+    orientation: Orientation,
+    foot: IVec3,
+    offset: IVec3,
+    width: i32,
+    height: i32,
+    depth: i32,
+) -> PieceBox {
+    let IVec3 { x, y, z } = foot;
+    let IVec3 {
+        x: dx,
+        y: dy,
+        z: dz,
+    } = offset;
+    let (min_x, min_z, max_x, max_z) = match orientation {
+        Orientation::South => (x + dx, z + dz, x + width - 1 + dx, z + depth - 1 + dz),
+        Orientation::North => (x + dx, z - depth + 1 + dz, x + width - 1 + dx, z + dz),
+        Orientation::West => (x - depth + 1 + dz, z + dx, x + dz, z + width - 1 + dx),
+        Orientation::East => (x + dz, z + dx, x + depth - 1 + dz, z + width - 1 + dx),
+    };
+    PieceBox {
+        min: BlockPos::new(min_x, y + dy, min_z),
+        max: BlockPos::new(max_x, y + height - 1 + dy, max_z),
+    }
+}
+
+pub fn world_pos(orientation: Option<Orientation>, bounds: PieceBox, local: IVec3) -> BlockPos {
+    let Some(orientation) = orientation else {
+        return local.into();
+    };
+    let (min, max) = (*bounds.min, *bounds.max);
+    let IVec3 { x, y, z } = local;
+    let (world_x, world_z) = match orientation {
+        Orientation::North => (min.x + x, max.z - z),
+        Orientation::South => (min.x + x, min.z + z),
+        Orientation::West => (max.x - z, min.z + x),
+        Orientation::East => (min.x + z, min.z + x),
+    };
+    BlockPos::new(world_x, y + min.y, world_z)
+}
+
+pub(crate) fn union_of<P: Boxed>(pieces: &[P]) -> Option<PieceBox> {
+    pieces
+        .iter()
+        .map(|piece| piece.bounds().block_box())
+        .reduce(BoundingBox::union)
+        .map(PieceBox::new)
+}
+
+pub fn offset_vertically<P: Boxed>(pieces: &mut [P], dy: i32) {
+    for piece in pieces {
+        piece.move_by(IVec3::new(0, dy, 0));
+    }
+}
+
+pub fn move_below_sea_level<P: Boxed, R: Random>(
+    pieces: &mut [P],
+    sea_level: i32,
+    min_y: i32,
+    rng: &mut R,
+    offset: i32,
+) -> i32 {
+    let max_y = sea_level - offset;
+    let Some(bounds) = union_of(pieces) else {
+        return 0;
+    };
+    let mut top = bounds.height() + min_y + 1;
+    if top < max_y {
+        top += rng.next_i32_bound(max_y - top);
+    }
+    let dy = top - bounds.max.y;
+    offset_vertically(pieces, dy);
+    dy
+}
+
+pub fn move_inside_heights<P: Boxed, R: Random>(
+    pieces: &mut [P],
+    rng: &mut R,
+    lowest_allowed: i32,
+    highest_allowed: i32,
+) {
+    let Some(bounds) = union_of(pieces) else {
+        return;
+    };
+    let span = highest_allowed - lowest_allowed + 1 - bounds.height();
+    let bottom = if span > 1 {
+        lowest_allowed + rng.next_i32_bound(span)
+    } else {
+        lowest_allowed
+    };
+    offset_vertically(pieces, bottom - bounds.min.y);
+}
+
+pub fn find_collision<P: Boxed>(pieces: &[P], probe: PieceBox) -> Option<&P> {
+    pieces
+        .iter()
+        .find(|piece| piece.bounds().block_box().intersects(probe.block_box()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcrs_minecraft_random::legacy::LegacyRandom;
+
+    fn bounds(min: [i32; 3], max: [i32; 3]) -> PieceBox {
+        PieceBox {
+            min: min.into(),
+            max: max.into(),
+        }
+    }
+
+    #[test]
+    fn a_random_orientation_reads_the_horizontal_plane_in_face_order() {
+        let mut rng = LegacyRandom::new(5);
+        let mut replay = rng.clone();
+        let picked: Vec<_> = (0..8).map(|_| Orientation::random(&mut rng)).collect();
+        let expected: Vec<_> = (0..8)
+            .map(|_| Orientation::HORIZONTAL[replay.next_i32_bound(4) as usize])
+            .collect();
+        assert_eq!(picked, expected);
+        assert_eq!(Orientation::from_data_2d(2), Some(Orientation::North));
+        assert_eq!(Orientation::East.data_2d(), 3);
+        assert_eq!(Orientation::from_data_2d(-1), None);
+    }
+
+    #[test]
+    fn the_box_swaps_width_and_depth_along_x() {
+        let origin = IVec3::new(16, 64, -32);
+        assert_eq!(
+            orient_box(Orientation::North, origin, 21, 15, 9),
+            bounds([16, 64, -32], [36, 78, -24])
+        );
+        assert_eq!(
+            orient_box(Orientation::East, origin, 21, 15, 9),
+            bounds([16, 64, -32], [24, 78, -12])
+        );
+    }
+
+    #[test]
+    fn the_foot_box_extends_away_from_its_foot() {
+        let foot = IVec3::new(10, 64, 20);
+        let offset = IVec3::new(-1, -3, 0);
+        let at = |o| orient_box_at(o, foot, offset, 5, 10, 19);
+        assert_eq!(at(Orientation::South), bounds([9, 61, 20], [13, 70, 38]));
+        assert_eq!(at(Orientation::North), bounds([9, 61, 2], [13, 70, 20]));
+        assert_eq!(at(Orientation::West), bounds([-8, 61, 19], [10, 70, 23]));
+        assert_eq!(at(Orientation::East), bounds([10, 61, 19], [28, 70, 23]));
+    }
+
+    #[test]
+    fn world_positions_follow_the_reference_per_facing() {
+        let bounds = bounds([10, 60, 20], [30, 74, 40]);
+        let local = IVec3::new(2, 3, 5);
+        let at = |o| *world_pos(Some(o), bounds, local);
+        assert_eq!(at(Orientation::North), IVec3::new(12, 63, 35));
+        assert_eq!(at(Orientation::South), IVec3::new(12, 63, 25));
+        assert_eq!(at(Orientation::West), IVec3::new(25, 63, 22));
+        assert_eq!(at(Orientation::East), IVec3::new(15, 63, 22));
+        assert_eq!(*world_pos(None, bounds, local), local);
+    }
+}

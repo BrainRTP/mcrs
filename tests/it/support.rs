@@ -4,7 +4,7 @@ use bevy_asset::{AssetApp, AssetPlugin};
 use bevy_ecs::entity::Entity;
 use bevy_ecs::message::MessageWriter;
 use mcrs_minecraft_biome_file::BiomeFile;
-use mcrs_minecraft_block::block_keys::Block;
+use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_client_world::column_cache_plugin::ColumnCachePlugin;
 use mcrs_minecraft_client_world::column_store::ColumnStore;
 use mcrs_minecraft_client_world::columns::Columns;
@@ -18,7 +18,8 @@ use mcrs_minecraft_dimension_environment::dimension_type::DimensionTypeFile;
 use mcrs_minecraft_network::ConnectionState;
 use mcrs_minecraft_network::client::{ClientNetworkPlugin, JoinRequest};
 use mcrs_minecraft_registries::CurrentRegistries;
-use mcrs_minecraft_resource::{Id, RegistryValue};
+use mcrs_minecraft_resource::RegistryValue;
+use mcrs_minecraft_resource_id::Id;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -78,7 +79,9 @@ fn add_client_registries(client: &mut App) {
             mcrs_minecraft_client_world::asset_source::asset_source(
                 &mcrs_minecraft_assets::packs::PackRoots {
                     assets: assets.clone(),
-                    vanilla: mcrs_minecraft_fixtures::vanilla_dir().to_owned(),
+                    vanilla: mcrs_minecraft_client_jar::vanilla_dir()
+                        .expect("the vanilla data pack is installed")
+                        .to_owned(),
                 },
             ),
         )

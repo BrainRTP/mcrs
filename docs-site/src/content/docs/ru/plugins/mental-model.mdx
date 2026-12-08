@@ -8,6 +8,7 @@ translated_from: 1cf84286c
 
 import Status from '~/components/Status.astro';
 import Demo from '~/components/Demo.astro';
+import Media from '~/components/Media.astro';
 import { Aside } from '@astrojs/starlight/components';
 
 mcrs построен на Bevy ECS (entity component system). Если вы писали плагины для Paper или Minestom, почти все, что вы знаете о Minecraft, пригодится и здесь. Отвыкать придется от трех привычек, и эта страница разбирает их по очереди.
@@ -71,7 +72,7 @@ fn log_creative_players(
 | Метод `Listener` | Наблюдатель (observer), функция вида `fn(e: On<Event>)`, или система |
 | `runTaskTimer` | Система в `FixedUpdate`, по умолчанию выполняется 20 раз в секунду |
 
-Данные вашего плагина живут по тому же правилу. Кладите их в компоненты и ресурсы, а если нужно запомнить игрока, сохраните id `Entity` и найдите игрока заново, когда он понадобится. Компонент режима игры лежит в [player_game_mode.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/mcrs_minecraft_game_mode/src/player_game_mode.rs), а компоненты полета и уровня оператора лежат в [ability.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/mcrs_minecraft_engine_shared/src/ability.rs).
+Данные вашего плагина живут по тому же правилу. Кладите их в компоненты и ресурсы, а если нужно запомнить игрока, сохраните id `Entity` и найдите игрока заново, когда он понадобится. Компонент режима игры лежит в [player_game_mode.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/data/entity/mcrs_minecraft_game_mode/src/player_game_mode.rs), а компоненты полета и уровня оператора лежат в [ability.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/engine/core/mcrs_minecraft_engine_shared/src/ability.rs).
 
 ## `Bukkit.getServer()` здесь нет
 
@@ -95,6 +96,8 @@ Bevy сравнивает сигнатуры ваших систем. Если �
 
 <Demo src="/docs/demos/cows.html" title="Коровы: один тик, порядок ванили и порядок mcrs" footnote="Демо пока только на русском. Оно показывает идею на упрощенной модели и не запускает настоящий планировщик." />
 
+<Media src="video/server-pigs-50k-collision.mp4" alt="Загон, плотно набитый свиньями, которые ходят и толкают друг друга; в конце в чате результат /tick query" caption="Около 50 000 свиней в загоне ходят и сталкиваются друг с другом на настоящем сервере. В конце /tick query: средний тик 9,7 мс при бюджете 50 мс" />
+
 ## Одинаковый вход дает одинаковый результат
 
 Тик спроектирован так, чтобы результат не зависел от порядка потоков. Для очередей урона это разобрано на странице [Урон, смерть и возрождение](/docs/ru/plugins/damage-and-death/), а реализация и ее проверки описаны на странице [Как тик работает параллельно](/docs/ru/concepts/parallel-tick/).
@@ -109,7 +112,7 @@ Bevy сравнивает сигнатуры ваших систем. Если �
 
 За пределами точного уровня mcrs повторяет распределения случайных чисел эталонной игры, но сами последовательности не воспроизводит.
 
-Для плагина из этого следует одно правило. Если одна ваша система должна выполняться раньше другой, задайте это через `.before()` или `.after()` и не полагайтесь на порядок, который случайно увидели при запуске. CI запускает расписания симуляции так, что неоднозначный порядок считается ошибкой, поэтому неупорядоченный конфликт роняет тест.[^323] Тесты лежат в [tick_determinism.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/mcrs_minecraft_server/tests/it/tick_determinism.rs) и [schedule_ambiguity.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/mcrs_minecraft_server/tests/it/schedule_ambiguity.rs).
+Для плагина из этого следует одно правило. Если одна ваша система должна выполняться раньше другой, задайте это через `.before()` или `.after()` и не полагайтесь на порядок, который случайно увидели при запуске. CI запускает расписания симуляции так, что неоднозначный порядок считается ошибкой, поэтому неупорядоченный конфликт роняет тест.[^323] Тесты лежат в [tick_determinism.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/vanilla/server/mcrs_minecraft_server/tests/it/runtime/tick_determinism.rs) и [schedule_ambiguity.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/vanilla/server/mcrs_minecraft_server/tests/it/runtime/schedule_ambiguity.rs).
 
 ## Ошибка не останавливает сервер
 

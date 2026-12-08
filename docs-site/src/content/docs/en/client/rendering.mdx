@@ -10,16 +10,16 @@ tracking: [17, 18, 330, 331, 332, 334, 335, 336, 337, 344, 346, 506, 1059, 1150,
 sources:
   - docs/entity-render.md
   - docs/entity-render-budget.md
-  - crates/mcrs_minecraft_render/src/arenas.rs
-  - crates/mcrs_minecraft_render/src/cull.rs
-  - crates/mcrs_minecraft_render/src/pass.rs
-  - crates/mcrs_minecraft_render/Cargo.toml
-  - crates/mcrs_minecraft_entity_render/Cargo.toml
-  - crates/mcrs_minecraft_entity_render/src/lib.rs
-  - crates/mcrs_minecraft_entity_render/src/plugin.rs
-  - crates/mcrs_minecraft_entity_visual/src/host_entity.rs
-  - crates/mcrs_minecraft_render/src/lib.rs
-  - crates/mcrs_minecraft_render/src/render_path.rs
+  - crates/render/world/mcrs_minecraft_render/src/arenas.rs
+  - crates/render/world/mcrs_minecraft_render/src/cull.rs
+  - crates/render/world/mcrs_minecraft_render/src/pass.rs
+  - crates/render/world/mcrs_minecraft_render/Cargo.toml
+  - crates/render/entity/mcrs_minecraft_entity_render/Cargo.toml
+  - crates/render/entity/mcrs_minecraft_entity_render/src/lib.rs
+  - crates/render/entity/mcrs_minecraft_entity_render/src/plugin.rs
+  - crates/engine/entity/mcrs_minecraft_engine_entity_visual/src/host_entity.rs
+  - crates/render/world/mcrs_minecraft_render/src/lib.rs
+  - crates/render/world/mcrs_minecraft_render/src/render_path.rs
   - docs/spec/client-player-render.md
   - assets/mcrs/entity/animations/player.animation.json
   - issue:330
@@ -29,21 +29,21 @@ sources:
   - pr:769
   - pr:789
   - pr:970
-  - crates/mcrs_minecraft_client_gui/src/inventory_figure.rs
-  - crates/mcrs_minecraft_client/src/name_tag.rs
-  - crates/mcrs_minecraft_client/src/sign_text.rs
-  - crates/mcrs_minecraft_client/src/client_terrain_plugin.rs
-  - crates/mcrs_minecraft_entity_visual/src/name_tag.rs
-  - crates/mcrs_minecraft_client_world/src/sign.rs
-  - crates/mcrs_minecraft_render/src/name_tag.rs
-  - crates/mcrs_minecraft_render/src/world_text.rs
-  - crates/mcrs_minecraft_client_gui/src/sign_text.rs
-  - crates/mcrs_minecraft_client_gui/src/health_hud.rs
-  - crates/mcrs_minecraft_client_gui/src/death_screen_plugin.rs
-  - crates/mcrs_minecraft_client/src/native.rs
-  - crates/mcrs_minecraft_client/src/web.rs
-  - crates/mcrs_minecraft_entity_render/src/impostor_frame.rs
-  - crates/mcrs_minecraft_entity_render/src/impostor_atlas.rs
+  - crates/app/gui/mcrs_minecraft_gui_figure/src/inventory_figure.rs
+  - crates/app/mcrs_minecraft_client/src/name_tag.rs
+  - crates/app/mcrs_minecraft_client/src/sign_text.rs
+  - crates/app/mcrs_minecraft_client/src/client_terrain_plugin.rs
+  - crates/rules/entity/mcrs_minecraft_entity_visual/src/name_tag.rs
+  - crates/engine/client/mcrs_minecraft_client_world/src/sign.rs
+  - crates/render/world/mcrs_minecraft_render/src/name_tag.rs
+  - crates/render/world/mcrs_minecraft_render/src/world_text.rs
+  - crates/app/mcrs_minecraft_client_gui/src/sign_text.rs
+  - crates/app/mcrs_minecraft_client_gui/src/health_hud.rs
+  - crates/app/mcrs_minecraft_client_gui/src/death_screen_plugin.rs
+  - crates/app/mcrs_minecraft_client/src/native.rs
+  - crates/app/mcrs_minecraft_client/src/web.rs
+  - crates/render/entity/mcrs_minecraft_entity_render/src/impostor_frame.rs
+  - crates/render/entity/mcrs_minecraft_entity_render/src/impostor_atlas.rs
   - docs/spec/client-entity-render.md
   - docs/spec/client-sign-text.md
   - docs/spec/client-health-hud.md
@@ -53,16 +53,16 @@ sources:
   - issue:16
   - issue:37
   - issue:506
-  - crates/mcrs_minecraft_client_gui/src/creative_screen_state.rs
-  - crates/mcrs_minecraft_client_gui/src/creative_screen_plugin.rs
-  - crates/mcrs_minecraft_client_gui/src/creative_screen_view_tests.rs
-  - crates/mcrs_minecraft_gui_screen/src/shows_figure.rs
-  - crates/mcrs_minecraft_gui_screen/src/screen_entry.rs
-  - crates/mcrs_minecraft_gui_screen/src/screen_stack.rs
-  - crates/mcrs_minecraft_font/src/text.rs
-  - crates/mcrs_minecraft_text_flatten/src/flatten.rs
-  - crates/mcrs_minecraft_client_widget/src/edit_box.rs
-  - crates/mcrs_minecraft_client_gui/src/edit_box_draw.rs
+  - crates/app/mcrs_minecraft_client_gui/src/creative_screen_state.rs
+  - crates/app/mcrs_minecraft_client_gui/src/creative_screen_plugin.rs
+  - crates/app/mcrs_minecraft_client_gui/src/creative_screen_view_tests.rs
+  - crates/render/gui/mcrs_minecraft_gui_screen/src/shows_figure.rs
+  - crates/render/gui/mcrs_minecraft_gui_screen/src/screen_entry.rs
+  - crates/render/gui/mcrs_minecraft_gui_screen/src/screen_stack.rs
+  - crates/render/gui/mcrs_minecraft_font/src/text.rs
+  - crates/wire/mcrs_minecraft_text_flatten/src/flatten.rs
+  - crates/rules/ui/mcrs_minecraft_client_widget/src/edit_box.rs
+  - crates/app/mcrs_minecraft_client_gui/src/edit_box_draw.rs
   - docs/rfd/0005-gui-crates.md
   - pr:1149
   - pr:1157
@@ -78,6 +78,7 @@ verified:
 
 import { Aside } from '@astrojs/starlight/components';
 import Status from '~/components/Status.astro';
+import Media from '~/components/Media.astro';
 
 This page is a map for a contributor who wants to read the renderer. It gives the idea of each part in a few lines and sends you to the notes that hold the rules and the numbers, so it does not repeat them.
 
@@ -111,7 +112,7 @@ The occlusion pass costs time even when there is nothing to draw, so it runs onl
 
 The design in `docs/entity-render.md` aims at 100,000 mobs in one world without a frame drop. That number is the goal of the note and is not a measured result. The note has a section for stress scenes and gates, and the numbers behind each size are in `docs/entity-render-budget.md`.
 
-The ECS holds the state of each mob, and the GPU holds a projection of that state in a persistent slot. The CPU writes a slot only when something changes, which means a packet, a tick or a script input. The GPU does the rest, and only for visible mobs: it culls, computes the poses, expands the faces and draws. The poses come from Molang, the expression language that the client entity definitions use, and `mcrs_molang_wgsl` lowers the Molang channels to WGSL shader code.
+The ECS holds the state of each mob, and the GPU holds a projection of that state in a persistent slot. The CPU writes a slot only when something changes, which means a packet, a tick or a script input. The GPU does the rest, and only for visible mobs: it culls, computes the poses, expands the faces and draws. The poses come from Molang, the expression language that the client entity definitions use, and `mcrs_molang` lowers the Molang channels to WGSL shader code.
 
 The note defines three execution paths of the mobs for graphics adapters of different capabilities.
 
@@ -127,7 +128,14 @@ Only the full path of the mobs is built. The renderer runs the entity passes whe
 
 A mob that is far away does not need its full rig, the set of bones that poses the model. For each pair of a model and a texture, the renderer bakes a small set of views. A set has 16 yaws and 9 elevations at 64 by 64 texels and takes about 4.7 MB. A far mob is then drawn as an impostor, which is one quad that shows the nearest view. The renderer bakes a set lazily, when a model and a texture first appear on an active mob. Full rigs have a cap, and impostors have none. The note records the cost of each step and the choices that did not help.
 
+<Media src="picture/client-mobs-near-and-far.png" alt="Fifty pigs on a flat world, from a few blocks away to the horizon" caption="Pigs from 8 to 125 blocks away" />
+
 A player draws through the same passes. Its skin is a layer of the entity textures that the renderer writes when the skin arrives, so a new skin needs no rebuild. A player with a skin keeps the full rig at each distance, because a baked view would keep an old skin. The server sends the pose of each player, and the client draws another player sneaking, swimming, crawling, sleeping, gliding or in a spin attack with the animations in `assets/mcrs/entity/animations/player.animation.json`. The camera and the ray that finds the target block follow the eye height of the pose of the local player.[^970] A program with no server, such as a world viewer, adds a player with `host_living_entity` from `mcrs_minecraft_entity_visual`, moves it through its `Motion` component, and gives it a model with the `PlayerModel` component and a skin with the `PlayerSkin` component. The rules are in `docs/spec/client-player-render.md`.
+
+<div class="mcrs-media-row">
+<Media src="picture/client-player-pose-standing.png" alt="Another player named Alex standing" caption="Another player standing" />
+<Media src="picture/client-player-pose-sneaking.png" alt="The same player crouching, turned sideways" caption="The same player sneaking" />
+</div>
 
 The survival inventory screen and the survival tab of the creative inventory draw the local player through the same passes. `ShowsFigure` on the top screen supplies its `FigurePlacement`. The cull, the pose and the expand run a second time for this figure view, and `FigureDraw` draws its faces into a render pass of the host.
 
@@ -142,6 +150,12 @@ Chat, screens and tooltips flatten text through `mcrs_minecraft_text_flatten`. S
 ## Name tags and sign text
 
 Name tags face the camera above players and named mobs. A host's `NameTag` takes precedence over the custom name from entity data; a player's profile name is the fallback. A mob also needs `SyncedData.name_visible`. Tags appear at distances below 64 blocks, or below 32 while crouching. Invisible entities and entities marked `CameraEntity` have no tag. A normal tag draws faint text through blocks and opaque text with depth; a crouching tag draws once with depth.[^1062]
+
+<div class="mcrs-media-row">
+<Media src="picture/client-name-tag.png" alt="Another player with the name Alex above the head" caption="A player's name tag" />
+<Media src="picture/client-name-tag-through-wall.png" alt="A stone brick wall with the tag Alex showing through it" caption="The tag shows faintly through a wall" />
+<Media src="picture/client-name-tag-sneaking-hidden.png" alt="The same wall with no tag, because the player behind it is crouching" caption="A crouching player's tag stays hidden" />
+</div>
 
 `NameTagPlugin` in `mcrs_minecraft_client::name_tag` is included by `ClientTerrainPlugin`. A host can add it after the renderer and entity plugins, set `NameTag` on an entity and mark the camera's entity with `CameraEntity`. The client does not yet supply the crosshair target, hidden-HUD state or passenger state to the visibility check, so those rules do not affect tags yet. Team visibility and a score line below the name are also absent. The text pass works on the minimal WebGL2 path even though that path draws no entity models.[^1062]
 

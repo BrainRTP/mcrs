@@ -95,7 +95,7 @@ Limits per model: 128 bones, a depth of 16 and 2048 cuboids (EGEO-LIM-001). The 
 model over a limit with a diagnostic.
 
 The entity textures go into `texture_2d_array` layers. The model crate already pads entity
-textures to square layers (`crates/mcrs_minecraft_model/src/atlas.rs`). The layer count of one
+textures to square layers (`crates/render/world/mcrs_minecraft_model/src/atlas.rs`). The layer count of one
 array comes from the adapter: `min(2048, max_texture_array_layers)`. WebGL2 guarantees only 256.
 Thus the constant `ARRAY_LAYERS = 2048` of `atlas.rs` becomes a value that the renderer gives
 at startup, and the entity textures split across several arrays when one array is full. A
@@ -145,7 +145,7 @@ When the client tick of the record is older than the previous tick of the client
 values equal the current values.
 
 An integer block position keeps full precision far from the origin. The shader subtracts the
-camera section of `CameraOrigin` (`crates/mcrs_minecraft_render/src/frame.rs`) in `i32` first,
+camera section of `CameraOrigin` (`crates/render/world/mcrs_minecraft_render/src/frame.rs`) in `i32` first,
 then converts to `f32` and adds the fraction. The pose and the bone matrices stay in internal
 space of the entity. The vertex shader adds the entity transform relative to the camera, the same
 as the terrain does. At 10⁵ blocks, the step of an `f32` world position is 0.125 model unit,
@@ -337,7 +337,7 @@ The CPU sets the flag `full rig only` while the entity dies or is upside down.
 
 One lane per full rig, grouped by client entity definition. Each definition with full rigs gets
 one indirect dispatch of its own pose pipeline. An impostor gets no pose. The pose pipeline contains the WGSL
-function that `mcrs_molang_wgsl` generates for the definition. A lane:
+function that `mcrs_molang::wgsl` generates for the definition. A lane:
 
 1. interpolates the previous and current tick records with the partial tick, computes the
    clock `C` (section 4.2),
@@ -524,7 +524,7 @@ runs in CI on native.
 The three paths share:
 
 - the static data of section 3 and the slot records of section 4;
-- the compiled channels: the WGSL of `mcrs_molang_wgsl` for the compute paths, and the CPU batch
+- the compiled channels: the WGSL of `mcrs_molang::wgsl` for the compute paths, and the CPU batch
   VM of `mcrs_molang` for the same channels on the Minimal path (`docs/molang.md`, section 10).
   The Minimal path does not use the CPU twin. Its poses agree with the GPU paths within
   EANIM-GPU-003, not bit for bit;

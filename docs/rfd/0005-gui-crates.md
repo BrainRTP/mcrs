@@ -50,11 +50,11 @@ Each fact has the way it was found. The values are the state of the working tree
 
 | Fact | Source |
 |---|---|
-| 156 entries in `src/`: 155 Rust files and one shader | `ls crates/mcrs_minecraft_client_gui/src \| wc -l` |
-| 25,369 lines of Rust | `cat crates/mcrs_minecraft_client_gui/src/*.rs \| wc -l` |
+| 156 entries in `src/`: 155 Rust files and one shader | `ls crates/app/mcrs_minecraft_client_gui/src \| wc -l` |
+| 25,369 lines of Rust | `cat crates/app/mcrs_minecraft_client_gui/src/*.rs \| wc -l` |
 | 0 module cycles, 32 field leaks, 2 `wide-directory` (`crates/` and `src/`) | `deslop-please mcrs_minecraft_client_gui` |
-| 60 normal dependencies | `crates/mcrs_minecraft_client_gui/Cargo.toml` |
-| 55 `pub mod`, 26 import paths in `mcrs_minecraft_client` | `src/lib.rs`, `grep -rho 'client_gui::[a-z_]*' crates/mcrs_minecraft_client/src` |
+| 60 normal dependencies | `crates/app/mcrs_minecraft_client_gui/Cargo.toml` |
+| 55 `pub mod`, 26 import paths in `mcrs_minecraft_client` | `src/lib.rs`, `grep -rho 'client_gui::[a-z_]*' crates/app/mcrs_minecraft_client/src` |
 | 16 expectations of the ECS lint, 7 of `clippy::too_many_lines` | `grep -n 'mcrs::\|too_many_lines' src/*.rs` |
 | `Screen` is matched in 28 GUI files and 2 files of `mcrs_minecraft_client` | `grep -l 'Screen::'` |
 | `ChatInput(pub ChatScreen)` is a resource of `client_world` | `mcrs_minecraft_client_world/src/chat.rs` |
@@ -115,13 +115,10 @@ The maintainer decided these points. The numbers are the numbers of this page.
 11. **The atlas is a Bevy `Image` asset** with `RenderAssetUsages::RENDER_WORLD`. The main world
     rasterises a missed glyph into `GlyphUploads`. `FontCells` and `GuiAtlasImage` end.
     `Font::unifont_cell` is the one path to a unifont cell.
-12. **A dependency or a natural boundary of meaning forces a split.** No crate exists for a
-    topic alone. 15 entries is the default threshold of `deslop-please`, not a rule of the
-    project. It is a soft guide. A crate above it splits only where a natural boundary exists.
-    If no boundary exists, the `wide-directory` finding of that crate is accepted. No crate is
-    provisional, and no review after a step decides the map. The skill `rust-style` says to split
-    a crate only when a dependency forces the split. By the decision of the maintainer, this
-    determination overrides that rule for this RFD.
+12. **The crate rule of RFD 14 applies.** Each crate of this RFD has at most 15 entries in
+    `src/`, and each part has a dependency of its own or a user of its own. No finding of
+    `wide-directory` is accepted. No crate is provisional, and no review after a step decides
+    the map.
 13. **Redesign a part before its move. Move a part as soon as its redesign is done.** A pure move
     step edits only `use` paths and `Cargo.toml`. Step 6 is a redesign step, not a pure move: it
     creates `resource_pack` and changes the font loader. A move waits for the crates that the
@@ -162,6 +159,32 @@ The maintainer decided these points. The numbers are the numbers of this page.
     renderer. The figure names no screen. It reads the component `ShowsFigure` of the top screen.
 23. **`GuiPointer` follows WID-PTR-005 and CPR-FIG-003.** The pointer is the last position that
     the platform reported. Section "GuiSize and GuiPointer" gives the rule.
+24. **The interface of a GUI crate is what another crate calls, and it stays narrow.** A GUI
+    crate has no `shallow-module` finding of `deslop-please`, and it has no entry for one in
+    `.deslop-please.allow`. A fix moves a function to its one user, moves the logic of a caller
+    into the crate, or gives a value that answers a question. A fix never renames a function to
+    change a count. Determinations 25 to 28 apply this rule. They replace the parts of
+    determinations 13 and 17 and of step 7 that name the items they move.
+25. **The fade is a fact of the screen.** `GuiFade` moves from `gui_scene` to `gui_screen`, as
+    `Backdrop` and `ShowsFigure` did. The title writes it. `gui_render` reads it and applies it
+    to the quads of the batch, so the function that applies it belongs to `gui_render`.
+    `gui_screen` still depends on no other GUI crate. The reason: the scene never read the fade.
+26. **`GuiSize` holds the framebuffer.** `GuiSize` has the field `framebuffer`: the physical
+    size of the primary window, with each axis at least 1. The figure and the maximum GUI scale
+    read the field. They do not read the window, and `window_framebuffer` is no public name.
+    The reason: the window has one projection, with one writer.
+27. **A gate that names no type of the scene is not in the scene.** `changed_or_removed` goes
+    to the crate of its one user, the hotbar: `client_gui` today, `gui_hud` at its move.
+    `spawn_layer` ends. A plugin spawns its layer entity when the plugin builds. This changes
+    the gate table of determination 17.
+28. **The creative geometry answers questions.** `menu_geometry` gives no corner getter for
+    each kind of slot and no part of the scroll formula. A slot gives its corner, and the
+    geometry lists the slots of a tab kind in draw order. One value, made from the tab kind and
+    the content length, gives the scroll after a wheel step, after a drag and after a change
+    of the content, the content index of a grid slot, and the thumb. The reason: the creative
+    screen held copies of the grid constants and of the scroll formula. A cut of the crate
+    into a creative part and a menu part stays rejected, because each part has the one user
+    `client_gui` (RFD 14, determination 8).
 
 ## Proposal
 
@@ -178,13 +201,14 @@ exists for each item.
 | `mcrs_minecraft_font` | 3 | no: `text`, `lang`, `nbt` | Font data, glyph cache, text layout, wrap, translation | Dependency: no Bevy. A sign renderer or a map viewer takes it alone. |
 | `mcrs_minecraft_container_gesture` | 3 | yes | The state machine of the click, drag and quick-move gestures of a container, and the drag preview value | Dependency: no Bevy. A bot takes it without a GUI. |
 | `mcrs_minecraft_gui_atlas` | 6 | no: Bevy asset, image | The GUI image assets, the atlas layout and load, the sprites, the stitch requests | Dependency: `resource_pack` and Bevy image, and no window. Boundary: the images of a pack, apart from the frame. |
-| `mcrs_minecraft_gui_scene` | 6 | no: Bevy window | Layers, GUI size, pointer, phases, fade, the generic draw gates, the F3 chord | Dependency: Bevy window and `client_widget`. Boundary: the frame that each draw writes into. |
-| `mcrs_minecraft_gui_primitives` | 6 | no: Bevy | Text, tooltip, item icon, decorations, sprite draw, tile, box, the in-game gradient | Dependency: the font layout and the item crates (`item_stack`, `item_table`, `registries`, `model`). The scene takes none of them. |
+| `mcrs_minecraft_gui_scene` | 6 | no: Bevy window | Layers, GUI size, pointer, phases, the generic draw gates, the F3 chord | Dependency: Bevy window and `client_widget`. Boundary: the frame that each draw writes into. |
+| `mcrs_minecraft_gui_primitives` | 6 | no: Bevy | Text, tooltip, sprite draw, tile, box, the in-game gradient | Dependency: the font layout. The scene does not take it. |
+| `mcrs_minecraft_gui_item_icon` | 6 | no: Bevy, `model` | The item icon of a slot, the icon draw, the count and durability decorations | Dependency: the item crates (`item_stack`, `item_table`, `registries`, `model`). The scene and the primitives take none of them. |
 | `mcrs_minecraft_gui_render` | 6 | no: wgpu | The batch, the pipeline, the extract, the background and the panorama view | Dependency: wgpu (determination 7). |
-| `mcrs_minecraft_gui_screen` | 6 | yes, not checked: Bevy 0.20 has no build for `wasm32v1-none` | The screen stack, the shared parts of a screen, `Backdrop`, `WorldShown`, `ShowsFigure` | Dependency: Bevy ECS, app, input and math only (determination 5). A dialog takes it. |
+| `mcrs_minecraft_gui_screen` | 6 | yes, not checked: Bevy 0.20 has no build for `wasm32v1-none` | The screen stack, the shared parts of a screen, `Backdrop`, `WorldShown`, `ShowsFigure`, `FigurePlacementSystems`, `GuiFade` | Dependency: Bevy ECS, app, input and math only (determination 5). A dialog takes it. |
 | `mcrs_minecraft_gui_menu` | 6 | no: Bevy | The host of a widget menu: layout state, draw, input, cursor | Boundary: the widget host that every screen crate and a dialog share. It reads no client world. |
 | `mcrs_minecraft_gui_chat` | 7 | no: Bevy | Chat lines, chat screen, chat key, suggestions | Dependency: `chat_client` with `bevy`, `command`. |
-| `mcrs_minecraft_gui_figure` | 7 | no: Bevy | The inventory figure: placement, projection, pose | Dependency: `pose`, `entity_visual` and `entity_render` (determination 22). |
+| `mcrs_minecraft_gui_figure` | 7 | no: Bevy | The inventory figure: placement, projection, pose | Dependency: `pose`, `entity_visual` and `entity_render` (determination 22). The crate is in `crates/app/gui`, because it reads the client world and the network. |
 | `mcrs_minecraft_gui_container` | 7 | no: Bevy | Container screens, hotbar, item tooltip, container backgrounds, the Bevy side of the gestures | Dependency: `container_gesture`, the inventory engine crates, `item_tooltip`, `player_holders`. |
 | `mcrs_minecraft_gui_creative` | 7 | no: Bevy | The creative screen | Dependency: `creative_content`, `creative_report`. |
 | `mcrs_minecraft_gui_hud` | 7 | no: Bevy | Health, game mode switcher | Boundary: the parts that draw over a world with no screen, and the switcher of the chord F3 and F4. Its dependencies `damage` and `entity_attribute` are not unique to it. |
@@ -200,6 +224,11 @@ and the settings of the client. `gui_options` stays apart from `gui_session`, be
 Layer 6 depends on no network, no client world and no server, so `gui_render` and `gui_menu` may
 depend on `gui_screen`. The screen crates read the client world and the network, so they sit in
 layer 7, as does the later crate `mcrs_minecraft_gui_dialog` (section "Dialog readiness").
+
+The crates of layer 7 are in the directory `crates/app/gui`. The layer check of `xtask` refuses
+a crate in `crates/render` that depends on `network` or on a crate in `crates/engine`. A screen
+crate reads the client world, so it cannot be in `crates/render/gui`. The crates of layer 6 stay
+in `crates/render/gui`.
 
 ### Dependency graph
 
@@ -305,8 +334,8 @@ holds all the types that it reads.
 |---|---|---|
 | `gui_frame_changed` | `GuiSize`, `GuiAtlasLayout`, `Font` | `gui_scene`, module `draw_gate` |
 | `layer_stale::<Kind>` | `gui_frame_changed`, `layer_due` | `gui_scene`, module `draw_gate` |
-| `changed_or_removed::<Component>` | Any component | `gui_scene`, module `draw_gate` |
-| `item_icons_changed` | `ItemTable`, `CurrentRegistries`, `ItemModels`, `IconMeshes` | `gui_primitives`, module `item_icons` |
+| `changed_or_removed::<Component>` | Any component | The crate of the hotbar, module `draw_gate` (determination 27) |
+| `ItemIcons::changed` | `ItemTable`, `CurrentRegistries`, `ItemModels`, `IconMeshes` | `gui_item_icon`, module `item_icons` |
 | `slot_view_changed` | `ShownDragPreview`, `SlotIcon`, the holders and the open menu | `gui_container`, module `slot_view_changed` |
 
 **The tooltip.** `Tooltip` is a component on the layer entity of each screen kind. The input
@@ -402,7 +431,7 @@ the atlas needs no `mcrs_minecraft_model`.
 
 ### GuiSize and GuiPointer
 
-`GuiSize` (width, height and scale) and `GuiPointer` are resources. One system of
+`GuiSize` (width, height, scale and framebuffer, determination 26) and `GuiPointer` are resources. One system of
 `GuiPointerPlugin` writes each with `set_if_neq` in `PreUpdate`, from the window and `GuiConfig`. They replaced
 `GuiScene` and `MenuExtent`. The `Pointer` parameter of `menu_input` and the function
 `creative_pointer` read them.
@@ -726,19 +755,22 @@ of `mcrs_minecraft_model`. It has no Bevy and is not part of `mcrs_minecraft_res
   `gui_atlas_load` that draws the nine-slice button, to `sprite_draw` in the primitives.
 - Dependencies: `font`, `resource_pack`, Bevy asset and image.
 
-**`mcrs_minecraft_gui_scene`** (14 files). Modules: `gui_size`, `gui_pointer`, `gui_config`,
-`gui_quad`, `gui_layer`, `gui_band`, `scene_icon`, `gui_phase`, `layer_due`, `gui_fade`,
-`draw_gate`, `debug_chord` (→), `gui_scene_plugin` (→, from `gui_plugin`).
+**`mcrs_minecraft_gui_scene`** (13 files). Modules: `gui_size`, `gui_pointer`, `gui_config`,
+`gui_quad`, `gui_layer`, `gui_band`, `scene_icon`, `gui_phase`, `layer_due`, `draw_gate`,
+`debug_chord` (→), `gui_scene_plugin` (→, from `gui_plugin`).
 
 - Public names: `GuiSize`, `GuiConfig`, `GuiPointer`, `GuiQuad`, `GuiLayer`, `GuiBand`,
-  `SceneIcon`, `GuiPhase`, `GuiFade`, `layer_due`, `gui_clock`, `gui_frame_changed`,
-  `layer_stale`, `changed_or_removed`, `DebugModifier`, `DebugOverlay`, `DebugOverlayToggle`,
-  `GuiScenePlugin`.
+  `SceneIcon`, `GuiPhase`, `layer_due`, `gui_clock`, `gui_frame_changed`, `layer_stale`,
+  `DebugModifier`, `DebugOverlay`, `DebugOverlayToggle`, `GuiScenePlugin`. Another crate calls
+  the functions of seven things: `GuiLayer`, `QuadSink`, `GuiQuad`, `GuiSize`, `GuiPointer`,
+  `gui_clock` and `layer_stale` (determination 24).
 - `debug_chord` holds the state of the F3 chord. `DebugModifier` records that F3 served as a
   modifier. `DebugOverlay` records that the F3 screen shows. `DebugOverlayToggle` is the system
   set of the F3 overlay toggle. The game mode switcher writes `DebugModifier` and runs before the
-  set. `gui_debug` puts `toggle_overlay` in the set. So `gui_hud` does not depend on `gui_debug`.
-- `GuiScenePlugin` holds only the generic scene: size, pointer, layers, fade and phases. The
+  set. `DebugOverlayPlugin` of `gui_debug` puts `toggle_overlay` in the set. So `gui_hud` does not
+  depend on `gui_debug`.
+- `GuiScenePlugin` holds only the generic scene: size, pointer, layers and phases. The fade
+  belongs to `gui_screen` (determination 25). The
   tooltip, the batch and the glint belong to `GuiRenderPlugin`. The scene has no edge to
   `client_world`, because `GuiPlugin` loses its field `screen` in step 5.
 - Dependencies: `atlas`, `font`, `mcrs_minecraft_item_icon`, `client_widget` (for `GuiPoint`),
@@ -800,10 +832,11 @@ after step 10). Modules: `atlas_quad`, `gui_batch`, `gui_batch_build`, `gui_item
 
 **`mcrs_minecraft_gui_screen`** (11 files, new). Modules: `screen_entry`, `screen_stack`,
 `top_screen`, `escape_rule`, `world_pause`, `backdrop`, `world_shown`, `shows_figure`,
-`close_top_screen`, `gui_screen_plugin`.
+`close_top_screen`, `gui_fade` (determination 25), `gui_screen_plugin`,
+`figure_placement_systems` (step 19).
 
 - Items: the table "The shared parts" of section "The screen model", and `FigurePlacement`: a
-  rect and a scale. Its creative placement goes to `gui_creative`, and its feet and eye points
+  rect and a scale. The set `FigurePlacementSystems` holds the systems that write `ShowsFigure`. Its creative placement goes to `gui_creative`, and its feet and eye points
   stay in `gui_figure`.
 - Dependencies: `bevy_ecs`, `bevy_app`, `bevy_input`, `bevy_math`. It is `#![no_std]`, but no
   check builds it without `std`. The check of `xtask portability` builds for `wasm32v1-none`,
@@ -833,9 +866,10 @@ half), `hover` (becomes the resolved hit), `viewer` (the kernel half), `modifier
 - `inventory_window_corner` of `inventory_figure` moves with the survival placement to
   `gui_container` in step 9. A test of `menu_screen` reads it.
 - Public names: `InventoryFigurePlugin`, `InventoryFigure`, `FigureView`.
-- Dependencies: `primitives` (for `irect`), `scene`, `gui_screen`, `client_world`,
-  `entity_render`, `entity_visual`, `entity`, `pose`, `item_icon`, `network`, `protocol_game`. It
-  has no edge to `menu_geometry`, `inventory_client` or a screen crate.
+- Dependencies: `scene`, `gui_screen`, `client_world`, `entity_render`, `entity_visual`,
+  `engine_entity_visual`, `entity_type_key`, `pose`, `network`, `protocol_game`, `uuid`.
+  Dev-dependency: `item_icon`. It has no edge to `menu_geometry`, `inventory_client` or a screen
+  crate.
 
 **`mcrs_minecraft_gui_container`** (16 files). Modules: `menu_screen`, `menu_stacks`,
 `menu_label_text`, `hotbar`, `shown_drag_preview` (→), `gesture_input` (→), `inventory_clicks`
@@ -898,18 +932,21 @@ projection of `slot_icon`), `item_key_codes`, `wheel_notches`, `menu_background`
   `item_icon`, `item_key`, `item_stack`, `item_table`. Dev-dependencies: `model`,
   `mcrs_minecraft_resource`, `primitives` with `test-support`.
 
-**`mcrs_minecraft_gui_debug`** (9 files). Modules: `debug_screen`, `debug_displayer`,
-`debug_entry_fps`, `debug_entry_network`, `debug_entry_position`, `debug_entry_system_specs`,
-`chunk_map`, `light_levels`.
+**`mcrs_minecraft_gui_debug`** (10 files, in `crates/app/gui`). Modules: `debug_screen`,
+`debug_displayer`, `debug_entry_fps`, `debug_entry_network`, `debug_entry_position`,
+`debug_entry_system_specs`, `chunk_map`, `light_levels`, `debug_overlay_plugin` (→, from
+`toggle_overlay`).
 
 - The crate moves today's modules as they are (determination 15). Step 2 makes the refresh
   condition a named function with `mcrs::event_condition`. It draws with Bevy UI and Bevy text.
-- Public names: `DebugScreenPlugin`, `DebugScreenDisplayer`, `DebugScreenSet`, `ChunkMapPlugin`,
-  `LightLevelsPlugin`.
+- Public names: `DebugScreenPlugin`, `DebugOverlayPlugin`, `DebugScreenDisplayer`,
+  `DebugScreenSet`, `collecting`, `display_fps`, `display_version`, `display_system_specs`,
+  `ChunkMapPlugin`, `JoinedTraces`, `LightLevelsPlugin`. The client app orders its own debug
+  entries against the three display functions.
 - Dependencies: `scene` (for `DebugOverlay` and `DebugOverlayToggle`), `client_world`,
   `engine_world`, `network`, `render_probe`, `volume`, `mcrs_voxel`, `mcrs_minecraft_core`,
-  `mcrs_minecraft_resource`, Bevy UI and text. Dev-dependency: `mcrs_minecraft_dimension`. It
-  has no edge to `gui_screen`.
+  `mcrs_minecraft_resource`, Bevy UI and text. Dev-dependencies: `dimension_key`,
+  `resource_id`. It has no edge to `gui_screen`.
 
 **`mcrs_minecraft_gui_options`** (9 files). Modules: `options_screen`, `option_sub_screen`,
 `accessibility_settings_screen`, `controls_screen`, `mouse_settings_screen`,
@@ -1047,6 +1084,113 @@ screen. On a change, it sends the value to the local server thread. While the va
 the client skips its fixed main loop. Thus it runs no world tick, and its partial tick stays at
 the value of the start of the pause (MENU-PAUSE-012). Step 10 adds `WorldPause` and its reader.
 
+### Amendment: the public model of `menu_geometry`
+
+This part replaces the names `CREATIVE_TABS`, `CreativeTabIndex`, `CreativeBackground` and the
+static functions of `CreativeGeometry` in the text above. The steps of the migration keep their
+order.
+
+**The problem.** The crate shows ten things and 30 of its 57 functions. A user asks many small
+questions and does the composition itself: it gets the window corner, then it gives the corner
+back for each hit test. `CreativeGeometry` has no data. A tab has two types and one public table.
+
+**The model.** The crate shows seven things. Each thing answers the questions of one subject.
+
+| Thing | Subject | Questions |
+|---|---|---|
+| `MenuGeometry` | The window of one container menu | `of_layout`, `window`, `background`, `entries`, `entry_area`, `clicked_at`, `is_inventory` |
+| `CreativeGeometry` | The creative screen for one screen size, one selected tab and one set of visible tabs | `new`, `hit`, `tab_under`, `slots`, `tabs`, `search_box`, `sprites` |
+| `CreativeScroll` | The scroll state of the creative grid | `top`, `wheel`, `drag`, `change_content`, `content_index`, `thumb`, `can_scroll` |
+| `CreativeTab` | One tab of the creative screen | `all`, `new`, and the accessors for the id, the kind, the title key and the icon |
+| `CreativeTabKind` | The kind of a tab | `background`, `backgrounds`, `has_title` |
+| `CreativeHit` | The element under the pointer | `corner`, `menu_index` |
+| `VisibleTabs` | The set of visible tabs | `always`, `with`, `contains` |
+
+**The rules.**
+
+- `MenuGeometry` has one entrance, `of_layout`. The constant `INVENTORY` stays. A user that
+  needs each container background makes the layout of each menu type.
+- `CreativeGeometry` is a value. A user makes it from the screen size, the selected tab and the
+  visible tabs. A user does not store it. A user makes it again when one of the three inputs
+  changes.
+- `CreativeGeometry::hit` and `CreativeGeometry::tab_under` take only the pointer.
+- `CreativeGeometry::tabs` gives one picture for each visible tab: the tab, the sprite, the
+  sprite area and the icon position. The sprite methods of a tab become private.
+- `CreativeGeometry::sprites` gives each sprite that the creative screen draws.
+  `CreativeTabKind::backgrounds` gives each background of the creative screen.
+- `CreativeTabKind::background` gives a `BackgroundPart`. `CreativeBackground` becomes private.
+- `CreativeTab` is one `Copy` handle. It replaces `CreativeTabIndex`, the public row type and
+  the public table `CREATIVE_TABS`. The row, the alignment and the table become private.
+- An area that the crate gives is relative to the window corner, unless its name says
+  otherwise. `CreativeGeometry::search_box` is relative to the screen.
+
+**The code steps.**
+
+1. `MenuGeometry` gets one entrance. `CreativeGeometry` becomes a value and gives the tab
+   pictures and the sprites. `CreativeTabKind` gives the backgrounds.
+2. `CreativeTab` becomes the one handle of a tab.
+
+**No cut into two crates.** The container part and the creative part are two subjects. A cut
+needs a witness of the crate rule of RFD 14. Today `client_gui` is the only user and it uses
+both parts. The witness exists after steps 20 and 21: `gui_container` builds without the
+creative part. The cut is a step of that migration, not of this amendment. The directory stays
+wide until then.
+
+### Amendment: the public model of `gui_primitives`
+
+This part replaces the names `draw_text_without_shadow`, `draw_str_without_shadow`,
+`decorations` and `item_icons_changed`, and the module `tooltip_layer`, in the text above. It
+also changes the crate of `build_icon_meshes`, `TooltipLayer` and `draw_tooltip`. The steps of the migration keep their order.
+
+**The problem.** The crate shows 15 things and 23 of its 37 functions. Two text functions differ
+from two others only in the shadow. The draw of the tooltip layer and the build of the icon meshes
+each have one user, `gui_render`.
+
+**The model.**
+
+- `draw_text` and `draw_str` take a `Shadow`. The functions `*_without_shadow` end.
+- `Decorated::draw` replaces `decorations`.
+- `ItemIcons::changed` replaces `item_icons_changed`. The gate reads the same resources.
+- `Tooltip::draw` draws one request. `TooltipLayer` and `draw_tooltip` move to
+  `gui_render_plugin` of `gui_render`, and become private.
+- `build_icon_meshes` moves to `gui_render_plugin` of `gui_render`, and becomes private.
+
+**What stays open.** After this change the crate shows 10 things. `draw_sprite`,
+`tile_texture`, `draw_outlined_box`, `irect` and `point` are free functions with no type of the
+crate. `SlotIcon::of` and `Decorated::draw` each have one production user. These questions stay
+open:
+
+- Does `gui_scene` own `irect` and `point`?
+- Does `ItemIcons` give the `SlotIcon` of a stack to `slot_icon_plugin`?
+- Does `gui_render` own `Decorated`, because the batch draws the decorations of each icon?
+
+### Amendment: the item icons leave `gui_primitives`
+
+This part replaces the modules `item_icons`, `slot_icon`, `item_decorations` and `irect` of
+`gui_primitives` in the text above.
+
+**The problem.** The item icons take four crates that no other primitive takes: `item_stack`,
+`item_table`, `registries` and `model`. A user that draws only text and sprites pays for them.
+
+**The model.**
+
+- The crate `mcrs_minecraft_gui_item_icon` holds `ItemIcons`, `SlotIcon`, `Decorated` and
+  `CountLabel`.
+- `gui_item_icon` takes `gui_primitives` for the text draw of the count.
+- `gui_primitives` takes no item crate in production. Its feature `test-support` takes
+  `item_table`, `game_registries` and `model`, because `gui_test_assets` keeps `TABLE` and
+  `MODELS`.
+- `gui_render` and `client_gui` take both crates.
+- `Decorated` stays with the icons. `gui_render` is its one production user, but the
+  decorations are the item part of a slot, and `gui_render` does not need to own them.
+- `irect` and `point` end. `GuiPoint::ivec2` and the corners `GuiRect::min` and
+  `GuiRect::max` replace them in `client_widget`, which owns the two types. These return glam
+  `IVec2`. The caller makes the `IRect` with `IRect::from_corners`, because `IRect` is a type of
+  `bevy_math` and `client_widget` takes no Bevy crate.
+
+This part closes two questions of the previous amendment: `client_widget` owns the conversions
+of `irect` and `point`, and `gui_item_icon` owns `Decorated`.
+
 ## Migration
 
 The migration lands in a series of pull requests. Each step is one commit, and each commit builds
@@ -1079,10 +1223,10 @@ Line counts are estimates of the added lines, from `wc -l` of the modules that c
 | 16 | `gui_menu` | Move the menu host; add its own `menu_test_app` | about 2,300 |
 | 17 | `creative_content`, `creative_report`, `menu_geometry`, `client_gui` | The search type, the tab accessor, the embedded report | about 400 |
 | 18 | `gui_chat` | Move chat | about 1,400 |
-| 19 | `gui_figure` | Move the inventory figure | about 450 |
+| 19 | `gui_figure`, `gui_screen` | Done: move the inventory figure; the set `FigurePlacementSystems` | about 450 |
 | 20 | `gui_container` | Move the container screens | about 2,900 |
 | 21 | `gui_creative` | Move the creative screen | about 3,200 |
-| 22 | `gui_debug`, `gui_hud` | The F3 screen and the HUD | about 1,400, 900 |
+| 22 | `gui_debug`, `gui_hud` | Done for `gui_debug`: the F3 screen. Then the HUD | about 1,400, 900 |
 | 23 | `gui_options`, `gui_session`, `gui_worlds` | In this order | about 800, 1,400, 1,500 |
 | 24 | `client`, workspace | Delete `client_gui`; update `docs/crates.md` | small |
 
@@ -1102,7 +1246,7 @@ What each move needs, and the step that provides it:
 | 15 multi-line edit box | step 14, WID-MLE-001 to WID-MLE-023 | 14 |
 | 16 `gui_menu` | `Menu` as a component, `gui_screen`, the primitives | 7, 9, 10 |
 | 18 `gui_chat` | `ChatScreen` as an entity, `gui_menu` | 9, 16 |
-| 19 `gui_figure` | `ShowsFigure`, `gui_primitives` | 7, 9 |
+| 19 `gui_figure` | `ShowsFigure`, `gui_scene` | 7, 9 |
 | 20 `gui_container` | `container_gesture`, `gui_menu`, the stitch requests, the split of `inventory_clicks` | 4, 5, 9, 16 |
 | 21 `gui_creative` | `gui_container`, the search type | 17, 20 |
 | 22 `gui_debug` | `gui_scene` with `debug_chord` | 7 |
@@ -1185,7 +1329,9 @@ The step is done.
   `config`, and `GuiPlugin` adds it. `toggle_overlay` stays in `client_gui` until step 22.
 - The scene also makes these names public: `GuiPointerPlugin`, `GuiPointerSystems`, `spawn_layer`,
   `GuiLayerOrder`, `sprite`, `WHITE` and `window_framebuffer`. `MenuInputSystems` runs after
-  `GuiPointerSystems`, so the pointer does not name a set of the menu.
+  `GuiPointerSystems`, so the pointer does not name a set of the menu. Determinations 25 to 27
+  later take `GuiFade`, `changed_or_removed`, `spawn_layer` and `window_framebuffer` out of the
+  scene.
 - `mcrs_minecraft_gui_primitives` holds the text draw, the tooltip, the item icons and
   decorations, the sprite draw, the texture tile, the outlined box and the in-game gradient.
   `SlotIcon` moves without its projection. `SlotIconPlugin` stays in `slot_icon_plugin` of
@@ -1281,6 +1427,37 @@ open" reads both the enum and `ScreenStack` until step 11. That is one migration
 Step 11 deletes the old path. Each step reproduces today's screens, their parents and their Escape
 rules. It adds no feature, except the behaviours of the table in section "The screen model".
 
+### Step 22: the F3 screen
+
+The move of `gui_debug` is done. The crate is the first crate in `crates/app/gui`.
+
+- The step takes the F3 key out of `DebugScreenPlugin`. `DebugOverlayPlugin` adds
+  `DebugOverlay`, `DebugModifier` and the system `toggle_overlay` in the set
+  `DebugOverlayToggle`. `DebugScreenPlugin` adds `DebugOverlayPlugin`, so one plugin registers
+  the F3 key. The refresh of the F3 screen runs after the set.
+- The file `toggle_overlay` becomes `debug_overlay_plugin`, because the plugin is its primary
+  item.
+- The tests of the chord F3 and F4 check two plugins together: `GameModeSwitcherPlugin` and
+  `DebugOverlayPlugin`. They stay beside the switcher in `client_gui`, which has a
+  dev-dependency on `gui_debug`.
+- `debug_entry_fps` and `debug_entry_system_specs` each have a function `display`. The root of
+  the crate re-exports them as `display_fps` and `display_system_specs`.
+
+### Step 19: the inventory figure
+
+The move of `gui_figure` is done. The crate is in `crates/app/gui`, because the layer check
+refuses its edges to `client_world` and `network` from `crates/render`.
+
+- `gui_screen` has the system set `FigurePlacementSystems`. The systems that write `ShowsFigure`
+  are in the set, and the pose system of the figure runs after it. So the figure and the screen
+  crates do not name the systems of each other.
+- `placed_at` moves from `figure_points` to `container_screen`, because the container screen and
+  the creative screen are its users. It moves with the survival placement to `gui_container` in
+  step 20.
+- The tests of `gui_figure` use the survival and creative placements at the window corner of an
+  854 by 480 window as fixed values. The test of `container_screen` checks the survival rect.
+- The crate uses std: `mcrs_minecraft_network` and `mcrs_minecraft_entity_render` need it.
+
 ### The moves
 
 Steps 4, 7, 8, 13, 16 and 18 to 23 are pure move steps. They move modules with no edit besides
@@ -1333,7 +1510,7 @@ The maintainer considered these options.
 | The screen stack in a client part above layer 4 | Rejected (determination 5). The stack holds no network and no world, so it is layer 6, and `gui_render` and `gui_menu` may take it. |
 | `inventory_clicks` whole in `gui_container` | Rejected. It imports eight creative modules and the chat key, so `gui_container` would depend on `gui_creative` and `gui_chat`. |
 | The kernel writes the resource `DragPreview` | Rejected. The kernel has no Bevy. It returns the value, and `gui_container` writes the resource. |
-| `gui_primitives` inside `gui_scene` | Rejected. The primitives take the font layout and the item crates, and the scene does not. |
+| `gui_primitives` inside `gui_scene` | Rejected. The primitives take the font layout, and the scene does not. |
 | The figure inside `gui_container` | Rejected (determination 22). The container screens would take `entity_render`. |
 | Keep the immediate-mode scene; the draw order as a chain of sets | Rejected (determination 10). |
 | Move the atlas by `ResMut<MainWorld>` | Rejected (determination 11). |

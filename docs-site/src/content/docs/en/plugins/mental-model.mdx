@@ -8,23 +8,23 @@ audience: [jvm, observer, rust]
 stability: changing
 tracking: [154, 160, 566]
 sources:
-  - crates/mcrs_minecraft_engine_host/src/sub_app_builder.rs
-  - crates/mcrs_minecraft_engine_world/src/world_cells.rs
-  - crates/mcrs_minecraft_engine_shared/src/ability.rs
-  - crates/mcrs_minecraft_game_mode/src/player_game_mode.rs
-  - crates/mcrs_minecraft_server/tests/it/tick_determinism.rs
-  - crates/mcrs_minecraft_server/tests/it/schedule_ambiguity.rs
+  - crates/engine/core/mcrs_minecraft_engine_host/src/sub_app_builder.rs
+  - crates/engine/world/mcrs_minecraft_engine_world/src/world_cells.rs
+  - crates/engine/core/mcrs_minecraft_engine_shared/src/ability.rs
+  - crates/data/entity/mcrs_minecraft_game_mode/src/player_game_mode.rs
+  - crates/vanilla/server/mcrs_minecraft_server/tests/it/runtime/tick_determinism.rs
+  - crates/vanilla/server/mcrs_minecraft_server/tests/it/runtime/schedule_ambiguity.rs
   - docs/physics-architecture.md
   - src/main.rs
   - issue:367
   - issue:357
   - issue:323
-  - crates/mcrs_minecraft_engine_shared/src/game_profile.rs
-  - crates/mcrs_minecraft_engine_world/src/entity/player/mod.rs
-  - crates/mcrs_minecraft_engine_server/src/runner.rs
-  - crates/mcrs_minecraft_engine_brain/src/brain_state.rs
-  - crates/mcrs_minecraft_engine_damage/src/apply_hits.rs
-  - crates/mcrs_minecraft_engine_damage/src/damage_plugin.rs
+  - crates/engine/core/mcrs_minecraft_engine_shared/src/game_profile.rs
+  - crates/engine/world/mcrs_minecraft_engine_world/src/entity/player/mod.rs
+  - crates/engine/core/mcrs_minecraft_engine_server/src/runner.rs
+  - crates/engine/entity/mcrs_minecraft_engine_brain/src/brain_state.rs
+  - crates/engine/entity/mcrs_minecraft_engine_damage/src/apply_hits.rs
+  - crates/engine/entity/mcrs_minecraft_engine_damage/src/damage_plugin.rs
   - docs/minecraft-bevy-sharding-architecture.md
 verified:
   snapshot: 26.4-snapshot-7
@@ -34,6 +34,7 @@ verified:
 
 import Status from '~/components/Status.astro';
 import Demo from '~/components/Demo.astro';
+import Media from '~/components/Media.astro';
 import { Aside } from '@astrojs/starlight/components';
 
 mcrs is built on Bevy ECS, short for entity component system. If you have written plugins for Paper or Minestom, most of what you know about Minecraft still applies. Three habits do not carry over, and this page goes through them one at a time.
@@ -97,7 +98,7 @@ The table below maps what you would reach for in Java to its closest relative he
 | A `Listener` method | An observer function `fn(e: On<Event>)`, or a system |
 | `runTaskTimer` | A system in `FixedUpdate`, which runs 20 times per second by default |
 
-Your own plugin data follows the same rule. Put it in components and resources, and when you need to remember a player, keep the `Entity` id and look the player up again when you use it. The game mode component is in [player_game_mode.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/mcrs_minecraft_game_mode/src/player_game_mode.rs), and the components for flying and operator level are in [ability.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/mcrs_minecraft_engine_shared/src/ability.rs).
+Your own plugin data follows the same rule. Put it in components and resources, and when you need to remember a player, keep the `Entity` id and look the player up again when you use it. The game mode component is in [player_game_mode.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/data/entity/mcrs_minecraft_game_mode/src/player_game_mode.rs), and the components for flying and operator level are in [ability.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/engine/core/mcrs_minecraft_engine_shared/src/ability.rs).
 
 ## There is no `Bukkit.getServer()`
 
@@ -121,6 +122,8 @@ The demo below runs the same herd of cows twice, once in vanilla order and once 
 
 <Demo src="/docs/demos/cows.html" title="Cows: the same tick, vanilla order and mcrs order" footnote="The demo is in Russian only for now. It shows the idea with a simplified model and does not run the real scheduler." />
 
+<Media src="video/server-pigs-50k-collision.mp4" alt="A pen packed with pigs that walk and push each other; at the end the chat shows the result of /tick query" caption="About 50,000 pigs in a pen walk and collide on a real server. At the end, /tick query reports an average tick of 9.7 ms against a 50 ms budget" />
+
 ## The same input gives the same result
 
 The tick is designed to give the same result regardless of thread order. [Handle damage, death and respawn](/docs/en/plugins/damage-and-death/) describes how this applies to damage batches, and [How a tick runs in parallel](/docs/en/concepts/parallel-tick/) covers the implementation and its tests.
@@ -135,7 +138,7 @@ How strict the guarantee is depends on the part of the game. The project defines
 
 Outside the exact tier, mcrs matches the distributions of the reference game's random numbers and does not reproduce its exact sequences.
 
-For your plugin this comes down to one rule. If one of your systems must run before another, say so with `.before()` or `.after()`, and never rely on the order you happen to observe. CI runs the simulation schedules with ambiguity detection set to error, so an unordered conflict fails a test.[^323] The tests are [tick_determinism.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/mcrs_minecraft_server/tests/it/tick_determinism.rs) and [schedule_ambiguity.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/mcrs_minecraft_server/tests/it/schedule_ambiguity.rs).
+For your plugin this comes down to one rule. If one of your systems must run before another, say so with `.before()` or `.after()`, and never rely on the order you happen to observe. CI runs the simulation schedules with ambiguity detection set to error, so an unordered conflict fails a test.[^323] The tests are [tick_determinism.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/vanilla/server/mcrs_minecraft_server/tests/it/runtime/tick_determinism.rs) and [schedule_ambiguity.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/vanilla/server/mcrs_minecraft_server/tests/it/runtime/schedule_ambiguity.rs).
 
 ## An error does not stop the server
 

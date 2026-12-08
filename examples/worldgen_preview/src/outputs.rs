@@ -1,3 +1,6 @@
+use mcrs_minecraft_anvil::ChunkDecodeReport;
+use mcrs_minecraft_anvil::ChunkStructures;
+use mcrs_minecraft_anvil::UpgradeData;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
@@ -9,15 +12,15 @@ use mcrs_minecraft_anvil::{
     SynchronousWrites, write_chunk,
 };
 use mcrs_minecraft_chunk::{ColumnHeights, VoxelId};
-use mcrs_minecraft_core::RegionPos;
 use mcrs_minecraft_heightmap::build_column_heightmaps;
 use mcrs_minecraft_noise::sample_grid::SampleGrid;
 use mcrs_minecraft_worldgen_density::program::Workspace;
-use mcrs_minecraft_worldgen_density::router::{
+use mcrs_minecraft_worldgen_density_function::{
     CONTINENTS, DEPTH, EROSION, RIDGES, TEMPERATURE, VEGETATION,
 };
 use mcrs_minecraft_worldgen_generator::staging::FilledSnapshot;
 use mcrs_voxel::ColumnPos;
+use mcrs_voxel::RegionPos;
 use serde::Serialize;
 
 use crate::game_data::GameData;
@@ -183,13 +186,13 @@ fn chunk_of(
         block_entities,
         retrogen: None,
         post_processing: Vec::new(),
-        upgrade_data: Default::default(),
+        upgrade_data: UpgradeData::default(),
         blending_data: None,
         sections,
         fluid_ticks: Vec::new(),
         block_ticks: Vec::new(),
-        structures: Default::default(),
-        decode_report: Default::default(),
+        structures: ChunkStructures::default(),
+        decode_report: ChunkDecodeReport::default(),
     })
 }
 
@@ -242,7 +245,7 @@ pub fn write_world(
 }
 
 pub fn write_climate(data: &GameData, grid: &ClimateGrid, file: &Path) -> anyhow::Result<()> {
-    let Some(router) = data.fill.router.as_ref() else {
+    let Some(router) = data.fill.terrain.as_ref().map(|terrain| &terrain.router) else {
         bail!("the dimension has no noise router, so it has no climate");
     };
     let indices = [TEMPERATURE, VEGETATION, CONTINENTS, EROSION, DEPTH, RIDGES];

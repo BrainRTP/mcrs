@@ -1,0 +1,85 @@
+use mcrs_minecraft_brain::Turn;
+use mcrs_minecraft_brain::WorldSeed;
+use mcrs_minecraft_entity_key::EntityUuid;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Part(pub u32);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct KeyedRandom {
+    state: u64,
+}
+
+impl KeyedRandom {
+    #[must_use]
+    pub fn new(seed: WorldSeed, key: &EntityUuid, tick: u64, part: Part) -> Self {
+        let mut state = mix(seed.0 ^ 0x6A09_E667_F3BC_C908);
+        for word in key.words() {
+            state = mix(state ^ word);
+        }
+        state = mix(state ^ tick);
+        state = mix(state ^ u64::from(part.0).wrapping_mul(0xBB67_AE85_84CA_A73B));
+        Self { state }
+    }
+
+    #[must_use]
+    pub(crate) fn of_turn<W: ?Sized>(turn: &Turn<'_, W>, part: Part) -> Self {
+        Self::new(turn.seed, &turn.view.key, turn.tick, part)
+    }
+
+    #[must_use]
+    pub fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(GOLDEN_GAMMA);
+        mix(self.state)
+    }
+
+    #[must_use]
+    pub fn below(&mut self, bound: u32) -> u32 {
+        (((self.next_u64() >> 32) * u64::from(bound)) >> 32) as u32
+    }
+
+    #[must_use]
+    pub fn symmetric(&mut self, range: u32) -> i32 {
+        let span = range.saturating_mul(2).saturating_add(1);
+        self.below(span) as i32 - range as i32
+    }
+
+    #[must_use]
+    pub fn unit(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1_u64 << 53) as f64
+    }
+
+    #[must_use]
+    pub fn unit_f32(&mut self) -> f32 {
+        (self.next_u64() >> 40) as f32 / (1_u32 << 24) as f32
+    }
+
+    #[must_use]
+    pub fn chance(&mut self, chance: f64) -> bool {
+        self.unit() < chance
+    }
+
+    #[must_use]
+    pub fn trials_to_success(&mut self, chance: f64) -> u32 {
+        if chance >= 1.0 {
+            return 1;
+        }
+        if chance <= 0.0 {
+            return u32::MAX;
+        }
+        let failures = libm::floor(libm::log1p(-self.unit()) / libm::log1p(-chance));
+        if failures >= f64::from(u32::MAX - 1) {
+            return u32::MAX;
+        }
+        failures as u32 + 1
+    }
+}
+
+const GOLDEN_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
+
+const fn mix(value: u64) -> u64 {
+    let mut z = value.wrapping_add(GOLDEN_GAMMA);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}

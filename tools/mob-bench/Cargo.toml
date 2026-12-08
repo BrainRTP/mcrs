@@ -1,5 +1,5 @@
 [package]
-name = "mcrs_mob_bench"
+name = "mcrs_minecraft_mob_bench"
 description = "Runs the 50,000-pig scene on mcrs, vanilla or Horizon and measures ticks, CPU and pig motion"
 version.workspace = true
 edition.workspace = true
@@ -21,8 +21,8 @@ workspace = true
 anyhow.workspace = true
 glam = { workspace = true, features = ["std"] }
 libc.workspace = true
-mcrs_minecraft_bench_support.workspace = true
-mcrs_minecraft_entity.workspace = true
+mcrs_minecraft_core.workspace = true
+mcrs_minecraft_entity_type_key.workspace = true
 mcrs_minecraft_network.workspace = true
 mcrs_minecraft_protocol.workspace = true
 mcrs_minecraft_protocol_game.workspace = true

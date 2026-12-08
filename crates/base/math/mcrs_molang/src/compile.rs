@@ -1,0 +1,151 @@
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use crate::diagnostic::{Diagnostic, ErrorKind, Span, Warning, WarningKind};
+use crate::ir::{Function, Op};
+use crate::layout::VariableLayout;
+use crate::lower;
+use crate::lowering::ResourceSet;
+use crate::parse;
+use crate::pass;
+use crate::program::{self, Expression};
+use crate::query::QueryHost;
+use crate::value::{Milestone, Value};
+
+const MODERN_MOLANG_VERSION: f64 = 7.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CompileOptions<'a> {
+    pub milestone: Milestone,
+    pub optimize: bool,
+    pub resources: Option<&'a ResourceSet>,
+}
+
+impl Default for CompileOptions<'_> {
+    fn default() -> Self {
+        Self {
+            milestone: Milestone::default(),
+            optimize: true,
+            resources: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source<'a> {
+    Number(f64),
+    Bool(bool),
+    Text(&'a str),
+    ScriptArray(&'a [&'a str]),
+    Versioned {
+        expression: &'a Source<'a>,
+        version: Option<f64>,
+    },
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Compiled {
+    pub expression: Expression,
+    pub warnings: Vec<Warning>,
+}
+
+pub fn compile<H: QueryHost>(
+    source: &Source<'_>,
+    layout: &mut VariableLayout,
+    host: &mut H,
+    options: &CompileOptions<'_>,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    let mut warnings = Vec::new();
+    let text: String = match *source {
+        Source::Number(value) => return Ok(constant(value as f32, warnings)),
+        Source::Bool(value) => return Ok(constant(if value { 1.0 } else { 0.0 }, warnings)),
+        Source::Text(text) => text.into(),
+        Source::ScriptArray(entries) => entries.concat(),
+        Source::Versioned {
+            expression,
+            version,
+        } => {
+            let version = version.unwrap_or(0.0);
+            if libm::trunc(version) != version || !version.is_finite() {
+                return Err(type_error("the member `version` is not an integer"));
+            }
+            if version < MODERN_MOLANG_VERSION {
+                warnings.push(Warning {
+                    kind: WarningKind::OldMolangVersion,
+                    span: Span::default(),
+                    name: String::new(),
+                });
+            }
+            match *expression {
+                Source::Number(value) => return Ok(constant(value as f32, warnings)),
+                Source::Bool(value) => {
+                    return Ok(constant(if value { 1.0 } else { 0.0 }, warnings));
+                }
+                Source::Text(text) => text.into(),
+                _ => {
+                    return Err(type_error(
+                        "the member `expression` has a type that Molang does not take",
+                    ));
+                }
+            }
+        }
+        Source::Other => return Err(type_error("a JSON value that Molang does not take")),
+    };
+    let mut compiled = compile_text(&text, layout, host, options)?;
+    warnings.append(&mut compiled.warnings);
+    compiled.warnings = warnings;
+    Ok(compiled)
+}
+
+pub fn compile_text<H: QueryHost>(
+    text: &str,
+    layout: &mut VariableLayout,
+    host: &mut H,
+    options: &CompileOptions<'_>,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    let syntax = parse::parse(text)?;
+    let lowered = lower::lower(&syntax, layout, host, options.milestone, options.resources)?;
+    let mut function = lowered.function;
+    if options.optimize {
+        pass::optimize(&mut function);
+    }
+    let expression = match constant_result(&function) {
+        Some(value) => Expression::Constant(value),
+        None => Expression::Program(program::emit(&function)),
+    };
+    Ok(Compiled {
+        expression,
+        warnings: lowered.warnings,
+    })
+}
+
+fn constant(value: f32, warnings: Vec<Warning>) -> Compiled {
+    Compiled {
+        expression: Expression::Constant(Value::Number(value)),
+        warnings,
+    }
+}
+
+fn type_error(message: &str) -> Vec<Diagnostic> {
+    vec![Diagnostic::new(ErrorKind::Type, Span::default(), message)]
+}
+
+fn constant_result(function: &Function) -> Option<Value> {
+    let (last, rest) = function.body.insts.split_last()?;
+    let all_constants = rest
+        .iter()
+        .all(|id| matches!(function.op(*id), Some(Op::Const(_) | Op::ConstBits(_))));
+    let Some(Op::Return(result)) = function.op(*last) else {
+        return None;
+    };
+    if !all_constants {
+        return None;
+    }
+    match function.op(*result)? {
+        Op::Const(value) => Some(Value::Number(*value)),
+        Op::ConstBits(raw) => Some(Value::from_raw(function.output, *raw)),
+        _ => None,
+    }
+}
