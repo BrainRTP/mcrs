@@ -949,9 +949,12 @@ A cache that lives longer than one search must give the same values as the snaps
 The implementation must not keep a path type cache of the whole dimension (PATH-DEV-003).
 
 **PATH-PRF-003** (`design`, semantic, confidence: medium). The follower and the move control do a
-fixed amount of work in each tick: at most four block reads and no search (AIT-SPL-003). The
-recompute trigger of PATH-RCP-001 costs one distance test for each pair of a block change and a
-navigating mob. An index is not necessary until a measurement shows this cost.
+fixed amount of work in each tick: at most four block reads and no search (AIT-SPL-003). The fluid
+column of the temporary position (PATH-FOL-001) adds at most 17 block reads for a mob with
+`can_float` true: one read of the mob block, and up to 16 more for the blocks above it when the mob
+block has a fluid of the tag `entity_floatable`. The recompute trigger of PATH-RCP-001 costs one
+distance test for each pair of a block change and a navigating mob. An index is not necessary until
+a measurement shows this cost.
 
 ## 11. Invariants
 
