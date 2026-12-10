@@ -558,7 +558,21 @@ mod tests {
                 (0..32).any(|_| !frame(&mut app, |_| {})),
                 "a frame without a change does not redraw the chat"
             );
-            assert!(!frame(&mut app, open));
+            assert!(
+                frame(&mut app, |world| world.resource_mut::<Chat>().set_changed()),
+                "a change of the chat draws it"
+            );
+            open(app.world_mut());
+            app.update();
+            assert!(
+                app.world_mut()
+                    .query_filtered::<&GuiLayer, With<ChatLayer>>()
+                    .single(app.world())
+                    .unwrap()
+                    .quads()
+                    .is_empty(),
+                "the open clears the chat that is on screen"
+            );
             assert!(
                 frame(&mut app, close),
                 "the chat draws again in the first frame after the close"
