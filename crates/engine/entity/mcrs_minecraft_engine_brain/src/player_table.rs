@@ -1,8 +1,10 @@
 use bevy_ecs::prelude::With;
+use bevy_ecs::resource::Resource;
 use bevy_ecs::system::Query;
+use bevy_ecs::system::ResMut;
 use mcrs_minecraft_brain::PlayerFlags;
 use mcrs_minecraft_brain::PlayerRow;
-use mcrs_minecraft_brain_stage::PlayerTable;
+use mcrs_minecraft_brain::PlayerTable;
 use mcrs_minecraft_damage::Vitals;
 use mcrs_minecraft_engine_entity::{Player, Transform};
 use mcrs_minecraft_engine_player_state::PlayerBody;
@@ -27,8 +29,11 @@ pub(crate) type Players<'w, 's> = Query<
     With<Player>,
 >;
 
-pub(crate) fn player_table(players: &Players<'_, '_>) -> PlayerTable {
-    PlayerTable::new(
+#[derive(Resource, Debug, Default)]
+pub(crate) struct BrainPlayers(pub(crate) PlayerTable);
+
+pub(crate) fn rebuild_players(players: Players, mut table: ResMut<BrainPlayers>) {
+    table.0.rebuild(
         players
             .iter()
             .map(|(owner, uuid, transform, mode, vitals, body)| {
@@ -52,5 +57,5 @@ pub(crate) fn player_table(players: &Players<'_, '_>) -> PlayerTable {
                     vehicle: None,
                 }
             }),
-    )
+    );
 }

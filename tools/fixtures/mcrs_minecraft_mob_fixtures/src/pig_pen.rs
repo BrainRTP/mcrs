@@ -1,31 +1,26 @@
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::hash::Hash;
 use core::hash::Hasher;
 
 use glam::DVec3;
+use mcrs_minecraft_brain::BrainRow;
+use mcrs_minecraft_brain::BrainTick;
 use mcrs_minecraft_brain::Cadence;
 use mcrs_minecraft_brain::PlayerFlags;
 use mcrs_minecraft_brain::PlayerRow;
-use mcrs_minecraft_brain_stage::AiDriver;
-use mcrs_minecraft_brain_stage::Decision;
-use mcrs_minecraft_brain_stage::Fact;
-use mcrs_minecraft_brain_stage::FactKind;
-use mcrs_minecraft_brain_stage::PlayerTable;
-use mcrs_minecraft_brain_stage::StageConfig;
-use mcrs_minecraft_brain_stage::TickContext;
-use mcrs_minecraft_brain_stage::TileWork;
-use mcrs_minecraft_brain_stage::WakeScope;
+use mcrs_minecraft_brain::PlayerTable;
+use mcrs_minecraft_brain::RowMismatch;
+use mcrs_minecraft_brain::WakeMode;
 use mcrs_minecraft_entity::EntityTypeData;
 use mcrs_minecraft_entity_key::EntityId;
 use mcrs_minecraft_entity_key::EntityUuid;
-use mcrs_minecraft_entity_key::TileKey;
 use mcrs_minecraft_goals::KeyedRandom;
 use mcrs_minecraft_goals::Part;
 use mcrs_minecraft_mob_view::Applied;
 use mcrs_minecraft_mob_view::ControlFlags;
 use mcrs_minecraft_mob_view::DamageCause;
 use mcrs_minecraft_mob_view::DamageRecord;
+use mcrs_minecraft_mob_view::Intents;
 use mcrs_minecraft_mob_view::LookIntent;
 use mcrs_minecraft_mob_view::MobFlags;
 use mcrs_minecraft_mob_view::MobView;
@@ -64,19 +59,37 @@ pub struct PenConfig {
 pub struct PigPen {
     config: PenConfig,
     ground: FlatGround,
-    driver: AiDriver<PigBrain>,
+    ai: RowAi,
+    tick: u64,
     players: Vec<PlayerRow>,
     pigs: Vec<HostPig>,
-    facts: BTreeMap<TileKey, Vec<Fact>>,
-    moves: Vec<(EntityId, TileKey)>,
+    woken: Vec<EntityId>,
     decisions: u64,
+}
+
+#[derive(Debug)]
+struct RowAi {
+    seed: WorldSeed,
+    max_lag: u8,
+    wake: WakeMode,
+    rows: Vec<BrainRow<PigBrain>>,
+    views: Vec<MobView>,
+    woken: Vec<bool>,
+    players: PlayerTable,
+    scratch: Vec<PlayerRow>,
+    evaluations: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepError {
+    LastTick,
+    Rows(RowMismatch),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct HostPig {
     key: EntityUuid,
     position: DVec3,
-    tile: TileKey,
     cadence: Cadence,
     walk: Option<Walk>,
     path: Applied,
@@ -108,10 +121,33 @@ const FAR_IDLE: u32 = 1000;
 
 impl PigPen {
     #[must_use]
-    pub fn new(config: PenConfig, stage_config: StageConfig) -> Self {
+    pub fn new(config: PenConfig, seed: WorldSeed, max_lag: u8, wake: WakeMode) -> Self {
+        Self::placed(config, |pigs| {
+            let mut rows: Vec<_> = pigs
+                .iter()
+                .enumerate()
+                .map(|(index, pig)| {
+                    BrainRow::new(pig.key, mob(index), pig.cadence, PigBrain::default())
+                })
+                .collect();
+            rows.sort_by_key(|row| row.key);
+            RowAi {
+                seed,
+                max_lag,
+                wake,
+                rows,
+                views: Vec::new(),
+                woken: Vec::new(),
+                players: PlayerTable::default(),
+                scratch: Vec::new(),
+                evaluations: 0,
+            }
+        })
+    }
+
+    fn placed(config: PenConfig, ai: impl FnOnce(&[HostPig]) -> RowAi) -> Self {
         let seed = WorldSeed(config.seed);
         let side = f64::from(config.side);
-        let mut driver = AiDriver::new(stage_config);
         let pigs: Vec<HostPig> = (0..config.pigs)
             .map(|index| {
                 let key = EntityUuid::from_u128(u128::from(index) << 64);
@@ -121,7 +157,6 @@ impl PigPen {
                 HostPig {
                     key,
                     position,
-                    tile: TileKey::at(position),
                     cadence: Cadence::new(1, offset),
                     walk: None,
                     path: Applied::default(),
@@ -136,15 +171,6 @@ impl PigPen {
                 }
             })
             .collect();
-        for (index, pig) in pigs.iter().enumerate() {
-            driver.spawn(
-                pig.tile,
-                mob(index),
-                pig.key,
-                pig.cadence,
-                PigBrain::default(),
-            );
-        }
         let players = (0..config.players)
             .map(|index| {
                 let key = EntityUuid::from_u128(u128::from(index) << 64 | 1);
@@ -166,42 +192,76 @@ impl PigPen {
                 side: config.side,
                 pond: None,
             },
-            driver,
+            ai: ai(&pigs),
+            tick: 0,
             players,
             pigs,
-            facts: BTreeMap::new(),
-            moves: Vec::new(),
+            woken: Vec::new(),
             decisions: 0,
         }
     }
 
     pub fn step(
         &mut self,
-        run: impl FnOnce(&mut [TileWork<'_, PigBrain>], &TickContext<'_, FlatGround>),
-    ) -> u64 {
-        let tick = self.driver.begin_tick();
-        self.publish();
-        let decisions = self.driver.run_stage(&self.ground, run).decisions as u64;
-        self.decisions += decisions;
-        for issued in self.driver.take_due() {
-            for decision in issued.tiles.values().flatten() {
-                self.apply(decision);
+        run: impl FnOnce(
+            &mut [BrainRow<PigBrain>],
+            &BrainTick<'_, FlatGround>,
+            &mut Vec<PlayerRow>,
+        ) -> Result<usize, RowMismatch>,
+    ) -> Result<u64, StepError> {
+        let ai = &mut self.ai;
+        let tick = self.tick.checked_add(1).ok_or(StepError::LastTick)?;
+        self.tick = tick;
+        ai.views.clear();
+        ai.views.extend(
+            self.pigs
+                .iter()
+                .enumerate()
+                .map(|(index, pig)| view(index, pig, &self.ground)),
+        );
+        ai.woken.clear();
+        ai.woken.resize(self.pigs.len(), false);
+        for mob in self.woken.drain(..) {
+            if let Some(woken) = usize::try_from(mob.0)
+                .ok()
+                .and_then(|index| ai.woken.get_mut(index))
+            {
+                *woken = true;
             }
         }
+        ai.players.rebuild(self.players.iter().copied());
+        for row in &mut ai.rows {
+            if let Some(intents) = row.pending.take() {
+                Self::apply(&mut self.pigs, row.mob, intents);
+            }
+        }
+        let brain_tick = BrainTick {
+            tick,
+            seed: ai.seed,
+            max_lag: ai.max_lag,
+            wake: ai.wake,
+            views: &ai.views,
+            woken: &ai.woken,
+            players: &ai.players,
+            world: &self.ground,
+        };
+        let evaluations =
+            run(&mut ai.rows, &brain_tick, &mut ai.scratch).map_err(StepError::Rows)?;
+        ai.evaluations += evaluations as u64;
+        self.decisions += ai.rows.iter().filter(|row| row.pending.is_some()).count() as u64;
         self.hot_step(tick);
-        tick
+        Ok(tick)
     }
 
     #[must_use]
     pub const fn tick(&self) -> u64 {
-        self.driver.tick().saturating_add(1)
+        self.tick.saturating_add(1)
     }
 
     #[must_use]
-    pub fn evaluations(&self) -> u64 {
-        self.driver.evaluations()
+    pub const fn evaluations(&self) -> u64 {
+        self.ai.evaluations
     }
-
     #[must_use]
     pub const fn decisions(&self) -> u64 {
         self.decisions
@@ -223,23 +283,22 @@ impl PigPen {
             pig.damage.hash(&mut hasher);
             pig.panic.hash(&mut hasher);
         }
-        let wake = match scope {
-            HashScope::Everything => WakeScope::Included,
-            HashScope::Decisions => WakeScope::Excluded,
-        };
-        self.driver.hash_tiles(&mut hasher, wake);
+        for row in &self.ai.rows {
+            row.mob.hash(&mut hasher);
+            if scope == HashScope::Everything {
+                row.wake.hash(&mut hasher);
+            }
+            row.brain.hash(&mut hasher);
+        }
         hasher.finish()
     }
 
     pub fn hurt(&mut self, index: usize, cause: DamageCause) {
-        let tick = self.driver.tick();
+        let tick = self.tick;
         if let Some(pig) = self.pigs.get_mut(index) {
             pig.damage = Some(DamageRecord { tick, cause });
             pig.idle_time = 0;
-            self.facts.entry(pig.tile).or_default().push(Fact {
-                mob: mob(index),
-                kind: FactKind::Hurt,
-            });
+            self.woken.push(mob(index));
         }
     }
 
@@ -260,8 +319,6 @@ impl PigPen {
     pub fn place_pig(&mut self, index: usize, position: DVec3) {
         if let Some(pig) = self.pigs.get_mut(index) {
             pig.position = position;
-            pig.tile = TileKey::at(position);
-            self.driver.relocate_all([(mob(index), pig.tile)]);
         }
     }
 
@@ -279,36 +336,13 @@ impl PigPen {
         self.players = players;
     }
 
-    fn publish(&mut self) {
-        let mut tiles: BTreeMap<TileKey, Vec<MobView>> = BTreeMap::new();
-        for (index, pig) in self.pigs.iter().enumerate() {
-            let in_water = self
-                .ground
-                .pond
-                .is_some_and(|pond| pond.holds(BlockPos::from(pig.position)));
-            tiles
-                .entry(pig.tile)
-                .or_default()
-                .push(view(index, pig, in_water));
-        }
-        for (tile, views) in tiles {
-            self.driver.publish_tile(tile, views);
-        }
-        for (tile, facts) in core::mem::take(&mut self.facts) {
-            self.driver.publish_facts(tile, facts);
-        }
-        self.driver
-            .publish_players(PlayerTable::new(self.players.iter().copied()));
-    }
-
-    fn apply(&mut self, decision: &Decision) {
-        let Some(pig) = usize::try_from(decision.mob.0)
+    fn apply(pigs: &mut [HostPig], mob: EntityId, intents: Intents) {
+        let Some(pig) = usize::try_from(mob.0)
             .ok()
-            .and_then(|index| self.pigs.get_mut(index))
+            .and_then(|index| pigs.get_mut(index))
         else {
             return;
         };
-        let intents = decision.intents;
         match intents.path {
             Some(PathIntent::Walk {
                 ticket,
@@ -343,8 +377,7 @@ impl PigPen {
         let seed = WorldSeed(self.config.seed);
         for (index, pig) in self.pigs.iter_mut().enumerate() {
             let mob = mob(index);
-            let from = pig.tile;
-            let mut facts: [Option<FactKind>; 3] = [None; 3];
+            let mut wake = false;
             if let Some(walk) = pig.walk {
                 let dx = walk.target.x - pig.position.x;
                 let dz = walk.target.z - pig.position.z;
@@ -353,7 +386,7 @@ impl PigPen {
                     pig.position = walk.target;
                     pig.walk = None;
                     pig.path.progress = Progress::Ended;
-                    facts[0] = Some(FactKind::PathEnded);
+                    wake = true;
                 } else {
                     let share = walk.per_tick / distance;
                     pig.position.x += dx * share;
@@ -382,7 +415,7 @@ impl PigPen {
                 }
             };
             if idle_time == 0 && pig.idle_time >= STROLL_IDLE_LIMIT {
-                facts[1] = Some(FactKind::IdleReset);
+                wake = true;
             }
             pig.idle_time = idle_time;
             if KeyedRandom::new(seed, &pig.key, tick, HURT).chance(self.config.hurt_chance) {
@@ -391,20 +424,12 @@ impl PigPen {
                     cause: DamageCause::Panic,
                 });
                 pig.idle_time = 0;
-                facts[2] = Some(FactKind::Hurt);
+                wake = true;
             }
-            pig.tile = TileKey::at(pig.position);
-            if pig.tile != from {
-                self.moves.push((mob, pig.tile));
-            }
-            for kind in facts.into_iter().flatten() {
-                self.facts
-                    .entry(pig.tile)
-                    .or_default()
-                    .push(Fact { mob, kind });
+            if wake {
+                self.woken.push(mob);
             }
         }
-        self.driver.relocate_all(self.moves.drain(..));
     }
 }
 
@@ -429,12 +454,6 @@ pub enum HashScope {
     Decisions,
 }
 
-pub fn run_tiles(work: &mut [TileWork<'_, PigBrain>], cx: &TickContext<'_, FlatGround>) {
-    for task in work {
-        task.run(cx);
-    }
-}
-
 fn mob(index: usize) -> EntityId {
     EntityId(index as u64)
 }
@@ -453,7 +472,10 @@ const fn ended(ticket: Ticket) -> Applied {
     }
 }
 
-fn view(index: usize, pig: &HostPig, in_water: bool) -> MobView {
+fn view(index: usize, pig: &HostPig, ground: &FlatGround) -> MobView {
+    let in_water = ground
+        .pond
+        .is_some_and(|pond| pond.holds(BlockPos::from(pig.position)));
     let marks = [
         (pig.panic == Panic::Panicking, MobFlags::IN_PANIC),
         (in_water, MobFlags::IN_WATER),
