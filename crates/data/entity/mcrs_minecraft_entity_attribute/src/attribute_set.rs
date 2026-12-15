@@ -1,6 +1,6 @@
-use alloc::vec::Vec;
 use core::mem::size_of;
 
+use mcrs_minecraft_numeric::{OnEqual, SortKey, SortedVec};
 use mcrs_minecraft_resource::ResourceLocation;
 
 use crate::attribute_error::AttributeError;
@@ -13,7 +13,17 @@ use mcrs_minecraft_attribute_key::fold;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AttributeSet {
-    instances: Vec<Instance>,
+    instances: SortedVec<Instance, ByAttribute>,
+}
+
+struct ByAttribute;
+
+impl SortKey<'_, Instance> for ByAttribute {
+    type Key = u16;
+
+    fn key(instance: &Instance) -> u16 {
+        instance.attribute.id().number()
+    }
 }
 
 const _: () = assert!(
@@ -25,7 +35,7 @@ impl AttributeSet {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            instances: Vec::new(),
+            instances: SortedVec::new(),
         }
     }
 
@@ -93,17 +103,10 @@ impl AttributeSet {
         modifier: InstanceModifier,
     ) -> Result<InstanceChange, AttributeError> {
         self.change(bases, attribute, |instance| {
-            let present = instance
-                .modifiers
-                .iter()
-                .find(|present| present.id() == modifier.id());
-            if present.is_some_and(|present| present.same_as(&modifier)) {
+            if holds_same(instance, &modifier) {
                 return InstanceChange::Unchanged;
             }
-            instance
-                .modifiers
-                .retain(|present| present.id() != modifier.id());
-            instance.modifiers.push(modifier);
+            replace_modifier(instance, modifier);
             InstanceChange::Changed
         })
     }
@@ -151,37 +154,46 @@ impl AttributeSet {
         edit: impl FnOnce(&mut Instance) -> R,
     ) -> Result<R, AttributeError> {
         let type_base = bases.base(attribute).ok_or(AttributeError::NotInSet)?;
-        if let Some(instance) = self
+        Ok(self.edit_of_type(attribute, type_base, edit))
+    }
+
+    pub(crate) fn edit_of_type<R>(
+        &mut self,
+        attribute: Attribute,
+        type_base: f64,
+        edit: impl FnOnce(&mut Instance) -> R,
+    ) -> R {
+        let mut instance = self
             .instances
-            .iter_mut()
-            .find(|instance| instance.attribute == attribute)
-        {
-            let result = edit(instance);
-            self.instances.retain(|instance| {
-                instance.attribute != attribute || !instance.is_new_of_type(type_base)
-            });
-            return Ok(result);
-        }
-        let mut instance = Instance::new_of_type(attribute, type_base);
+            .remove(&attribute.id().number())
+            .unwrap_or_else(|| Instance::new_of_type(attribute, type_base));
         let result = edit(&mut instance);
         if !instance.is_new_of_type(type_base) {
             self.insert(instance);
         }
-        Ok(result)
+        result
     }
 
     fn insert(&mut self, instance: Instance) {
-        let number = instance.attribute.id().number();
-        let index = self
-            .instances
-            .partition_point(|present| present.attribute.id().number() < number);
-        self.instances.push(instance);
-        if let Some(tail) = self.instances.get_mut(index..) {
-            tail.rotate_right(1);
-        }
+        self.instances.insert(instance, OnEqual::Keep);
     }
 }
 
-fn has_modifier(instance: &Instance, id: ResourceLocation<'_>) -> bool {
+pub(crate) fn holds_same(instance: &Instance, modifier: &InstanceModifier) -> bool {
+    instance
+        .modifiers
+        .iter()
+        .find(|present| present.id() == modifier.id())
+        .is_some_and(|present| present.same_as(modifier))
+}
+
+pub(crate) fn replace_modifier(instance: &mut Instance, modifier: InstanceModifier) {
+    instance
+        .modifiers
+        .retain(|present| present.id() != modifier.id());
+    instance.modifiers.push(modifier);
+}
+
+pub(crate) fn has_modifier(instance: &Instance, id: ResourceLocation<'_>) -> bool {
     instance.modifiers.iter().any(|present| present.id() == id)
 }

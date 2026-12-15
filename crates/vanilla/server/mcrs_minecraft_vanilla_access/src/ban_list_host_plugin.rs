@@ -1,10 +1,9 @@
 use bevy_app::{App, Plugin};
-use bevy_ecs::prelude::{Commands, Entity, On, Query, Res, ResMut};
+use bevy_ecs::prelude::{Commands, On, Res, ResMut};
 use mcrs_minecraft_engine_access::{BanList, EditBans, EnforceBans};
-use mcrs_minecraft_engine_login::{LoginState, client_protocol, disconnect};
-use mcrs_minecraft_engine_shared::GameProfile;
-use mcrs_minecraft_network::{ConnectionState, ServerSideConnection};
 use mcrs_minecraft_text::Text;
+
+use crate::check_access_lists::{Connections, kick_where};
 
 pub(crate) struct BanListHostPlugin;
 
@@ -28,25 +27,15 @@ fn apply_ban_edit(edit: On<EditBans>, mut bans: ResMut<BanList>, mut commands: C
 fn enforce_bans(
     _: On<EnforceBans>,
     bans: Res<BanList>,
-    mut connections: Query<(
-        Entity,
-        &mut ServerSideConnection,
-        &ConnectionState,
-        &GameProfile,
-        Option<&LoginState>,
-    )>,
+    mut connections: Connections,
     mut commands: Commands,
 ) {
-    for (connection, mut con, &state, profile, login) in &mut connections {
-        if bans.active(&profile.id).is_none() {
-            continue;
-        }
-        tracing::info!(name = %profile.username, "disconnected: banned");
-        disconnect(
-            &mut con,
-            client_protocol(state, login),
-            Text::translate("multiplayer.disconnect.banned", Vec::new()),
-        );
-        commands.entity(connection).remove::<ServerSideConnection>();
-    }
+    let reason = Text::translate("multiplayer.disconnect.banned", Vec::new());
+    kick_where(
+        connections.reborrow(),
+        commands.reborrow(),
+        "banned",
+        &reason,
+        |profile| bans.active(&profile.id).is_some(),
+    );
 }

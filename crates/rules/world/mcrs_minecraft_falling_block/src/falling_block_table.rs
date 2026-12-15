@@ -1,22 +1,13 @@
-use mcrs_minecraft_block::definition::BlockDefinitions;
-use mcrs_minecraft_block::definition::BlockStateFlags;
-use mcrs_minecraft_block::definition::schema::PropertyValue;
-use mcrs_minecraft_block_key::block_keys::Block;
-use mcrs_minecraft_block_key::block_tag_keys;
-use mcrs_minecraft_block_key::fluid_keys::Fluid;
-use mcrs_minecraft_block_key::fluid_tag_keys;
+use crate::concrete_pairs::ConcreteTable;
+use mcrs_minecraft_block::{
+    block_schema::PropertyValue, definition::BlockDefinitions, definition::BlockStateFlags,
+};
+use mcrs_minecraft_block_key::{
+    block_keys::Block, block_tag_keys, fluid_keys::Fluid, fluid_tag_keys,
+};
 use mcrs_minecraft_registries::Tags;
-use mcrs_minecraft_resource::ResourceLocationBuf;
-use mcrs_minecraft_resource::TagKey;
-use mcrs_minecraft_resource_id::Id;
+use mcrs_minecraft_resource::{TagKey, rl};
 use mcrs_voxel::BlockStateId;
-use std::fmt;
-
-use crate::concrete_pairs::CONCRETE_PAIRS_PATH;
-use crate::concrete_pairs::ConcretePairsFile;
-use crate::gravity_tags::BREAKS_AFTER_FALL;
-use crate::gravity_tags::GRAVITY_BLOCKS;
-use crate::state_flags::StateFlags;
 
 const WATERLOGGED: &str = "waterlogged";
 
@@ -178,83 +169,26 @@ impl FallingBlockTable {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ConcreteTable {
-    concrete: Box<[Option<Id<Block>>]>,
+pub const GRAVITY_BLOCKS: TagKey<'static, Block> = TagKey::new(rl!("mcrs:gravity_blocks"));
+pub const BREAKS_AFTER_FALL: TagKey<'static, Block> = TagKey::new(rl!("mcrs:breaks_after_fall"));
+
+bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(crate) struct StateFlags: u16 {
+        const FREE = 1 << 0;
+        const GRAVITY = 1 << 1;
+        const BREAKS_AFTER_FALL = 1 << 2;
+        const HOLDS_WATER = 1 << 3;
+        const WATER_SOURCE = 1 << 4;
+        const MOVING_PISTON = 1 << 5;
+        const ANVIL = 1 << 6;
+    }
 }
 
-impl ConcreteTable {
-    pub fn load(
-        packs: &[PackConcretePairs],
-        definitions: &BlockDefinitions,
-    ) -> Result<Self, ConcretePairsError> {
-        let mut concrete: Box<[Option<Id<Block>>]> =
-            vec![None; definitions.blocks().len()].into_boxed_slice();
-        for pack in packs {
-            if pack.file.replace {
-                concrete.fill(None);
-            }
-            for (powder, block) in &pack.file.values {
-                let error = |identifier: &ResourceLocationBuf, kind| ConcretePairsError {
-                    pack: pack.pack.clone(),
-                    identifier: identifier.clone(),
-                    kind,
-                };
-                let powder_id = definitions
-                    .id_of(powder.as_str())
-                    .ok_or_else(|| error(powder, ConcretePairsErrorKind::UnknownBlock))?;
-                let block_id = definitions
-                    .id_of(block.as_str())
-                    .ok_or_else(|| error(block, ConcretePairsErrorKind::UnknownBlock))?;
-                if powder_id == block_id {
-                    return Err(error(powder, ConcretePairsErrorKind::MapsToItself));
-                }
-                if let Some(slot) = concrete.get_mut(powder_id.index()) {
-                    *slot = Some(block_id);
-                }
-            }
+impl StateFlags {
+    pub(crate) fn insert_if(&mut self, flag: Self, condition: bool) {
+        if condition {
+            self.insert(flag);
         }
-        Ok(Self { concrete })
-    }
-
-    #[must_use]
-    pub fn concrete(&self, powder: Id<Block>) -> Option<Id<Block>> {
-        self.concrete.get(powder.index()).copied().flatten()
     }
 }
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PackConcretePairs {
-    pub pack: String,
-    pub file: ConcretePairsFile,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ConcretePairsError {
-    pub pack: String,
-    pub identifier: ResourceLocationBuf,
-    pub kind: ConcretePairsErrorKind,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum ConcretePairsErrorKind {
-    UnknownBlock,
-    MapsToItself,
-}
-
-impl fmt::Display for ConcretePairsError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let reason = match self.kind {
-            ConcretePairsErrorKind::UnknownBlock => "is not a block",
-            ConcretePairsErrorKind::MapsToItself => "maps to itself",
-        };
-        write!(
-            formatter,
-            "data pack {}, {CONCRETE_PAIRS_PATH}: {} {reason}",
-            self.pack, self.identifier
-        )
-    }
-}
-
-impl core::error::Error for ConcretePairsError {}

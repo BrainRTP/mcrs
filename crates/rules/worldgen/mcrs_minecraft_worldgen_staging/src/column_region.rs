@@ -6,8 +6,8 @@ use mcrs_minecraft_biome::biome_climate::BiomeClimate;
 use mcrs_minecraft_biome::source::BiomeSource;
 use mcrs_minecraft_block::definition::{BlockDefinitions, Blocks};
 use mcrs_minecraft_block_entity::GeneratedBlockEntity;
-use mcrs_minecraft_block_predicate::predicate::HeightmapName;
 use mcrs_minecraft_chunk::VoxelId;
+use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_heightmap::{ColumnHeightmapSet, HeightmapPredicates};
 use mcrs_minecraft_registries::Registries;
 use mcrs_minecraft_resource::ResourceLocationBuf;
@@ -18,7 +18,8 @@ use mcrs_minecraft_volume::{
     HeightVolume, Unavailable, Volume, VoxelStore, VoxelStoreMut,
 };
 use mcrs_minecraft_worldgen_feature::placer::{
-    GenerationKinds, WorldGenVolume, WorldStates, scan_height_at_least, set_held,
+    AccessKind, DeniedAccesses, GenerationKinds, Reach, WorldGenVolume, WorldStates,
+    scan_height_at_least, set_held,
 };
 use mcrs_minecraft_worldgen_feature::template::Template;
 use mcrs_minecraft_worldgen_structure::frozen::DimensionStructureTables;
@@ -78,7 +79,7 @@ pub trait Decoration: Clone + Send + Sync + 'static {
         &self,
         _state: VoxelId,
         _at: BlockPos,
-        _get: impl Fn(BlockPos) -> VoxelId,
+        _get: impl FnMut(BlockPos) -> VoxelId,
     ) -> bool {
         true
     }
@@ -160,6 +161,7 @@ pub struct ColumnRegion<'a, D: Decoration> {
     block_entities: Vec<GeneratedBlockEntity>,
     entities: Vec<GeneratedEntity>,
     ticks: Vec<PendingTick<GenerationKinds>>,
+    denied_accesses: DeniedAccesses,
 }
 
 impl<'a, D: Decoration> ColumnRegion<'a, D> {
@@ -192,6 +194,7 @@ impl<'a, D: Decoration> ColumnRegion<'a, D> {
             block_entities: Vec::new(),
             entities: Vec::new(),
             ticks: Vec::new(),
+            denied_accesses: DeniedAccesses::default(),
         }
     }
 
@@ -218,15 +221,8 @@ impl<'a, D: Decoration> ColumnRegion<'a, D> {
         if lx < 16 && lz < 16 {
             return Some((4, lx as usize, lz as usize));
         }
-        let slot = region_slot(
-            self.center,
-            ColumnPos::new(p.x.div_euclid(16), p.z.div_euclid(16)),
-        )?;
-        Some((
-            slot,
-            p.x.rem_euclid(16) as usize,
-            p.z.rem_euclid(16) as usize,
-        ))
+        let slot = region_slot(self.center, ColumnPos::new(p.x >> 4, p.z >> 4))?;
+        Some((slot, (p.x & 15) as usize, (p.z & 15) as usize))
     }
 
     fn map_height(&self, kind: HeightmapName, x: i32, z: i32) -> Option<i32> {
@@ -251,11 +247,8 @@ impl<'a, D: Decoration> ColumnRegion<'a, D> {
     }
 
     fn stored_biome(&self, p: BlockPos) -> Result<u16, Unavailable> {
-        let slot = region_slot(
-            self.center,
-            ColumnPos::new(p.x.div_euclid(16), p.z.div_euclid(16)),
-        )
-        .ok_or(Unavailable::Outside)?;
+        let slot = region_slot(self.center, ColumnPos::new(p.x >> 4, p.z >> 4))
+            .ok_or(Unavailable::Outside)?;
         let snapshot = self.snapshots.get(slot).ok_or(Unavailable::Outside)?;
         let &first = snapshot.y_sections.first().ok_or(Unavailable::Unloaded)?;
         let (section, y) = column_cell(first, snapshot.y_sections.len(), p.y);
@@ -266,7 +259,7 @@ impl<'a, D: Decoration> ColumnRegion<'a, D> {
             .ok_or(Unavailable::Unloaded)?;
         let biome = biomes
             .0
-            .get(p.x.rem_euclid(16) as usize, y, p.z.rem_euclid(16) as usize)
+            .get((p.x & 15) as usize, y, (p.z & 15) as usize)
             .ok_or(Unavailable::Outside)?;
         Ok(u16::from(biome))
     }
@@ -280,7 +273,7 @@ impl<'a, D: Decoration> ColumnRegion<'a, D> {
         let mut block_entities: [Vec<GeneratedBlockEntity>; 9] = Default::default();
         for entity in self.block_entities {
             let at = entity.position();
-            let col = ColumnPos::new(at.x.div_euclid(16), at.z.div_euclid(16));
+            let col = ColumnPos::new(at.x >> 4, at.z >> 4);
             match region_slot(self.center, col).and_then(|slot| block_entities.get_mut(slot)) {
                 Some(held) => held.push(entity),
                 None => debug_assert!(
@@ -305,7 +298,7 @@ impl<'a, D: Decoration> ColumnRegion<'a, D> {
         let mut ticks: [Vec<PendingTick<GenerationKinds>>; 9] = Default::default();
         for tick in self.ticks {
             let at = tick.pos();
-            let col = ColumnPos::new(at.x.div_euclid(16), at.z.div_euclid(16));
+            let col = ColumnPos::new(at.x >> 4, at.z >> 4);
             if let Some(held) = region_slot(self.center, col).and_then(|slot| ticks.get_mut(slot)) {
                 held.push(tick);
             }
@@ -482,7 +475,7 @@ impl<D: Decoration> BlockEntityVolume for ColumnRegion<'_, D> {
         {
             return Ok(Some(own));
         }
-        let column = ColumnPos::new(at.x.div_euclid(16), at.z.div_euclid(16));
+        let column = ColumnPos::new(at.x >> 4, at.z >> 4);
         Ok(region_slot(self.center, column).and_then(|slot| {
             self.snapshots
                 .get(slot)?
@@ -529,12 +522,24 @@ impl<D: Decoration> WorldGenVolume for ColumnRegion<'_, D> {
         self.world
     }
 
-    fn get(&self, p: BlockPos) -> VoxelId {
-        VoxelId(self.voxel(p).number())
+    fn denied_accesses(&mut self) -> &mut DeniedAccesses {
+        &mut self.denied_accesses
+    }
+
+    fn get(&mut self, p: BlockPos) -> VoxelId {
+        match self.reach(p) {
+            Reach::Area => VoxelId(self.voxel(p).number()),
+            Reach::OutsideExtent => self.world.void_air,
+            Reach::OutsideArea => {
+                self.denied_accesses
+                    .record(p, AccessKind::Read, Denied::Outside);
+                self.world.air
+            }
+        }
     }
 
     fn any_height_at_least(
-        &self,
+        &mut self,
         kind: HeightmapName,
         xs: Range<i32>,
         zs: Range<i32>,
@@ -543,21 +548,33 @@ impl<D: Decoration> WorldGenVolume for ColumnRegion<'_, D> {
         if !matches!(kind, HeightmapName::OceanFloorWg) || xs.is_empty() || zs.is_empty() {
             return scan_height_at_least(self, kind, xs, zs, floor);
         }
-        let outside_reaches = self.extent().min_y >= floor;
-        for chunk_z in zs.start.div_euclid(16)..=(zs.end - 1).div_euclid(16) {
-            for chunk_x in xs.start.div_euclid(16)..=(xs.end - 1).div_euclid(16) {
-                let terrain = region_slot(self.center, ColumnPos::new(chunk_x, chunk_z))
-                    .and_then(|slot| self.snapshots.get(slot)?.terrain.as_ref());
-                let Some(terrain) = terrain else {
+        let min_y = self.extent().min_y;
+        let outside_reaches = min_y >= floor;
+        for chunk_z in (zs.start >> 4)..=((zs.end - 1) >> 4) {
+            for chunk_x in (xs.start >> 4)..=((xs.end - 1) >> 4) {
+                let x_from = xs.start.max(chunk_x * 16);
+                let x_to = xs.end.min(chunk_x * 16 + 16);
+                let z_from = zs.start.max(chunk_z * 16);
+                let z_to = zs.end.min(chunk_z * 16 + 16);
+                let Some(slot) = region_slot(self.center, ColumnPos::new(chunk_x, chunk_z)) else {
+                    let at = BlockPos::new(x_from, min_y, z_from);
+                    self.denied_accesses
+                        .record(at, AccessKind::Read, Denied::Outside);
                     if outside_reaches {
                         return true;
                     }
                     continue;
                 };
-                let x_from = xs.start.max(chunk_x * 16);
-                let x_to = xs.end.min(chunk_x * 16 + 16);
-                let z_from = zs.start.max(chunk_z * 16);
-                let z_to = zs.end.min(chunk_z * 16 + 16);
+                let Some(terrain) = self
+                    .snapshots
+                    .get(slot)
+                    .and_then(|snapshot| snapshot.terrain.as_ref())
+                else {
+                    if outside_reaches {
+                        return true;
+                    }
+                    continue;
+                };
                 if terrain.solid_reaches(x_from..x_to, z_from..z_to, floor) {
                     return true;
                 }
@@ -567,8 +584,17 @@ impl<D: Decoration> WorldGenVolume for ColumnRegion<'_, D> {
     }
 
     fn set(&mut self, p: BlockPos, state: VoxelId) {
-        if let Some(state) = BlockStateId::checked(state.0, self.state_count) {
-            self.set_voxel(p, state);
+        if self.reach(p) == Reach::OutsideExtent {
+            return;
+        }
+        let Some(state) = BlockStateId::checked(state.0, self.state_count) else {
+            return;
+        };
+        match self.access(SectionPos::from(p)).check_write() {
+            Ok(()) => {
+                self.set_voxel(p, state);
+            }
+            Err(why) => self.denied_accesses.record(p, AccessKind::Write, why),
         }
     }
 
@@ -576,8 +602,9 @@ impl<D: Decoration> WorldGenVolume for ColumnRegion<'_, D> {
         self.inputs.height
     }
 
-    fn would_survive(&self, state: VoxelId, p: BlockPos) -> bool {
-        self.decoration.would_survive(state, p, |q| self.get(q))
+    fn would_survive(&mut self, state: VoxelId, p: BlockPos) -> bool {
+        let decoration = self.decoration;
+        decoration.would_survive(state, p, |q| self.get(q))
     }
 }
 

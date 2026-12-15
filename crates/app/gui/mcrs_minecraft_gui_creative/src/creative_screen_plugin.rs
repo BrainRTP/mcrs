@@ -12,6 +12,7 @@ use bevy::input::keyboard::KeyboardInput;
 use bevy::input::{ButtonState, InputSystems};
 use bevy::prelude::*;
 use bevy::time::Real;
+use mcrs_minecraft_client_connection::ClientNetworkSystems;
 use mcrs_minecraft_client_options::ClientOptions;
 use mcrs_minecraft_client_player::PermissionLevel;
 use mcrs_minecraft_client_session::Player;
@@ -34,10 +35,10 @@ use mcrs_minecraft_gui_screen::FigurePlacementSystems;
 use mcrs_minecraft_gui_screen::InventoryClickSystems;
 use mcrs_minecraft_gui_screen::ShowsFigure;
 use mcrs_minecraft_gui_screen::TopScreen;
+use mcrs_minecraft_gui_slots::redraws_on;
 use mcrs_minecraft_gui_slots::slot_view_changed;
 use mcrs_minecraft_inventory_client::CreativeScreen;
 use mcrs_minecraft_item_table::ItemTable;
-use mcrs_minecraft_network::client::ClientNetworkSystems;
 use mcrs_minecraft_registries::CurrentRegistries;
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -105,11 +106,7 @@ impl Plugin for CreativeScreenPlugin {
                     .in_set(GuiPhase::Draw)
                     .run_if(
                         layer_stale::<CreativeLayer>()
-                            .or_else(any_match_filter::<Added<CreativeScreen>>)
-                            .or_else(any_component_removed::<CreativeScreen>)
-                            .or_else(any_match_filter::<Added<TopScreen>>)
-                            .or_else(any_component_removed::<TopScreen>)
-                            .or_else(any_match_filter::<Changed<ShowsFigure>>)
+                            .or_else(redraws_on::<(CreativeScreen, TopScreen, ShowsFigure)>)
                             .or_else(resource_changed::<CreativeScreenState>)
                             .or_else(resource_changed::<CreativeTabContent>)
                             .or_else(resource_changed::<CreativeTextTooltip>)

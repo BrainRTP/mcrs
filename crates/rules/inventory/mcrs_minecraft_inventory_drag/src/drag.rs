@@ -45,14 +45,15 @@ impl Drag {
     }
 
     pub fn insert(&mut self, index: u16) {
-        self.entries |= bit(index);
+        self.entries |= entry_bit(index);
     }
 
     fn contains(&self, index: u16) -> bool {
-        self.entries & bit(index) != 0
+        self.entries & entry_bit(index) != 0
     }
 }
 
-fn bit(index: u16) -> u128 {
+#[must_use]
+pub fn entry_bit(index: u16) -> u128 {
     1u128.checked_shl(u32::from(index)).unwrap_or(0)
 }

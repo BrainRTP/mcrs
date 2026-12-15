@@ -5,17 +5,17 @@ use std::sync::LazyLock;
 use bytes::Buf;
 use glam::IVec3;
 use mcrs_minecraft_block_entity::GeneratedBlockEntity;
-use mcrs_minecraft_block_predicate::predicate::HeightmapName;
 use mcrs_minecraft_chunk::VoxelId;
+use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_fixtures::fixture;
 use mcrs_minecraft_nbt::nbt_tag::NbtCompound;
 use mcrs_minecraft_nbt_serde::to_nbt_compound;
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
+use mcrs_minecraft_structure_piece::piece::LiquidSettings;
 use mcrs_minecraft_value_provider::HeightContext;
 use mcrs_minecraft_volume::{BoxVolume, Volume};
 use mcrs_minecraft_worldgen_feature::placer::{BiomeMask, BoxRegion, WorldStates};
-use mcrs_minecraft_worldgen_feature::pool::LiquidSettings;
 use mcrs_minecraft_worldgen_fixtures::dump_string;
 use mcrs_minecraft_worldgen_structure::frozen::{FrozenStructures, StructureKind};
 use mcrs_minecraft_worldgen_structure::piece::Start;
@@ -41,7 +41,7 @@ use mcrs_minecraft_registry_fixtures::corpus;
 use mcrs_minecraft_registry_fixtures::corpus_climate;
 use mcrs_minecraft_registry_fixtures::corpus_state_of;
 use mcrs_minecraft_worldgen_generator::generator::RunScratch;
-use mcrs_minecraft_worldgen_generator::structures::place::{column_clip, place_start};
+use mcrs_minecraft_worldgen_generator::structure_place::{column_clip, place_start};
 use mcrs_minecraft_worldgen_generator_fixtures::structures::frozen_shared;
 use mcrs_minecraft_worldgen_generator_fixtures::structures::parse_state;
 use mcrs_minecraft_worldgen_generator_fixtures::structures::resolve;
@@ -662,7 +662,8 @@ mod exhaustive {
             let mut region = region(case, start.bounds)?;
             for chunk in &expected.chunks {
                 region.writes.clear();
-                let mut run = program.run(RunScratch::default());
+                let world = region.world.clone();
+                let mut run = program.run(&world, RunScratch::default());
                 let mut rng = WorldgenRandom::new(chunk.stream_seed as u64);
                 place_start(
                     frozen,
@@ -673,7 +674,7 @@ mod exhaustive {
                     column_clip(chunk.chunk, &y_sections),
                     &mut rng,
                     liquid,
-                );
+                )?;
                 let spawns = run.spawns;
                 let block_entities = std::mem::take(&mut region.block_entities);
                 faults.extend(compare_chunk(

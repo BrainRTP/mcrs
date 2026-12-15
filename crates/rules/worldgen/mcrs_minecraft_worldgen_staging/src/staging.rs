@@ -1,23 +1,21 @@
-use mcrs_voxel::{LocalPos, SectionPos};
-use std::ops::Range;
-use std::sync::Arc;
-
+use crate::ColumnBlocks;
 use mcrs_minecraft_block_entity::GeneratedBlockEntity;
-use mcrs_minecraft_chunk::{ColumnHeights, VoxelId};
-use mcrs_minecraft_scheduled_tick::PendingTick;
-use mcrs_minecraft_worldgen_feature::placer::{GenerationKinds, StateMask};
-use mcrs_minecraft_worldgen_template_place::GeneratedEntity;
-use mcrs_voxel::ColumnPos;
-use rustc_hash::FxHashMap;
-
-use mcrs_minecraft_chunk::palette::{BiomePalette, BlockPalette};
-
-pub type SectionData = (BlockPalette, BiomePalette);
-use crate::{ColumnBlocks, ColumnSource};
+use mcrs_minecraft_chunk::{
+    ColumnHeights, VoxelId,
+    voxel_palette::{BiomePalette, BlockPalette},
+};
 use mcrs_minecraft_heightmap::{
     ColumnHeightmapSet, HeightmapPredicates, build_column_heightmaps, rebuild_column_heightmaps,
 };
+use mcrs_minecraft_scheduled_tick::PendingTick;
+use mcrs_minecraft_worldgen_feature::placer::{GenerationKinds, StateMask};
+use mcrs_minecraft_worldgen_template_place::GeneratedEntity;
+use mcrs_voxel::{ColumnPos, LocalPos, SectionPos};
+use rustc_hash::FxHashMap;
+use std::{ops::Range, sync::Arc};
 use tracing::info_span;
+
+pub type SectionData = (BlockPalette, BiomePalette);
 
 #[derive(Debug, Clone)]
 pub struct TerrainHeightmaps {
@@ -54,11 +52,8 @@ impl TerrainHeightmaps {
             return true;
         }
         zs.into_iter().any(|z| {
-            xs.clone().any(|x| {
-                self.solid
-                    .get(x.rem_euclid(16) as usize, z.rem_euclid(16) as usize)
-                    >= floor
-            })
+            xs.clone()
+                .any(|x| self.solid.get((x & 15) as usize, (z & 15) as usize) >= floor)
         })
     }
 }
@@ -110,8 +105,22 @@ impl PartialOrd for Stage {
     }
 }
 
+#[must_use]
+pub fn ladder_reach(rungs: usize) -> i32 {
+    i32::try_from(rungs).unwrap_or(i32::MAX).saturating_mul(2)
+}
+
+const fn mod3(value: i32) -> i32 {
+    let remainder = value % 3;
+    if remainder < 0 {
+        remainder + 3
+    } else {
+        remainder
+    }
+}
+
 pub const fn rank(col: ColumnPos) -> u8 {
-    (col.x.rem_euclid(3) * 3 + col.z.rem_euclid(3)) as u8
+    (mod3(col.x) * 3 + mod3(col.z)) as u8
 }
 
 pub const fn cell_index(slot: usize, local: LocalPos) -> u32 {
@@ -671,4 +680,10 @@ mod tests {
             "eviction left a halo column's saved block entities behind"
         );
     }
+}
+
+#[derive(Copy, Clone, Debug)]
+pub enum ColumnSource {
+    Saved,
+    Generated,
 }

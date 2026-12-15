@@ -12,16 +12,6 @@ const STEP_EAST: &str = "minecraft:cobblestone_stairs[facing=east]";
 
 const HOUSE_LOOT: &str = "village_taiga_house";
 
-impl Village {
-    fn doorway(self) -> &'static str {
-        if self.zombie { NOTHING } else { AIR }
-    }
-
-    fn underfoot(self) -> Cell {
-        if self.zombie { GROUND } else { S.dirt.clone() }
-    }
-}
-
 fn west_entrance(c: &mut Canvas, at: [i32; 3], step: &str) {
     c.socket_facing(at, "west_up", "minecraft:building_entrance", EMPTY, step);
 }
@@ -45,18 +35,25 @@ kit! {
 }
 
 fn trapdoor(facing: Direction, half: &str) -> Cell {
-    super::trapdoor(TRAPDOOR, facing, half, true)
+    super::trapdoor(TRAPDOOR, facing, half, TrapdoorState::Open)
 }
 
 fn shut_trapdoor(facing: Direction, half: &str) -> Cell {
-    super::trapdoor(TRAPDOOR, facing, half, false)
+    super::trapdoor(TRAPDOOR, facing, half, TrapdoorState::Shut)
 }
 
 fn wall_post(low: &[Direction], tall: &[Direction]) -> Cell {
     wall_joined(Block::CobblestoneWall.as_static_str(), low, tall)
 }
 
-fn campfire(c: &mut Canvas, at: [i32; 3], facing: Direction, signal: bool) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Smoke {
+    Plain,
+    Signal,
+}
+
+fn campfire(c: &mut Canvas, at: [i32; 3], facing: Direction, smoke: Smoke) {
+    let signal = smoke == Smoke::Signal;
     let state = format!(
         "minecraft:campfire[facing={},lit=true,signal_fire={signal},waterlogged=false]",
         facing.name()
@@ -465,7 +462,7 @@ fn medium_house_4(c: &mut Canvas, v: Village) {
     c.solid(&S.cobble, [4, 2, 4], [4, 3, 4]);
     let collar = |facing| top_stairs(COBBLE_STAIRS, facing);
     stair_ring(c, collar, [4, 4, 4], [South, West, North, West]);
-    campfire(c, [4, 4, 4], North, false);
+    campfire(c, [4, 4, 4], North, Smoke::Plain);
     c.walls(&S.cobble, &S.cobble, [3, 5, 3], [5, 5, 5]);
     let cap = |facing| stairs(COBBLE_STAIRS, facing);
     stair_ring(c, cap, [4, 6, 4], [East, South, North, North]);
@@ -533,7 +530,7 @@ fn taiga_armorer_2(c: &mut Canvas) {
     c.place(&S.cobble, 4, 4, 3);
     c.place(&S.wall_torch, 1, 4, 3);
 
-    campfire(c, [1, 1, 5], North, false);
+    campfire(c, [1, 1, 5], North, Smoke::Plain);
     c.scatter(&K.large_fern, 1, &[[4, 0], [6, 2]]);
     c.place(&K.fern, 6, 1, 5);
     c.entity(
@@ -620,7 +617,7 @@ fn taiga_butcher_shop_1(c: &mut Canvas) {
     c.place(&trapdoor(West, "top"), 4, 3, 2);
     c.place(&trapdoor(East, "top"), 6, 3, 2);
     c.place(&trapdoor(South, "top"), 5, 3, 3);
-    campfire(c, [5, 4, 2], North, false);
+    campfire(c, [5, 4, 2], North, Smoke::Plain);
     c.place(&top_stairs(COBBLE_STAIRS, East), 4, 5, 1);
     c.place(&top_stairs(COBBLE_STAIRS, West), 6, 5, 1);
     c.each(&S.cobble, &[[5, 5, 1], [4, 5, 2], [5, 5, 3], [6, 5, 3]]);
@@ -1433,7 +1430,7 @@ fn taiga_decoration_5(c: &mut Canvas) {
 fn taiga_decoration_6(c: &mut Canvas) {
     trapdoor_ring(c, 0, [1, 1], [1, 1], "bottom");
     marker(c, [1, 0, 1], Block::HayBlock.as_static_str());
-    campfire(c, [1, 1, 1], East, true);
+    campfire(c, [1, 1, 1], East, Smoke::Signal);
 }
 
 pub fn taiga_lamp_post_1(c: &mut Canvas) {
@@ -1560,22 +1557,22 @@ templates! {
         "houses/taiga_temple_1" [13, 14, 11] |c, _| temple_1(c);
         "houses/taiga_tool_smith_1" [11, 6, 8] tool_smith_1;
         "houses/taiga_weaponsmith_2" [6, 5, 7] weaponsmith_2;
-        "streets/corner_01" [16, 2, 16] village_plains::corner_01_of;
+        "streets/corner_01" [16, 2, 16] village_plains_streets::corner_01_of;
         "streets/corner_02" [16, 2, 16] corner_02_of;
-        "streets/corner_03" [4, 2, 4] village_plains::corner_03_of;
-        "streets/crossroad_01" [16, 2, 16] village_plains::crossroad_01_of;
-        "streets/crossroad_02" [16, 2, 16] village_plains::crossroad_02_of;
-        "streets/crossroad_03" [16, 2, 16] village_plains::crossroad_03_of;
+        "streets/corner_03" [4, 2, 4] village_plains_streets::corner_03_of;
+        "streets/crossroad_01" [16, 2, 16] village_plains_streets::crossroad_01_of;
+        "streets/crossroad_02" [16, 2, 16] village_plains_streets::crossroad_02_of;
+        "streets/crossroad_03" [16, 2, 16] village_plains_streets::crossroad_03_of;
         "streets/crossroad_04" [4, 2, 5] crossroad_04_of;
-        "streets/crossroad_05" [5, 2, 5] village_plains::crossroad_05_of;
-        "streets/crossroad_06" [5, 2, 5] village_plains::crossroad_06_of;
-        "streets/straight_01" [16, 2, 16] village_plains::straight_01_of;
+        "streets/crossroad_05" [5, 2, 5] village_plains_streets::crossroad_05_of;
+        "streets/crossroad_06" [5, 2, 5] village_plains_streets::crossroad_06_of;
+        "streets/straight_01" [16, 2, 16] village_plains_streets::straight_01_of;
         "streets/straight_02" [16, 2, 16] |c, v| straight_with_houses(c, v, 16, [8, 8], &[2, 13]);
-        "streets/straight_03" [13, 2, 11] |c, v| village_plains::straight_with_houses(c, v, 11, [3, 7]);
+        "streets/straight_03" [13, 2, 11] |c, v| village_plains_streets::straight_with_houses(c, v, 11, [3, 7]);
         "streets/straight_04" [11, 2, 9] straight_04_of;
         "streets/straight_05" [20, 2, 17] |c, v| straight_with_houses(c, v, 17, [7, 10], &[3, 13]);
-        "streets/straight_06" [21, 2, 18] village_plains::straight_06_of;
-        "streets/turn_01" [18, 2, 8] village_plains::turn_01_of;
+        "streets/straight_06" [21, 2, 18] village_plains_streets::straight_06_of;
+        "streets/turn_01" [18, 2, 8] village_plains_streets::turn_01_of;
         "town_centers/taiga_meeting_point_2" [9, 7, 9] meeting_point_2;
     }
     single {

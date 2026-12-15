@@ -1,12 +1,12 @@
 use super::*;
-use mcrs_minecraft_worldgen_feature::placement::DecorationStep::{
+use mcrs_minecraft_biome::DecorationStep::{
     RawGeneration, SurfaceStructures, TopLayerModification, VegetalDecoration,
 };
 
 pub fn end_base(generation: Generation) -> Draft {
     let mut m = Mobs::default();
     m.end_spawns();
-    Draft::new(false, 0.5, 0.5)
+    Draft::new(Precipitation::Absent, 0.5, 0.5)
         .with(FOG_COLOR, HexRgb::of(0x181318))
         .with(SKY_COLOR, HexRgb::of(0))
         .spawns(m.0)

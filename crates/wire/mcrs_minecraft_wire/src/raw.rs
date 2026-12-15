@@ -2,8 +2,7 @@ use std::io::Write;
 use std::mem;
 use std::ops::{Deref, DerefMut};
 
-use crate::check_len::check_len;
-use crate::{Bounded, Decode, Encode, Result};
+use crate::{Decode, Encode, Result};
 
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Debug)]
 pub struct RawBytes<'a>(pub &'a [u8]);
@@ -43,19 +42,5 @@ impl Encode for RawBytes<'_> {
 impl<'a> Decode<'a> for RawBytes<'a> {
     fn decode(r: &mut &'a [u8]) -> Result<Self> {
         Ok(Self(mem::take(r)))
-    }
-}
-
-impl<const MAX_BYTES: usize> Encode for Bounded<RawBytes<'_>, MAX_BYTES> {
-    fn encode(&self, w: impl Write) -> Result<()> {
-        check_len(self.len(), MAX_BYTES)?;
-        self.0.encode(w)
-    }
-}
-
-impl<'a, const MAX_BYTES: usize> Decode<'a> for Bounded<RawBytes<'a>, MAX_BYTES> {
-    fn decode(r: &mut &'a [u8]) -> Result<Self> {
-        check_len(r.len(), MAX_BYTES)?;
-        Ok(Bounded(RawBytes::decode(r)?))
     }
 }

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use mcrs_minecraft_worldgen_tree_place::mossy_carpet::{CarpetShape, MossyCarpetStates, WallSide};
 use mcrs_minecraft_worldgen_tree_place::provider::StateProvider;
-use mcrs_minecraft_worldgen_tree_place::tables::BlockTables;
+use mcrs_minecraft_worldgen_tree_place::tables::{BlockTables, DoubleHalf};
 
 #[derive(Clone, Debug)]
 pub struct CompiledSimpleBlock {
@@ -28,15 +28,16 @@ pub fn place_simple_block<W: WorldGenVolume>(
     if !place_state(cfg, volume, rng, at) {
         return false;
     }
-    if cfg.schedule_tick
-        && let Some(block) = BlockStateId::checked(volume.get(at).0, volume.world().state_count.0)
-    {
-        let _ = volume.schedule_tick(PendingTick::Block {
-            pos: at,
-            block,
-            delay: 1,
-            priority: TickUrgency::Normal,
-        });
+    if cfg.schedule_tick {
+        let placed = volume.get(at);
+        if let Some(block) = BlockStateId::checked(placed.0, volume.world().state_count.0) {
+            volume.schedule(PendingTick::Block {
+                pos: at,
+                block,
+                delay: 1,
+                priority: TickUrgency::Normal,
+            });
+        }
     }
     true
 }
@@ -69,6 +70,7 @@ fn place_state<W: WorldGenVolume>(
 
     let above = at + IVec3::Y;
     let above_state = volume.get(above);
+    let current = volume.get(at);
     let world = volume.world();
     if !world.air_states.contains(above_state.0 as usize)
         && (world.fluid_state_of(state) != world.fluid_state_of(above_state)
@@ -77,10 +79,10 @@ fn place_state<W: WorldGenVolume>(
         return false;
     }
 
-    let lower_wet = world.water_fluid.contains(volume.get(at).0 as usize);
+    let lower_wet = world.water_fluid.contains(current.0 as usize);
     let upper_wet = world.water_fluid.contains(above_state.0 as usize);
-    volume.set(at, halves.half(false, lower_wet));
-    volume.set(above, halves.half(true, upper_wet));
+    volume.set(at, halves.half(DoubleHalf::Lower, lower_wet));
+    volume.set(above, halves.half(DoubleHalf::Upper, upper_wet));
     true
 }
 
@@ -96,7 +98,7 @@ fn position_seed(pos: BlockPos) -> i64 {
 }
 
 fn can_attach<W: WorldGenVolume>(
-    volume: &W,
+    volume: &mut W,
     attaches: &StateMask,
     pos: BlockPos,
     direction: Direction,
@@ -106,12 +108,10 @@ fn can_attach<W: WorldGenVolume>(
 
 fn updated<W: WorldGenVolume>(
     states: &MossyCarpetStates,
-    volume: &W,
+    volume: &mut W,
     mut shape: CarpetShape,
     pos: BlockPos,
-    create_sides: bool,
 ) -> CarpetShape {
-    let create_sides = create_sides || shape.base;
     let mut above = None;
     let mut below = None;
 
@@ -119,7 +119,7 @@ fn updated<W: WorldGenVolume>(
     let faces = Direction::HORIZONTAL.into_iter().zip(&states.attaches);
     for (face, (slot, (direction, attaches))) in shape.sides.iter_mut().zip(faces).enumerate() {
         let mut side = if can_attach(volume, attaches, pos, direction) {
-            if create_sides { WallSide::Low } else { *slot }
+            WallSide::Low
         } else {
             WallSide::None
         };
@@ -153,7 +153,7 @@ fn updated<W: WorldGenVolume>(
 
 fn topper<W: WorldGenVolume>(
     states: &MossyCarpetStates,
-    volume: &W,
+    volume: &mut W,
     pos: BlockPos,
     mut side_survives: impl FnMut() -> bool,
 ) -> Option<CarpetShape> {
@@ -168,7 +168,7 @@ fn topper<W: WorldGenVolume>(
         return None;
     }
 
-    let mut shape = updated(states, volume, CarpetShape::default(), above, true);
+    let mut shape = updated(states, volume, CarpetShape::default(), above);
     for side in &mut shape.sides {
         if *side != WallSide::None && !side_survives() {
             *side = WallSide::None;
@@ -183,7 +183,7 @@ fn place_mossy_carpet<W: WorldGenVolume>(states: &MossyCarpetStates, volume: &mu
         base: true,
         ..CarpetShape::default()
     };
-    let placed = updated(states, volume, base, at, true);
+    let placed = updated(states, volume, base, at);
     volume.set(at, states.state(placed));
 
     let mut rng = WorldgenRandom::new((states.world_seed ^ position_seed(at)) as u64);
@@ -191,7 +191,7 @@ fn place_mossy_carpet<W: WorldGenVolume>(states: &MossyCarpetStates, volume: &mu
         return;
     };
     volume.set(at + IVec3::Y, states.state(topper));
-    let settled = updated(states, volume, placed, at, true);
+    let settled = updated(states, volume, placed, at);
     volume.set(at, states.state(settled));
 }
 

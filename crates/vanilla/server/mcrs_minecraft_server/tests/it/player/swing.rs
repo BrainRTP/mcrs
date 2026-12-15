@@ -6,7 +6,6 @@ use mcrs_command::Limits;
 use mcrs_minecraft_command_engine::{CommandLimits, CommandPlugin};
 use mcrs_minecraft_core::{Direction, Look};
 use mcrs_minecraft_engine_bus::{ColumnVersion, PacketPayload};
-use mcrs_minecraft_engine_dimension::AddDimensionPlugins;
 use mcrs_minecraft_engine_entity::Transform;
 use mcrs_minecraft_engine_host::{BirthClockPlugin, WorldClockHostPlugin};
 use mcrs_minecraft_engine_item::{ItemCommandsExt, StackCommandsExt};
@@ -19,8 +18,10 @@ use mcrs_minecraft_item_registries::registry_names::RegistryNames;
 use mcrs_minecraft_item_stack::ItemStack;
 use mcrs_minecraft_item_stack_saved::read_saved;
 use mcrs_minecraft_item_table::ItemTable;
-use mcrs_minecraft_protocol::packets::common::serverbound::ClientInformation;
-use mcrs_minecraft_protocol::setting::{ChatMode, DisplayedSkinParts, MainArm, ParticleStatus};
+use mcrs_minecraft_protocol::client_information::ClientInformation;
+use mcrs_minecraft_protocol::client_information::{
+    ChatMode, DisplayedSkinParts, MainArm, ParticleStatus,
+};
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{Bounded, Decode, Packet, VarInt};
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundSwingAnimation;
@@ -33,7 +34,7 @@ use mcrs_minecraft_protocol_serverbound::serverbound::{
     ServerboundPunch, ServerboundSetCarriedItem, ServerboundUseItemOn,
 };
 use mcrs_minecraft_registry_fixtures::{test_item_table, test_registries};
-use mcrs_minecraft_server::operator_broadcast::OperatorBroadcastPlugin;
+use mcrs_minecraft_server::VanillaChatPlugin;
 use mcrs_minecraft_server::{
     VanillaBlockPlacePlugin, VanillaBlocksPlugin, VanillaEntityPhysicsPlugin,
     VanillaItemEntityPlugin, VanillaItemPlugin, VanillaSwingPlugin,
@@ -68,7 +69,7 @@ fn start_swing_server(dimensions: &[(&str, &str)]) -> PlayServer {
     app.add_plugins(BirthClockPlugin);
     app.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
     app.add_plugins(CommandPlugin::<VanillaCommands>::new());
-    app.add_dimension_plugin(OperatorBroadcastPlugin);
+    app.add_plugins(VanillaChatPlugin);
     app.add_plugins((
         VanillaEntityPhysicsPlugin,
         VanillaBlocksPlugin::default(),

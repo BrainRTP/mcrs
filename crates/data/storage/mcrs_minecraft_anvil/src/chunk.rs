@@ -4,7 +4,9 @@ use std::hash::Hash;
 use std::io::Cursor;
 
 use mcrs_minecraft_chunk::section::{Biomes, Blocks, NoiseBiomes};
-use mcrs_minecraft_chunk::{PackedArray, PalettedContainer, RemapError, SectionKind, VoxelId};
+use mcrs_minecraft_chunk::{
+    Bits, PackedArray, PalettedContainer, RemapError, SectionKind, SectionNibbles, VoxelId,
+};
 use mcrs_minecraft_nbt::nbt_tag::NbtCompound;
 use mcrs_minecraft_nbt_serde::{ArrayKind, ArrayVisitor};
 use serde::de::IgnoredAny;
@@ -21,16 +23,14 @@ use mcrs_minecraft_resource::ResourceLocation;
 
 pub const LIGHT_BYTES: usize = 2048;
 
-pub type Light = mcrs_minecraft_chunk::SectionNibbles;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
     pub y: i8,
     pub block_states: Option<PalettedContainer<VoxelId, { Blocks::SIZE }>>,
     pub biomes: Option<PalettedContainer<u8, { Biomes::SIZE }>>,
     pub noise_biomes: Option<PalettedContainer<u8, { NoiseBiomes::SIZE }>>,
-    pub block_light: Option<Light>,
-    pub sky_light: Option<Light>,
+    pub block_light: Option<SectionNibbles>,
+    pub sky_light: Option<SectionNibbles>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -352,8 +352,7 @@ fn unpack<K: SectionKind, V: Hash + Eq + Copy + Default, const DIM: usize>(
             max: u16::MAX as usize + 1,
         });
     }
-    let bits = K::storage_bits(len);
-    if bits == 0 {
+    let Some(bits) = Bits::new(K::storage_bits(len)) else {
         if raw.data.is_some() {
             return Err(ChunkError::UnexpectedData { y, field });
         }
@@ -362,10 +361,14 @@ fn unpack<K: SectionKind, V: Hash + Eq + Copy + Default, const DIM: usize>(
             lookup,
             0,
         )?));
-    }
+    };
 
     let Some(data) = raw.data else {
-        return Err(ChunkError::MissingData { y, field, bits });
+        return Err(ChunkError::MissingData {
+            y,
+            field,
+            bits: bits.get(),
+        });
     };
     let data = data.0;
     let packed =
@@ -374,7 +377,7 @@ fn unpack<K: SectionKind, V: Hash + Eq + Copy + Default, const DIM: usize>(
             field,
             found: e.found,
             expected: e.expected,
-            bits,
+            bits: bits.get(),
         })?;
 
     if let Some(index) = packed.first_entry_past(len) {
@@ -397,7 +400,7 @@ fn unpack<K: SectionKind, V: Hash + Eq + Copy + Default, const DIM: usize>(
             field,
             found: e.found,
             expected: e.expected,
-            bits,
+            bits: bits.get(),
         },
         RemapError::PaletteIndex(index) => ChunkError::PaletteIndex {
             y,
@@ -495,11 +498,11 @@ fn light_bytes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<RawL
     mcrs_minecraft_nbt_serde::nbt_array(deserializer, Bytes)
 }
 
-fn light(bytes: Vec<u8>, y: i8, field: &'static str) -> Result<Light, ChunkError> {
+fn light(bytes: Vec<u8>, y: i8, field: &'static str) -> Result<SectionNibbles, ChunkError> {
     let found = bytes.len();
     let bytes: Box<[u8; LIGHT_BYTES]> = bytes
         .into_boxed_slice()
         .try_into()
         .map_err(|_| ChunkError::LightLength { y, field, found })?;
-    Ok(mcrs_minecraft_chunk::SectionNibbles(bytes))
+    Ok(SectionNibbles(bytes))
 }

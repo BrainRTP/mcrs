@@ -280,12 +280,12 @@ fn settle(plan: &Plan<SlotRef, Entity>, settlement: &mut Settlement) {
         });
     }
     for dropped in plan.dropped() {
-        let ending = settlement
+        let source = match settlement
             .despawned
-            .iter()
-            .position(|&stack| stack == dropped.stack);
-        let source = match ending {
-            Some(index) => Source::Same(settlement.despawned.swap_remove(index)),
+            .extract_if(.., |stack| *stack == dropped.stack)
+            .next()
+        {
+            Some(stack) => Source::Same(stack),
             None => Source::CopyOf(dropped.stack),
         };
         settlement.dropped.push(Taken {

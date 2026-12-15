@@ -1,10 +1,8 @@
-use std::hash::Hash;
-
 use glam::IVec3;
 use mcrs_minecraft_block_entity::{SignTexts, SignUpdate};
 use mcrs_minecraft_block_key::block_entity_type_keys::BlockEntityType;
 use mcrs_minecraft_chunk::section::Biomes;
-use mcrs_minecraft_chunk::{LightStorage, PalettedContainer, SectionKind};
+use mcrs_minecraft_chunk::{LightStorage, PalettedContainer, SectionKind, VoxelId};
 use mcrs_minecraft_protocol_clientbound::chunk::{
     ChunkData, ChunkDataBlockEntity, LightChunk, LightData,
 };
@@ -113,16 +111,17 @@ impl Column {
                 if section.non_empty_block_count == 0 {
                     return Ok(None);
                 }
-                let state = |id: mcrs_minecraft_chunk::VoxelId| {
-                    BlockStateId::checked(id.0, block_state_count).unwrap_or(AIR)
-                };
+                let state =
+                    |id: VoxelId| BlockStateId::checked(id.0, block_state_count).unwrap_or(AIR);
                 let mut blocks = Box::new([AIR; LocalPos::COUNT]);
                 expand(&section.blocks, blocks.as_mut_slice(), state);
                 let states = match &section.blocks {
                     PalettedContainer::Homogeneous(id) => vec![state(*id)],
-                    PalettedContainer::Heterogeneous(data) => {
-                        data.palette.iter().map(|id| state(*id)).collect()
-                    }
+                    PalettedContainer::Heterogeneous(data) => data
+                        .entries()
+                        .iter()
+                        .map(|entry| state(entry.value))
+                        .collect(),
                 };
                 Ok(Some(Section {
                     blocks,
@@ -282,10 +281,10 @@ impl Column {
     }
 }
 
-fn expand<V: Hash + Eq + Copy + Default, const DIM: usize, T>(
-    container: &PalettedContainer<V, DIM>,
-    out: &mut [T],
-    id: impl Fn(V) -> T,
+fn expand<const DIM: usize>(
+    container: &PalettedContainer<VoxelId, DIM>,
+    out: &mut [BlockStateId],
+    id: impl Fn(VoxelId) -> BlockStateId,
 ) {
     let mut cells = out.iter_mut();
     container.for_each(|value| {
@@ -311,7 +310,7 @@ fn apply_layer(row: RowLight<'_>, out: &mut [u8; LocalPos::COUNT], shift: u32) {
 fn write_nibbles(source: &LightChunk, out: &mut [u8; LocalPos::COUNT], shift: u32) {
     let keep = !(0x0f << shift);
     let (pairs, _) = out.as_chunks_mut::<2>();
-    for ([low, high], byte) in pairs.iter_mut().zip(source.as_bytes()) {
+    for ([low, high], byte) in pairs.iter_mut().zip(&source.0) {
         *low = (*low & keep) | ((byte & 0x0f) << shift);
         *high = (*high & keep) | ((byte >> 4) << shift);
     }

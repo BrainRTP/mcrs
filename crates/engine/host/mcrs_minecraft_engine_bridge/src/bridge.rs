@@ -49,14 +49,15 @@ pub fn run_pending_flush(world: &mut World) {
 }
 
 use bytes::{BufMut, Bytes, BytesMut};
-use mcrs_minecraft_network::inbound_rate::{InboundPacketRate, InboundRateLimit};
-use mcrs_minecraft_network::metrics::{BridgeTelemetry, Malformed, PacketDispatcher};
-use mcrs_minecraft_network::{
-    ConnectionState, Instant, PingLimits, PlayPings, RawConnection, ServerSideConnection,
-    SharedAppend, SharedFrames, WriterWakes,
-};
-use mcrs_minecraft_protocol::packets::game::clientbound::ClientboundDisconnect;
-use mcrs_minecraft_protocol::{Encode, Packet, PacketKind, WritePacket, anyhow};
+use mcrs_minecraft_engine_connection::{BridgeTelemetry, PacketKind};
+use mcrs_minecraft_engine_connection::{InboundPacketRate, InboundRateLimit};
+use mcrs_minecraft_engine_connection::{NetworkRuntime, ServerSideConnection};
+use mcrs_minecraft_engine_packet_events::{Malformed, PacketDispatcher};
+use mcrs_minecraft_network::{Instant, RawConnection, SharedAppend, SharedFrames, WriterWakes};
+use mcrs_minecraft_network_server::{PingLimits, PlayPings};
+use mcrs_minecraft_protocol::ConnectionState;
+use mcrs_minecraft_protocol::game::ClientboundDisconnect;
+use mcrs_minecraft_protocol::{Encode, Packet, WritePacket, anyhow};
 use mcrs_minecraft_protocol_clientbound::clientbound::{
     ClientboundPing, ClientboundPlayerInfoUpdate,
 };
@@ -66,16 +67,19 @@ use std::borrow::Cow;
 use std::mem;
 use tracing::{trace, warn};
 
-use crate::bridge_queue::{EncodedPacket, OutboundQueue, QueuedPacket, payload_changes_prediction};
+use crate::bridge_queue::{
+    EncodedPacket, OutboundQueue, QueuedPacket, payload_changes_prediction, payload_kind,
+};
 use crate::dim_inputs::DimInputs;
 use crate::probes::Probes;
 use crate::session::{HostAnchorRef, PendingInbound, SessionConnection};
 use mcrs_minecraft_engine_bus::{OutboundPlayerPacket, PacketPayload, PacketTarget};
-use mcrs_minecraft_engine_dimension::MAX_HELD_SERVERBOUND;
 use mcrs_minecraft_engine_session::{Place, Session, SessionAnchors, SessionPlacement};
 use mcrs_minecraft_engine_shared::{InboundPlayerPacket, OutboundPlayerAttached};
 use mcrs_minecraft_move_validate::{Action, MoveGuard, Report, Verdict};
 use std::time::Duration;
+
+pub const MAX_HELD_SERVERBOUND: usize = 256;
 
 pub fn attach_outbound_queue(
     add: On<Add<ServerSideConnection>>,
@@ -213,7 +217,7 @@ fn encode_once(
     let QueuedPacket::Payload(payload) = queued else {
         return Ok(queued);
     };
-    let kind = payload.kind();
+    let kind = payload_kind(&payload);
     let changes_prediction = payload_changes_prediction(&payload);
     if let Err(error) = write_payload(buffer, payload) {
         buffer.0.clear();
@@ -307,7 +311,8 @@ pub fn dispatch_encode(
     mut pending: ResMut<PendingConnections>,
     mut every: Local<Vec<Entity>>,
     mut frames: Local<SharedFrames>,
-    mut wakes: Local<WriterWakes>,
+    mut wakes: Local<Option<WriterWakes>>,
+    runtime: Option<Res<NetworkRuntime>>,
 ) {
     every.extend(players.iter().map(|(entity, ..)| entity));
     pending.connections.clear();
@@ -318,7 +323,7 @@ pub fn dispatch_encode(
         commands.reborrow(),
         &mut telemetry,
         &mut frames,
-        &mut wakes,
+        wakes.get_or_insert_with(|| writer_wakes(runtime.as_deref())),
         Flush::EndOfTick,
     );
     every.clear();
@@ -330,7 +335,8 @@ pub fn dispatch_pending(
     mut telemetry: ResMut<BridgeTelemetry>,
     mut pending: ResMut<PendingConnections>,
     mut frames: Local<SharedFrames>,
-    mut wakes: Local<WriterWakes>,
+    mut wakes: Local<Option<WriterWakes>>,
+    runtime: Option<Res<NetworkRuntime>>,
 ) {
     let PendingConnections {
         connections,
@@ -346,10 +352,17 @@ pub fn dispatch_pending(
         commands.reborrow(),
         &mut telemetry,
         &mut frames,
-        &mut wakes,
+        wakes.get_or_insert_with(|| writer_wakes(runtime.as_deref())),
         Flush::BetweenTicks,
     );
     visiting.clear();
+}
+
+fn writer_wakes(runtime: Option<&NetworkRuntime>) -> WriterWakes {
+    match runtime {
+        Some(runtime) => WriterWakes::on_runtime(runtime.handle().clone()),
+        None => WriterWakes::on_this_thread(),
+    }
 }
 
 fn dispatch_listed(
@@ -391,7 +404,7 @@ fn dispatch_listed(
             && layer_one.pings.overdue(layer_one.now)
         {
             let reason = Text::translate("disconnect.timeout", []);
-            conn.disconnect(ConnectionState::Game, reason).ok();
+            conn.kick(ConnectionState::Game, reason);
             commands.entity(entity).remove::<ServerSideConnection>();
             continue;
         }
@@ -428,11 +441,11 @@ fn ready_to_write(
     wakes: &mut WriterWakes,
 ) -> bool {
     if conn.raw.disconnected() {
-        conn.raw
-            .append(&ClientboundDisconnect {
-                reason: Text::from("Connection lost"),
-            })
-            .ok();
+        if let Err(error) = conn.raw.append(&ClientboundDisconnect {
+            reason: Text::from("Connection lost"),
+        }) {
+            warn!(conn = ?entity, "cannot queue the disconnect packet: {error}");
+        }
         conn.raw.send_written();
         warn!(conn = ?entity, "kick: the writer reported the socket dead");
         commands.entity(entity).remove::<ServerSideConnection>();
@@ -512,7 +525,7 @@ fn write_queue(
                     ) {
                         raw.fence();
                     }
-                    telemetry.packets.count(payload.kind());
+                    telemetry.packets.count(payload_kind(&payload));
                     if let Err(error) = write_payload(raw, payload) {
                         warn!(conn = ?entity, "an outbound packet did not encode: {error:#}");
                     } else {
@@ -682,7 +695,7 @@ pub fn bridge_inbound_to_channel(
         {
             commands
                 .entity(connection.entity())
-                .remove::<mcrs_minecraft_network::ServerSideConnection>();
+                .remove::<mcrs_minecraft_engine_connection::ServerSideConnection>();
         }
     }
 }
@@ -761,7 +774,7 @@ pub fn forward_pending_inbound(
         reason = "allocates only when a client is disconnected or a packet is rejected: the translated disconnect text, the malformed packet cause and the connection calls into the network crate that build the refusal"
     )
 )]
-#[cfg_attr(mcrs_lint, mcrs::alloc_sites(21))]
+#[cfg_attr(mcrs_lint, mcrs::alloc_sites(20))]
 #[cfg_attr(
     mcrs_lint,
     expect(
@@ -796,8 +809,7 @@ pub fn bridge_inbound(
             match conn.raw.try_recv() {
                 Ok(Some(pkt)) => {
                     if !rate.count(pkt.timestamp, rate_limit) {
-                        conn.disconnect(ConnectionState::Game, InboundRateLimit::reason())
-                            .ok();
+                        conn.kick(ConnectionState::Game, InboundRateLimit::reason());
                         commands.entity(entity).remove::<ServerSideConnection>();
                         telemetry.kick_flood_total += 1;
                         break;
@@ -827,8 +839,7 @@ pub fn bridge_inbound(
                     if let Action::Disconnect(refused) = action {
                         match refused.translation_key() {
                             Some(key) => {
-                                conn.disconnect(ConnectionState::Game, Text::translate(key, []))
-                                    .ok();
+                                conn.kick(ConnectionState::Game, Text::translate(key, []));
                             }
                             None => conn.reject(
                                 ConnectionState::Game,

@@ -1,19 +1,14 @@
-mod bounds;
+mod criteria;
 mod entity_argument;
 mod error;
 mod invertible;
 mod list_option;
 mod option_key;
-mod option_map;
 mod options;
-mod read_selector;
-mod scalar_option;
-mod search;
 mod selector;
 mod state;
-mod type_option;
 
+pub use criteria::{Candidate, EntityBounds, SelectorKind, Target};
 pub use entity_argument::EntityArgument;
 pub use error::EntityError;
-pub use search::{Candidate, EntityBounds};
-pub use selector::{Selector, SelectorKind, Target};
+pub use selector::Selector;

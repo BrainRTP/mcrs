@@ -10,25 +10,23 @@ use bevy_ecs::query::With;
 use bevy_ecs::world::World;
 use bevy_ecs::world::WorldId;
 use bevy_math::DVec3;
+use mcrs_engine_link::Placement;
 use mcrs_engine_store::{BatchRecord, DiskStore};
 use mcrs_minecraft_anvil::StructureStart;
 use mcrs_minecraft_block::definition::Blocks;
 use mcrs_minecraft_block_entity::{ContainerData, GeneratedBlockEntity};
-use mcrs_minecraft_chat_server::ChatPlugin;
 use mcrs_minecraft_engine_channel::ToDim;
 use mcrs_minecraft_engine_dimension::{AddDimensionPlugins, InDimension, WorldSave};
 use mcrs_minecraft_engine_entity::{ChangeDimensionRequest, Player, Transform};
 use mcrs_minecraft_engine_login::ShutdownRequest;
 use mcrs_minecraft_engine_registries::install_item_table;
 use mcrs_minecraft_engine_section::{BlockEntity, BlockEntityPos, SectionIndex, SectionStage};
-use mcrs_minecraft_engine_server::Placement;
 use mcrs_minecraft_engine_session::PlayerSession;
 use mcrs_minecraft_engine_shared::{
     CaptureCause, GameProfile, InboundPlayerDespawn, PersistScope, PersistedAppExt, PersistedError,
     PersistedRegistry, PersistedSnapshot,
 };
 use mcrs_minecraft_engine_slots::Slots;
-use mcrs_minecraft_nbt::nbt_tag::NbtCompound;
 use mcrs_minecraft_nbt::nbt_tag::NbtTag;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_region_disk::{RegionDisk, region_dir};
@@ -37,13 +35,14 @@ use mcrs_minecraft_registry_fixtures::{test_item_table, test_registries};
 use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocationBuf};
 use mcrs_minecraft_save::{WorldGenSettings, write_world_gen_settings};
 use mcrs_minecraft_structure_piece::piece::{GridTag, MonumentBuildingTag, SavedPiece};
+use mcrs_minecraft_vanilla_chat::ChatPlugin;
 use mcrs_minecraft_vanilla_inventory_persistence::InventoryPersistencePlugin;
 use mcrs_minecraft_world_preset::dimension::Dimensions;
 use mcrs_minecraft_worldgen_structure::hardcoded::ocean_monument;
 use mcrs_voxel::{BlockPos, BlockStateId, ColumnPos, SectionPos};
 
 use crate::host_app::{self, PlayServer, label_of, world as dimension_world};
-use crate::support::preset;
+use crate::support::{preset, slot_stack};
 use crate::world::world_server::{
     OVERWORLD, WorldServer, block_state, dimension_of, place, spawn_viewer, tick_until,
     wait_for_generation,
@@ -318,14 +317,6 @@ fn a_player_file_that_cannot_be_written_fails_the_shutdown() {
     std::fs::set_permissions(&players, std::fs::Permissions::from_mode(0o755)).unwrap();
     drop(app);
     let _ = std::fs::remove_dir_all(save_dir);
-}
-
-fn slot_stack(slot: i8, id: &str, count: i32) -> NbtTag {
-    let mut stack = NbtCompound::new();
-    stack.put_string("id", id.to_owned());
-    stack.put_int("count", count);
-    stack.put_byte("Slot", slot);
-    NbtTag::Compound(stack)
 }
 
 #[test]

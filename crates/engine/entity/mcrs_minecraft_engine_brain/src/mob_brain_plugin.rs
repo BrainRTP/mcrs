@@ -20,11 +20,10 @@ use bevy_ecs::system::Single;
 use bevy_tasks::ComputeTaskPool;
 use bevy_utils::Parallel;
 use mcrs_minecraft_brain::MobBrain;
-use mcrs_minecraft_brain::WorldSeed as StageSeed;
 use mcrs_minecraft_brain_stage::AiDelay;
 use mcrs_minecraft_brain_stage::StageConfig;
 use mcrs_minecraft_engine_damage::DamageSet;
-use mcrs_minecraft_engine_dimension::{Dimension, WorldSeed};
+use mcrs_minecraft_engine_dimension::Dimension;
 use mcrs_minecraft_engine_entity_motion_state::MotionId;
 use mcrs_minecraft_engine_entity_motion_state::MotionState;
 use mcrs_minecraft_engine_mob::Mob;
@@ -34,6 +33,7 @@ use mcrs_minecraft_engine_tick::TickSet;
 use mcrs_minecraft_entity::EntityTypeData;
 use mcrs_minecraft_entity_data_key::registry_keys::DamageType;
 use mcrs_minecraft_entity_key::TileKey;
+use mcrs_minecraft_random::WorldSeed;
 use mcrs_minecraft_registries::CurrentRegistries;
 use mcrs_minecraft_resource::TagKey;
 
@@ -45,7 +45,6 @@ use crate::brain_panic_causes::BrainPanicCauses;
 use crate::mob_ai::Arrival;
 use crate::mob_ai::BrainOut;
 use crate::mob_ai::Thinking;
-use crate::panic_causes_in::panic_causes_in;
 use crate::player_table::Players;
 use crate::player_table::player_table;
 
@@ -113,7 +112,7 @@ where
     }
 
     fn finish(&self, app: &mut App) {
-        let seed = StageSeed(
+        let seed = WorldSeed(
             app.world()
                 .get_resource::<WorldSeed>()
                 .map_or(0, |seed| seed.0),
@@ -175,7 +174,7 @@ fn set_panic_causes<B: Send + Sync + 'static>(
     panic_causes: TagKey<'static, DamageType>,
 ) -> impl FnMut(Res<CurrentRegistries>, ResMut<BrainPanicCauses<B>>) {
     move |registries, mut causes| {
-        *causes = BrainPanicCauses::new(panic_causes_in(&registries, panic_causes));
+        *causes = BrainPanicCauses::in_registries(&registries, panic_causes);
     }
 }
 
@@ -193,7 +192,7 @@ fn set_panic_causes<B: Send + Sync + 'static>(
         reason = "the tile tasks borrow the rows of this tick and move to the compute pool, so their lists cannot live in a reused buffer"
     )
 )]
-#[cfg_attr(mcrs_lint, mcrs::alloc_sites(19))]
+#[cfg_attr(mcrs_lint, mcrs::alloc_sites(7))]
 fn prepare<B>(
     dimension: Single<Entity, With<Dimension>>,
     world: WorldView,

@@ -4,8 +4,9 @@ use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::legacy::LegacyRandom;
 
 use crate::orient::{Orientation, find_collision, move_below_sea_level, orient_box, orient_box_at};
-use crate::piece::{Piece, SmallDoor, StrongholdKind, StrongholdPiece};
+use crate::piece::{Piece, StrongholdKind, StrongholdPiece};
 use crate::site::{Context, Site, SiteWorld, Stub};
+use mcrs_minecraft_structure_piece::piece::SmallDoor;
 
 use super::{PieceWeight, TableEntry, WeightTable};
 
@@ -127,9 +128,7 @@ pub fn layout(ctx: &mut Context<'_, impl SiteWorld>, _site: Site) -> Vec<Piece> 
             portal_room: false,
         };
         layout.add_children(0, rng);
-        while !layout.pending.is_empty() {
-            let index = rng.next_i32_bound(layout.pending.len() as i32) as usize;
-            let piece = layout.pending.remove(index);
+        while let Some(piece) = crate::placement::take_random(&mut layout.pending, rng) {
             layout.add_children(piece, rng);
         }
         move_below_sea_level(

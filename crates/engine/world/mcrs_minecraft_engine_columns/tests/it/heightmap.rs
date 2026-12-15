@@ -4,7 +4,7 @@ use mcrs_minecraft_block::definition::BlockStateFlags;
 use mcrs_minecraft_block::definition::Blocks;
 use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_chunk::ChunkBlocks;
-use mcrs_minecraft_chunk::palette::{BiomePalette, BlockPalette};
+use mcrs_minecraft_chunk::voxel_palette::{BiomePalette, BlockPalette};
 use mcrs_minecraft_chunk::{ColumnHeights, VoxelId};
 use mcrs_minecraft_engine_block_update::BlockPlaced;
 use mcrs_minecraft_engine_columns::{
@@ -99,7 +99,7 @@ fn naive_heightmaps(
     let first = *y_sections.first()?;
     let last = *y_sections.last()?;
     let min_y = first * 16;
-    let mut set = ColumnHeightmapSet::new(((last - first + 1) * 16) as u32, min_y);
+    let mut set = ColumnHeightmapSet::new(((last - first + 1) * 16) as u32, min_y)?;
     for kind in [
         HeightmapKinds::SURFACE,
         HeightmapKinds::SOLID,
@@ -250,7 +250,9 @@ fn spawn_column(
     sections: &[Option<(BlockPalette, BiomePalette)>],
     y_sections: &[i32],
 ) -> Option<(App, Entity, Vec<Entity>)> {
-    use mcrs_minecraft_engine_section::{ColumnIndex, ColumnSections, ColumnSlot, SectionIndex};
+    use mcrs_minecraft_engine_section::{
+        ColumnIndex, ColumnSections, ColumnSlot, SectionIndex, Ticking,
+    };
 
     let mut app = App::new();
     app.add_message::<BlockPlaced>();
@@ -263,14 +265,11 @@ fn spawn_column(
     let first = *y_sections.first()?;
     let height = ((*y_sections.last()? - first + 1) * 16) as u32;
     let min_y = first * 16;
-    let slot = |entity| ColumnSlot {
-        entity,
-        section_count: y_sections.len() as u32,
-    };
+    let slot = |entity| ColumnSlot { entity };
 
     let other_column = app
         .world_mut()
-        .spawn(ColumnHeightmapSet::new(height, min_y))
+        .spawn(ColumnHeightmapSet::new(height, min_y)?)
         .id();
     let mut other_index = ColumnIndex::default();
     other_index.insert(ColumnPos::new(0, 0), slot(other_column));
@@ -294,7 +293,7 @@ fn spawn_column(
             let entity = app.world_mut().spawn(InDimension(dim)).id();
             let pos = SectionPos::new(0, section_y, 0);
             section_index.insert(pos, entity);
-            section_index.land(pos, entity, ChunkBlocks::new(states), None, false);
+            section_index.land(pos, entity, ChunkBlocks::new(states), None, Ticking::Static);
             entity
         })
         .collect();
@@ -305,7 +304,7 @@ fn spawn_column(
     }
     let column = app
         .world_mut()
-        .spawn((chunks, ColumnHeightmapSet::new(height, min_y)))
+        .spawn((chunks, ColumnHeightmapSet::new(height, min_y)?))
         .id();
     let mut index = ColumnIndex::default();
     index.insert(ColumnPos::new(0, 0), slot(column));
@@ -406,10 +405,7 @@ fn priming_merges_partial_ranges_with_max() {
             .run_if(|pending: Res<PendingColumnHeightmaps>| !pending.0.is_empty()),
     );
 
-    let slot = |entity| ColumnSlot {
-        entity,
-        section_count: 1,
-    };
+    let slot = |entity| ColumnSlot { entity };
     let other_column = app.world_mut().spawn_empty().id();
     let mut other_index = ColumnIndex::default();
     other_index.insert(ColumnPos::new(2, -3), slot(other_column));
@@ -431,10 +427,10 @@ fn priming_merges_partial_ranges_with_max() {
         .unwrap()
         .insert(ColumnPos::new(2, -3), slot(column));
 
-    let mut upper = ColumnHeightmapSet::new(64, 64);
+    let mut upper = ColumnHeightmapSet::new(64, 64).unwrap();
     upper.surface.0.set(1, 1, 90);
     upper.solid.0.set(1, 1, 64);
-    let mut lower = ColumnHeightmapSet::new(64, 0);
+    let mut lower = ColumnHeightmapSet::new(64, 0).unwrap();
     lower.surface.0.set(1, 1, 30);
     lower.solid.0.set(1, 1, 12);
 
@@ -467,7 +463,7 @@ fn priming_merges_partial_ranges_with_max() {
 
 #[test]
 fn heightmap_set_get_round_trip() {
-    let mut h = ColumnHeights::new(384, -64);
+    let mut h = ColumnHeights::new(384, -64).unwrap();
     for z in 0..SectionPos::SIZE {
         for x in 0..SectionPos::SIZE {
             let y = (z * SectionPos::SIZE + x) as i32 - 64;
@@ -484,7 +480,7 @@ fn heightmap_set_get_round_trip() {
 
 #[test]
 fn heightmap_packs_entries_lowest_index_in_lowest_bits() {
-    let mut h = ColumnHeights::new(384, 0);
+    let mut h = ColumnHeights::new(384, 0).unwrap();
     h.set(0, 0, 5);
     h.set(1, 0, 10);
     h.set(2, 0, 15);

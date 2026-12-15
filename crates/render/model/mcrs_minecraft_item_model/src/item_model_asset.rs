@@ -3,9 +3,11 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use mcrs_minecraft_codec::{RgbInt, Validate, default_true, is_default, is_true};
+
+use crate::item_model_error::ClientItemError;
 use mcrs_minecraft_dimension_key::registry_keys::Dimension;
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
-use mcrs_minecraft_item::DyeColor;
+use mcrs_minecraft_item::{DyeColor, ScratchNames};
 use mcrs_minecraft_item_component_key::data_component_predicate_type_keys::DataComponentPredicateType;
 use mcrs_minecraft_item_component_key::data_component_type_keys::DataComponentType;
 use mcrs_minecraft_item_component_key::registry_keys::TrimMaterial;
@@ -18,7 +20,6 @@ use serde::de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor, valu
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::case_names::CaseNames;
 use crate::component_case::{ComponentCase, ComponentWhenSeed};
 use crate::item_model_transform::Transformation;
 
@@ -43,9 +44,9 @@ pub struct ClientItem {
 }
 
 impl ClientItem {
-    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
-        let item: ClientItem = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-        item.validate()?;
+    pub fn parse(bytes: &[u8]) -> Result<Self, ClientItemError> {
+        let item: ClientItem = serde_json::from_slice(bytes).map_err(ClientItemError::Json)?;
+        item.validate().map_err(ClientItemError::Invalid)?;
         Ok(item)
     }
 }
@@ -302,7 +303,7 @@ impl<'de> DeserializeSeed<'de> for PredicateValueSeed {
                 };
             }
         };
-        let names = CaseNames::of([&saved]);
+        let names = ScratchNames::of([&saved]);
         let mut value = Vec::new();
         SavedSeed::at_root(
             SHAPES,
@@ -370,29 +371,26 @@ where
     }
 }
 
-struct ListSeed<S> {
-    element: S,
-    expecting: &'static str,
-}
+struct ListSeed(CaseSeed<ComponentWhenSeed>);
 
-impl<'de, S: DeserializeSeed<'de> + Clone> DeserializeSeed<'de> for ListSeed<S> {
-    type Value = Vec<S::Value>;
+impl<'de> DeserializeSeed<'de> for ListSeed {
+    type Value = Vec<Case<ComponentCase>>;
 
     fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
         d.deserialize_seq(self)
     }
 }
 
-impl<'de, S: DeserializeSeed<'de> + Clone> Visitor<'de> for ListSeed<S> {
-    type Value = Vec<S::Value>;
+impl<'de> Visitor<'de> for ListSeed {
+    type Value = Vec<Case<ComponentCase>>;
 
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(self.expecting)
+        f.write_str("a list of cases")
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
         let mut out = Vec::new();
-        while let Some(element) = seq.next_element_seed(self.element.clone())? {
+        while let Some(element) = seq.next_element_seed(self.0.clone())? {
             out.push(element);
         }
         Ok(out)
@@ -667,10 +665,7 @@ impl<'de> Deserialize<'de> for ComponentSwitch {
                 }
                 Ok(kind)
             },
-            seed: |component| ListSeed {
-                element: CaseSeed(ComponentWhenSeed(component)),
-                expecting: "a list of cases",
-            },
+            seed: |component| ListSeed(CaseSeed(ComponentWhenSeed(component))),
         })?;
         let mut cases = cases;
         ComponentCase::link_all(cases.iter_mut().flat_map(|case| &mut case.when), component)
@@ -936,10 +931,7 @@ mod tests {
     }
 
     fn corpus() -> Vec<(String, Vec<u8>)> {
-        let progress = mcrs_minecraft_client_jar::Progress::default();
-        let (files, _) =
-            mcrs_minecraft_client_jar::resolve(&progress, |name| item_stem(name).is_some(), drop)
-                .unwrap();
+        let files = mcrs_minecraft_client_jar::resolve(|name| item_stem(name).is_some()).unwrap();
         let mut files: Vec<(String, Vec<u8>)> = files
             .into_iter()
             .map(|(name, bytes)| (format!("minecraft:{}", item_stem(&name).unwrap()), bytes))
@@ -973,7 +965,7 @@ mod tests {
     }
 
     fn parse(json: &str) -> Result<ClientItem, String> {
-        ClientItem::parse(json.as_bytes())
+        ClientItem::parse(json.as_bytes()).map_err(|error| error.to_string())
     }
 
     fn model(json: &str) -> Result<ClientItem, String> {

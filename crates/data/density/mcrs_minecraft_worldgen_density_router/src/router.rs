@@ -2,12 +2,11 @@ use crate::cell::CellBounds;
 use crate::cell_lattice::CellLattice;
 use crate::column_bound::ColumnBound;
 use crate::column_seeds::ColumnSeeds;
-#[cfg(feature = "jit")]
-use crate::jit_kernels::JitKernels;
 use crate::router_key::{RouterBuild, RouterKey};
 use glam::IVec3;
 use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_noise::interval::Interval;
+use mcrs_minecraft_noise::sample_grid::GridStep;
 use mcrs_minecraft_noise::sample_grid::SampleGrid;
 use mcrs_minecraft_noise::stack::{NoiseStack, Octave};
 #[cfg(feature = "jit")]
@@ -21,6 +20,15 @@ use mcrs_minecraft_worldgen_density_function::{
 use mcrs_minecraft_worldgen_density_jit::{BlockJit, CellJit};
 #[cfg(feature = "jit")]
 use mcrs_minecraft_worldgen_density_jit_emit::CellGeometry;
+use std::num::NonZeroUsize;
+
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct JitKernels {
+    pub cell_inputs: bool,
+    pub final_density: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RouterBlocks {
@@ -121,12 +129,13 @@ impl NoiseRouter {
         roots: &[usize],
         out: &mut [f32],
     ) {
-        let n = volume.len();
-        assert_eq!(out.len(), roots.len() * n, "one row per root");
-        for (k, &root) in roots.iter().enumerate() {
-            if let Some(row) = out.get_mut(k * n..(k + 1) * n) {
-                self.program.fill(ws, volume, root, row);
-            }
+        let Some(rows) = NonZeroUsize::new(volume.len()) else {
+            return;
+        };
+        let mut rest = &mut *out;
+        let out_rows = core::iter::from_fn(|| rest.split_off_mut(..rows.get()));
+        for (row, &root) in out_rows.zip(roots) {
+            self.program.fill(ws, volume, root, row);
         }
     }
 
@@ -229,7 +238,7 @@ impl NoiseRouter {
     }
 
     #[inline]
-    pub fn cell_size(&self) -> Option<IVec3> {
+    pub fn cell_size(&self) -> Option<GridStep> {
         self.cell_bounds.cell_size()
     }
 
@@ -289,7 +298,7 @@ impl NoiseRouter {
         let volume = SampleGrid::new(
             IVec3::new(16, 1, 16),
             IVec3::new(block_x, 0, block_z),
-            IVec3::ONE,
+            GridStep::ONE,
         );
         let mut values = [0.0f32; 2 * 256];
         self.fill_roots(ws, &volume, &[TEMPERATURE, VEGETATION], &mut values);

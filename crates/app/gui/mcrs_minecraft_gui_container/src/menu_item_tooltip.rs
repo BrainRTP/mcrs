@@ -409,7 +409,7 @@ mod tests {
         insert_gui_assets(app.world_mut());
         app.insert_resource(items)
             .insert_resource(CurrentRegistries::new(test_registries().clone()))
-            .insert_resource(ClientLanguage::load(ResourceSet::corpus().files()).unwrap())
+            .insert_resource(ClientLanguage::load(ResourceSet::corpus().unwrap().files()).unwrap())
             .insert_resource(GuiConfig {
                 scale: 1,
                 cursor: None,
@@ -523,7 +523,9 @@ mod tests {
         let (mut app, player) = chest_app();
         let sword = stack(app.world().resource::<ItemTable>(), "minecraft:iron_sword");
         let mut instances = AttributeInstances::new(attribute_bases(EntityType::Player).unwrap());
-        let _ = instances.apply(Attribute::AttackDamage, &InstanceEdit::SetBase(3.0));
+        let _change = instances
+            .apply(Attribute::AttackDamage, &InstanceEdit::SetBase(3.0))
+            .unwrap();
         let world = app.world_mut();
         let chest = world.get::<Menus>(player).unwrap().open().unwrap();
         let first = MenuLayout::of(MenuType::Generic9x3)

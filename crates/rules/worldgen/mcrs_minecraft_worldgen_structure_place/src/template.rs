@@ -5,6 +5,7 @@ use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_core::Mirror;
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
+use mcrs_minecraft_structure_piece::piece::{LiquidSettings, OceanTemperature};
 use mcrs_minecraft_value_provider::IntProvider;
 use mcrs_minecraft_worldgen_feature::compile::{BlockResolver, FeatureCompileError};
 use mcrs_minecraft_worldgen_feature::placer::WorldGenVolume;
@@ -13,12 +14,12 @@ use mcrs_minecraft_worldgen_feature::proto::{
 };
 use mcrs_minecraft_worldgen_feature::rule_test::RuleTest;
 use mcrs_minecraft_worldgen_feature::template::data_markers;
-use mcrs_minecraft_worldgen_structure::OceanTemperature;
 use mcrs_minecraft_worldgen_structure::frozen::{FrozenStructures, OceanRuinConfig, StructureId};
 use mcrs_minecraft_worldgen_structure::piece::OceanRuinPiece;
 use mcrs_minecraft_worldgen_structure::spawn_condition::SpawnContext;
 use mcrs_minecraft_worldgen_template_place::{
-    ChainKind, CompiledChain, GeneratedEntity, compile_chain, drowned, place_positional, state,
+    ChainKind, CompiledChain, EntitySpawning, GeneratedEntity, compile_chain, drowned,
+    place_positional, state,
 };
 use mcrs_voxel::{BlockPos, BoundingBox};
 
@@ -135,8 +136,8 @@ pub fn place_ocean_ruin<W: WorldGenVolume>(
         IVec3::ZERO,
         clip,
         chain,
-        true,
-        true,
+        LiquidSettings::ApplyWaterlogging,
+        EntitySpawning::Spawn,
         reference,
         region,
         rng,
@@ -156,8 +157,8 @@ pub fn place_ocean_ruin<W: WorldGenVolume>(
         let pos = BlockPos::from(pos);
         match marker {
             "chest" => {
-                let world = region.world();
-                let wet = world.water_fluid.contains(region.get(pos).0 as usize);
+                let current = region.get(pos);
+                let wet = region.world().water_fluid.contains(current.0 as usize);
                 region.set(
                     pos,
                     if wet {

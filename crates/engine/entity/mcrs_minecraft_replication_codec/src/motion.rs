@@ -1,3 +1,4 @@
+use core::num::NonZeroU64;
 use std::collections::VecDeque;
 
 use bytes::{Bytes, BytesMut};
@@ -9,7 +10,7 @@ use mcrs_minecraft_replication::Pose;
 
 const MAX_PATH_TICKS: u64 = 20;
 
-const STEP_TICKS: u64 = 4;
+const STEP_TICKS: NonZeroU64 = NonZeroU64::new(4).unwrap();
 
 #[derive(Debug)]
 pub(crate) struct Motion {
@@ -128,7 +129,7 @@ impl Motion {
             .map_or(tick, |state| state.sent_tick);
         let from = sent.max(tick.saturating_sub(MAX_PATH_TICKS));
         let span = tick.saturating_sub(from);
-        let steps = span.div_ceil(STEP_TICKS).max(1);
+        let steps = (span / STEP_TICKS + u64::from(span % STEP_TICKS != 0)).max(1);
         let mut waypoints = Vec::new();
         let mut previous = from;
         for step in 1..=steps {

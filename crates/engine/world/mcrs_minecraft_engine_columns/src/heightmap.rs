@@ -62,12 +62,12 @@ pub fn prime_column_heightmaps(
     mut pending: ResMut<PendingColumnHeightmaps>,
     indices: Query<&ColumnIndex>,
     dim_configs: Query<&DimensionTypeConfig>,
-    columns: Query<
+    mut columns: Query<
         Option<(
-            &SurfaceHeightmap,
-            &SolidHeightmap,
-            &MotionHeightmap,
-            &NoLeavesHeightmap,
+            &mut SurfaceHeightmap,
+            &mut SolidHeightmap,
+            &mut MotionHeightmap,
+            &mut NoLeavesHeightmap,
         )>,
     >,
     mut commands: Commands,
@@ -84,26 +84,31 @@ pub fn prime_column_heightmaps(
         else {
             continue;
         };
-        let Ok(existing) = columns.get(entity) else {
+        let Ok(existing) = columns.get_mut(entity) else {
             continue;
         };
         let Ok(config) = dim_configs.get(dimension) else {
             continue;
         };
-        let mut set = match existing {
-            Some((surface, solid, motion, no_leaves)) => ColumnHeightmapSet {
-                surface: surface.clone(),
-                solid: solid.clone(),
-                motion: motion.clone(),
-                no_leaves: no_leaves.clone(),
-            },
-            None => ColumnHeightmapSet::new(config.height, config.min_y),
-        };
-        merge_max(&mut set.surface.0, &built.surface.0);
-        merge_max(&mut set.solid.0, &built.solid.0);
-        merge_max(&mut set.motion.0, &built.motion.0);
-        merge_max(&mut set.no_leaves.0, &built.no_leaves.0);
-        commands.entity(entity).insert(set);
+        if let Some((mut surface, mut solid, mut motion, mut no_leaves)) = existing {
+            merge_max(&mut surface.0, &built.surface.0);
+            merge_max(&mut solid.0, &built.solid.0);
+            merge_max(&mut motion.0, &built.motion.0);
+            merge_max(&mut no_leaves.0, &built.no_leaves.0);
+        } else {
+            let Some(mut set) = ColumnHeightmapSet::new(config.height, config.min_y) else {
+                tracing::error!(
+                    height = config.height,
+                    "dimension height has no heightmap width"
+                );
+                continue;
+            };
+            merge_max(&mut set.surface.0, &built.surface.0);
+            merge_max(&mut set.solid.0, &built.solid.0);
+            merge_max(&mut set.motion.0, &built.motion.0);
+            merge_max(&mut set.no_leaves.0, &built.no_leaves.0);
+            commands.entity(entity).insert(set);
+        }
     }
 }
 
@@ -171,9 +176,9 @@ pub fn update_column_heightmaps(
 }
 
 fn block_at(index: &SectionIndex, col: ColumnPos, x: usize, y: i32, z: usize) -> VoxelId {
-    let section = SectionPos::new(col.x, y.div_euclid(SectionPos::SIZE as i32), col.z);
+    let section = SectionPos::new(col.x, y >> SectionPos::BITS, col.z);
     index
         .blocks(section)
-        .and_then(|blocks| blocks.get_cell(x, y.rem_euclid(SectionPos::SIZE as i32) as usize, z))
+        .and_then(|blocks| blocks.get_cell(x, (y & SectionPos::MASK as i32) as usize, z))
         .map_or_else(VoxelId::default, Into::into)
 }

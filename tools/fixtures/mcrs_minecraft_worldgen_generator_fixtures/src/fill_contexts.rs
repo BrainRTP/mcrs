@@ -5,10 +5,10 @@ use mcrs_minecraft_registry_fixtures::test_registries;
 use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocationBuf};
 use std::sync::{Arc, LazyLock};
 
-use mcrs_minecraft_chunk::palette::{BiomePalette, BlockPalette};
+use mcrs_minecraft_chunk::voxel_palette::{BiomePalette, BlockPalette};
 use mcrs_minecraft_chunk::{ColumnHeights, VoxelId};
 use mcrs_minecraft_registries::Registries;
-use mcrs_minecraft_worldgen_generator::stages::FeatureDecoration;
+use mcrs_minecraft_worldgen_generator::stages::{FeatureDecoration, FeaturePlan};
 use mcrs_voxel::ColumnPos;
 
 use mcrs_minecraft_worldgen_staging::ColumnSource;
@@ -38,8 +38,11 @@ impl DimensionContext {
         program: Arc<mcrs_minecraft_worldgen_generator::feature_program::FeatureProgram>,
     ) -> FeatureDecoration {
         FeatureDecoration {
-            features: Some(program),
-            world: Some(Arc::clone(world_states())),
+            features: Some(FeaturePlan {
+                program,
+                world: Arc::clone(world_states()),
+                climate: Arc::from([]),
+            }),
             ..self.decoration.clone()
         }
     }
@@ -50,8 +53,11 @@ pub fn feature_decoration(
     features: Option<Arc<mcrs_minecraft_worldgen_generator::feature_program::FeatureProgram>>,
 ) -> FeatureDecoration {
     FeatureDecoration {
-        world: features.as_ref().map(|_| Arc::clone(world_states())),
-        features,
+        features: features.map(|program| FeaturePlan {
+            program,
+            world: Arc::clone(world_states()),
+            climate: Arc::from([]),
+        }),
         structures: None,
         seed: terrain.router.world_seed,
     }
@@ -147,7 +153,8 @@ pub fn flat_snapshot(
     top: Option<i32>,
 ) -> FilledSnapshot {
     let terrain = top.map(|top| {
-        let mut heights = ColumnHeights::new(y_sections.len() as u32 * 16, y_sections[0] * 16);
+        let mut heights =
+            ColumnHeights::new(y_sections.len() as u32 * 16, y_sections[0] * 16).unwrap();
         for x in 0..16 {
             for z in 0..16 {
                 heights.set(x, z, top);

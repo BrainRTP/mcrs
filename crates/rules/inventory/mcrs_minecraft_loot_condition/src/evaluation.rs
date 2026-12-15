@@ -1,20 +1,21 @@
+use core::num::NonZeroI32;
+
 use glam::DVec3;
 use mcrs_minecraft_environment_attribute::AttributeValue;
 use mcrs_minecraft_item_predicate::ItemSubject;
-use mcrs_minecraft_numeric::{floor_div, floor_mod, max_f32, min_f32, pow_f32};
+use mcrs_minecraft_numeric::{Divisor, max_f32, min_f32, pow_f32};
 use mcrs_minecraft_predicate::{BakedDamageSourcePredicate, PredicateScratch, PredicateTables};
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_trig::Sine;
 
 use crate::context_param::ContextParam;
 use crate::loot_inputs::LootInputs;
-use crate::loot_world::{LootWorld, ScoreHolder};
+use crate::loot_world::{LootWorld, ScoreHolder, WeatherView};
 use crate::node::{
     Condition, DispatchCase, EnvironmentNumber, EnvironmentRead, FloatAggregate, FloatBinary,
     FloatProvider, FloatUnary, IntAggregate, IntBinary, IntProvider, IntUnary, ObjectiveTest,
     ScoreTarget, TimeCheck, ValueCheck, WeightedEntry,
 };
-use crate::weather_view::WeatherView;
 
 pub struct ConditionEvaluation<'e, 'i, 'c, E, W, R> {
     inputs: LootInputs<'i, 'c, E, W>,
@@ -493,9 +494,11 @@ fn int_binary(op: IntBinary, a: i32, b: i32) -> Option<i32> {
     match op {
         IntBinary::Sub => a.checked_sub(b),
         IntBinary::Mod => (b != 0).then(|| a.wrapping_rem(b)),
-        IntBinary::FloorMod => (b != 0).then(|| floor_mod(a, b)),
+        IntBinary::FloorMod => {
+            NonZeroI32::new(b).map(|divisor| Divisor::<NonZeroI32>::new(divisor).floor_mod(a))
+        }
         IntBinary::Div => (b != 0).then(|| a.wrapping_div(b)),
-        IntBinary::FloorDiv => (b != 0 && !(a == i32::MIN && b == -1)).then(|| floor_div(a, b)),
+        IntBinary::FloorDiv => Divisor::<NonZeroI32>::new(NonZeroI32::new(b)?).checked_floor_div(a),
     }
 }
 

@@ -23,7 +23,7 @@ impl JitScratch {
         self.plane = Some(SampleGrid::new(
             IVec3::new(size.x, 1, size.z),
             min,
-            volume.step_block(),
+            volume.step(),
         ));
         self.xz.clear();
         self.column_xz.clear();
@@ -46,9 +46,11 @@ impl JitScratch {
         let plane = self.plane?;
         let columns = NonZeroUsize::new(plane.len())?;
         gather.reset_rows(columns.get(), &mut self.xz);
+        let mut rest = self.xz.as_mut_slice();
+        let rows = core::iter::from_fn(|| rest.split_off_mut(..columns.get()));
         let seeded = gather
             .iter()
-            .zip(self.xz.chunks_exact_mut(columns.get()))
+            .zip(rows)
             .all(|(node, row)| seed(node, &plane, row).is_some());
         if !seeded {
             program.fill_gathered(ws, &plane, gather, &mut self.xz);

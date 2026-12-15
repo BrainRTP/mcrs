@@ -1,11 +1,13 @@
 use std::fmt;
+use std::io::Write;
 
 use serde::de::{Error as _, MapAccess, SeqAccess, Visitor, value};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use mcrs_minecraft_codec::BoundedString;
+use mcrs_minecraft_wire::{Decode, Encode};
 
-use crate::ProfileError;
+use crate::{MAX_PROPERTIES, ProfileError};
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct Property<S = String> {
@@ -15,18 +17,19 @@ pub struct Property<S = String> {
     pub signature: Option<S>,
 }
 
-pub const MAX_PROPERTIES: usize = 16;
-
 pub fn grouped_by_name(properties: Vec<Property>) -> Vec<Property> {
-    let mut grouped: Vec<Property> = Vec::with_capacity(properties.len());
-    for property in properties {
-        let end = grouped
-            .iter()
-            .rposition(|p| p.name == property.name)
-            .map_or(grouped.len(), |i| i + 1);
-        grouped.insert(end, property);
-    }
-    grouped
+    let firsts: Vec<usize> = properties
+        .iter()
+        .map(|property| {
+            properties
+                .iter()
+                .take_while(|other| other.name != property.name)
+                .count()
+        })
+        .collect();
+    let mut keyed: Vec<(usize, Property)> = firsts.into_iter().zip(properties).collect();
+    keyed.sort_by_key(|&(first, _)| first);
+    keyed.into_iter().map(|(_, property)| property).collect()
 }
 
 pub(crate) fn is_grouped_by_name(properties: &[Property]) -> bool {
@@ -109,4 +112,22 @@ pub(crate) fn properties<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Property
     }
 
     d.deserialize_any(PropertiesVisitor)
+}
+
+impl<S: Encode> Encode for Property<S> {
+    fn encode(&self, mut w: impl Write) -> mcrs_minecraft_wire::Result<()> {
+        self.name.encode(&mut w)?;
+        self.value.encode(&mut w)?;
+        self.signature.encode(w)
+    }
+}
+
+impl<'a, S: Decode<'a>> Decode<'a> for Property<S> {
+    fn decode(r: &mut &'a [u8]) -> mcrs_minecraft_wire::Result<Self> {
+        Ok(Property {
+            name: S::decode(r)?,
+            value: S::decode(r)?,
+            signature: Option::decode(r)?,
+        })
+    }
 }

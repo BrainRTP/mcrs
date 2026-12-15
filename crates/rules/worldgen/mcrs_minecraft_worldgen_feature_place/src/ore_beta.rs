@@ -1,6 +1,7 @@
+use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_trig::Sine;
-use mcrs_minecraft_volume::BlockVolumeMut;
+use mcrs_minecraft_worldgen_feature::placer::WorldGenVolume;
 use mcrs_voxel::{BlockPos, BlockStateId};
 
 #[derive(Clone, Debug)]
@@ -10,7 +11,7 @@ pub struct OreConfig {
     pub size: i32,
 }
 
-pub fn place_beta_ore<V: BlockVolumeMut, R: Random>(
+pub fn place_beta_ore<V: WorldGenVolume, R: Random>(
     config: &OreConfig,
     origin: BlockPos,
     volume: &mut V,
@@ -48,7 +49,7 @@ pub fn place_beta_ore<V: BlockVolumeMut, R: Random>(
     }
 }
 
-fn fill_blob<V: BlockVolumeMut>(
+fn fill_blob<V: WorldGenVolume>(
     config: &OreConfig,
     volume: &mut V,
     [d6, d7, d8]: [f64; 3],
@@ -60,6 +61,8 @@ fn fill_blob<V: BlockVolumeMut>(
     let l1 = (d6 + d10 / 2.0).floor() as i32;
     let i2 = (d7 + d11 / 2.0).floor() as i32;
     let j2 = (d8 + d10 / 2.0).floor() as i32;
+    let target = VoxelId(config.target.number());
+    let state = VoxelId(config.state.number());
 
     for k2 in i1..=l1 {
         let d12 = (f64::from(k2) + 0.5 - d6) / (d10 / 2.0);
@@ -75,8 +78,8 @@ fn fill_blob<V: BlockVolumeMut>(
                 let d14 = (f64::from(i3) + 0.5 - d8) / (d10 / 2.0);
                 if d12 * d12 + d13 * d13 + d14 * d14 < 1.0 {
                     let at = BlockPos::new(k2, l2, i3);
-                    if volume.block(at) == Ok(config.target) {
-                        let _ = volume.set_block(at, config.state);
+                    if volume.get(at) == target {
+                        volume.set(at, state);
                     }
                 }
             }
@@ -88,8 +91,8 @@ fn fill_blob<V: BlockVolumeMut>(
 mod tests {
     use super::*;
     use mcrs_minecraft_random::legacy::LegacyRandom;
-    use mcrs_minecraft_volume::{BlockVolume, BoxVolume};
-    use mcrs_voxel::BoundingBox;
+    use mcrs_minecraft_volume::BlockVolume;
+    use mcrs_minecraft_worldgen_feature::placer::BoxRegion;
 
     fn anonymous_states() -> Vec<BlockStateId> {
         (0..3).filter_map(|n| BlockStateId::checked(n, 3)).collect()
@@ -111,12 +114,12 @@ mod tests {
         }
     }
 
-    fn all_stone(width: i32, height: i32) -> BoxVolume {
-        let bounds = BoundingBox {
-            min: BlockPos::new(0, 0, 0),
-            max: BlockPos::new(width - 1, height - 1, width - 1),
-        };
-        BoxVolume::filled(bounds, stone()).expect("a small box")
+    fn all_stone(width: i32, height: i32) -> BoxRegion {
+        BoxRegion::new(
+            BlockPos::new(0, 0, 0),
+            BlockPos::new(width - 1, height - 1, width - 1),
+            VoxelId(stone().number()),
+        )
     }
 
     #[test]
@@ -126,9 +129,7 @@ mod tests {
         let mut world = all_stone(32, 128);
 
         let non = BlockPos::new(12, 50, 12);
-        world
-            .set_block(non, BlockStateId::AIR)
-            .expect("inside the box");
+        world.seed(non, VoxelId(BlockStateId::AIR.number()));
 
         place_beta_ore(
             &config,
@@ -139,11 +140,12 @@ mod tests {
 
         assert!(
             world
+                .blocks
                 .iter()
                 .all(|(_, state)| [stone(), coal_ore(), BlockStateId::AIR].contains(&state)),
             "ore placer must only write the target ore state"
         );
-        assert!(world.iter().any(|(_, state)| state == coal_ore()));
+        assert!(world.blocks.iter().any(|(_, state)| state == coal_ore()));
         assert_eq!(
             world.block(non),
             Ok(BlockStateId::AIR),
@@ -166,6 +168,7 @@ mod tests {
             );
 
             let lowest = world
+                .blocks
                 .iter()
                 .filter(|(_, state)| *state == coal_ore())
                 .map(|(at, _)| at.y)

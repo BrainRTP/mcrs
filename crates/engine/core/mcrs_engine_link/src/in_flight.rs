@@ -28,8 +28,10 @@ impl<P, H> InFlight<P, H> {
     }
 
     pub fn retire(&mut self, id: TaskId) -> Option<P> {
-        let at = self.tasks.iter().position(|task| task.id == id)?;
-        Some(self.tasks.swap_remove(at).payload)
+        self.tasks
+            .extract_if(.., |task| task.id == id)
+            .next()
+            .map(|task| task.payload)
     }
 
     #[must_use]

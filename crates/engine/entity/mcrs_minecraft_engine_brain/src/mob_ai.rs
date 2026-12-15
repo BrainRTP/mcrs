@@ -1,11 +1,15 @@
-use std::time::Instant;
-
+use crate::BlockGoalWorld;
+use crate::BrainState;
+use crate::ai_window::PrepareStats;
+use crate::ai_window::StageStats;
+use crate::sensed::Sensed;
 use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::system::Query;
 use bevy_ecs::world::Mut;
 use bevy_tasks::TaskPool;
 use bevy_utils::Parallel;
+use core::num::NonZeroUsize;
 use mcrs_minecraft_brain::Cadence;
 use mcrs_minecraft_brain::GoalWorld;
 use mcrs_minecraft_brain::MobBrain;
@@ -17,6 +21,8 @@ use mcrs_minecraft_brain_stage::PanicCauses;
 use mcrs_minecraft_brain_stage::PlayerTable;
 use mcrs_minecraft_brain_stage::Stage;
 use mcrs_minecraft_brain_stage::StageConfig;
+use mcrs_minecraft_brain_stage::TickContext;
+use mcrs_minecraft_brain_stage::TileWork;
 use mcrs_minecraft_damage::HitRecord;
 use mcrs_minecraft_damage::Vitals;
 use mcrs_minecraft_engine_entity_motion_state::MobIntent;
@@ -27,15 +33,9 @@ use mcrs_minecraft_entity_key::EntityId;
 use mcrs_minecraft_entity_key::EntityUuid;
 use mcrs_minecraft_entity_key::TileKey;
 use mcrs_minecraft_mob_view::MobView;
+use mcrs_minecraft_numeric::Divisor;
 use mcrs_minecraft_volume::BlockVolume;
-
-use crate::BlockGoalWorld;
-use crate::BrainState;
-use crate::brain_state_ext::BrainStateExt;
-use crate::prepare_stats::PrepareStats;
-use crate::run_tiles::run_tiles;
-use crate::sensed::Sensed;
-use crate::stage_stats::StageStats;
+use std::time::Instant;
 
 pub(crate) type Thinking<'w, 's> = Query<
     'w,
@@ -332,4 +332,45 @@ impl<B, V: BlockVolume> Pass<'_, B, V> {
             out.moves.push(Move { mob: id, tile });
         }
     }
+}
+
+const TASKS_PER_THREAD: NonZeroUsize = NonZeroUsize::new(4).unwrap();
+
+pub(crate) fn run_tiles<B, W>(
+    pool: &TaskPool,
+    work: &mut [TileWork<'_, B>],
+    cx: &TickContext<'_, W>,
+) where
+    B: MobBrain<W> + Send,
+    W: GoalWorld + Sync,
+{
+    let Some(threads) = NonZeroUsize::new(pool.thread_num()) else {
+        for task in work {
+            task.run(cx);
+        }
+        return;
+    };
+    let per_thread = Divisor::<NonZeroUsize>::new(threads).div_ceil(work.len());
+    let Some(per_task) =
+        NonZeroUsize::new(Divisor::<NonZeroUsize>::new(TASKS_PER_THREAD).div_ceil(per_thread))
+    else {
+        return;
+    };
+    pool.scope(|scope| {
+        let mut rest = work;
+        while let Some(chunk) = rest.split_off_mut(..per_task.get()) {
+            scope.spawn(async move {
+                for task in chunk {
+                    task.run(cx);
+                }
+            });
+        }
+        if !rest.is_empty() {
+            scope.spawn(async move {
+                for task in rest {
+                    task.run(cx);
+                }
+            });
+        }
+    });
 }

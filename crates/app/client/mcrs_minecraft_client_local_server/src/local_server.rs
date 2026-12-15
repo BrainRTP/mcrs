@@ -6,6 +6,7 @@ use bevy::asset::io::file::FileAssetReader;
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
+use mcrs_minecraft_client_connection::{CancelJoin, ConnectionEnded, JoinRequest};
 use mcrs_minecraft_client_local_world::{
     LocalServer, LocalServerError, LocalServerPhase, LocalServerStopped, LocalWorldError,
     OpenLocalWorld, WorldStoreError,
@@ -19,22 +20,20 @@ use mcrs_minecraft_dimension_environment::environment::WeatherLevel;
 use mcrs_minecraft_engine_column_lifecycle::ColumnTraceSink;
 use mcrs_minecraft_engine_login::login::NetworkCompressionThreshold;
 use mcrs_minecraft_engine_login::login::SingleplayerProfile;
-use mcrs_minecraft_engine_registries::load_registries;
 use mcrs_minecraft_engine_server::world_options::WorldLock;
 use mcrs_minecraft_engine_server::{
     DataPack, DimensionWorldsPlugin, ServerCorePlugin, ServerNetworkPlugin, ServerThread,
-    ServerThreadError, SynchronousWrites, WorldOpenError,
+    ServerThreadError, WorldOpenError,
 };
 use mcrs_minecraft_engine_shared::{OpList, OpListEntry, PlayerOpLevel};
 use mcrs_minecraft_engine_tick::{PauseRequest, PauseRule, PauseWish};
 use mcrs_minecraft_gui_screen::TopScreen;
 use mcrs_minecraft_gui_screen::WorldPause;
-use mcrs_minecraft_network::client::{
-    CancelJoin, ConnectionEnded, JoinRequest, offline_player_uuid,
-};
+use mcrs_minecraft_profile::offline_player_uuid;
 use mcrs_minecraft_protocol::uuid::Uuid;
+use mcrs_minecraft_region_file::SynchronousWrites;
 use mcrs_minecraft_registries::Registries;
-use mcrs_minecraft_registry_load::RegistryAdditions;
+use mcrs_minecraft_registry_load::{ErrorChain, RegistryAdditions};
 use mcrs_minecraft_save::{SaveError, SaveLock, read_weather};
 use mcrs_minecraft_server::MinecraftServerPlugins;
 use mcrs_minecraft_server_settings::ServerSettings;
@@ -266,10 +265,10 @@ pub(crate) fn data_pack_registries(
         WorldStoreError::DataPack
     })?;
     let assets = FileAssetReader::get_base_path().join(core.asset_path.unwrap_or_default());
-    load_registries(&DirectoryPacks::new(assets, vanilla), additions)
+    mcrs_minecraft_registry_load::load_stacked(&DirectoryPacks::new(assets, vanilla), additions)
         .map(|loaded| loaded.registries)
         .map_err(|error| {
-            error!(%error, "the data pack");
+            error!(error = %ErrorChain(&error), "the data pack");
             WorldStoreError::DataPack
         })
 }

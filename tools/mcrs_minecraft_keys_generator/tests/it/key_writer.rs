@@ -1,7 +1,7 @@
 use std::fs;
 
-use mcrs_minecraft_keys_generator::Crates;
 use mcrs_minecraft_keys_generator::key_writer;
+use mcrs_minecraft_keys_generator::keys::Crates;
 use mcrs_minecraft_keys_generator::keys::{Files, generate};
 
 use crate::fixture::{BLOCK, dirs, reports, scratch};
@@ -23,7 +23,9 @@ fn an_owner_whose_lib_misses_a_key_module_is_named() {
         ),
     ]);
 
-    let error = key_writer::write(&root, &files, &dirs()).unwrap_err();
+    let error = key_writer::write(&root, &files, &dirs())
+        .unwrap_err()
+        .to_string();
 
     assert!(
         error.contains(

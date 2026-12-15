@@ -663,7 +663,11 @@ mod tests {
                         }
                     }
                     naga::AddressSpace::Storage { access } => layouts::Slot::Storage {
-                        read_only: !access.contains(naga::StorageAccess::STORE),
+                        access: if access.contains(naga::StorageAccess::STORE) {
+                            layouts::Access::ReadWrite
+                        } else {
+                            layouts::Access::ReadOnly
+                        },
                     },
                     other => panic!(
                         "{label} {}: binding {} in {other:?} has no slot",
@@ -685,7 +689,7 @@ mod tests {
         let pack = EntityPack::repository();
         let white = TextureImage {
             identifier: "test:white".into(),
-            width: 16,
+            width: std::num::NonZero::new(16).unwrap(),
             height: 16,
             rgba: vec![255; 16 * 16 * 4],
         };

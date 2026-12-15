@@ -2,16 +2,16 @@ use mcrs_minecraft_registry_catalog::Names;
 use mcrs_minecraft_resource::{ResourceLocation, ResourceLocationBuf};
 use std::collections::BTreeMap;
 
+use crate::banner_pattern::BannerPattern;
+use crate::block_transformer::BlockTransformer;
 use crate::chat_type::ChatType;
+use crate::decorated_pot_pattern::DecoratedPotPattern;
 use crate::jukebox_song::JukeboxSong;
 use crate::sulfur_cube_archetype::SulfurCubeArchetype;
 use crate::test_types::{TestEnvironment, TestInstance};
-use mcrs_minecraft_banner_pattern::BannerPattern;
 use mcrs_minecraft_biome::parameter_list::MultiNoiseBiomeSourceParameterList;
 use mcrs_minecraft_biome_file::{BiomeFile, NetworkBiome};
 use mcrs_minecraft_block_predicate::provider::DirectBlockStateProvider;
-use mcrs_minecraft_block_transformer::BlockTransformer;
-use mcrs_minecraft_decorated_pot_pattern::DecoratedPotPattern;
 use mcrs_minecraft_dimension_environment::dimension_type::{
     DimensionTypeFile, NetworkDimensionType,
 };
@@ -39,7 +39,6 @@ use mcrs_minecraft_world_preset::world_preset::WorldPreset;
 use serde::Deserialize;
 
 use crate::declaration_error::DeclarationError;
-use crate::packs::Reports;
 
 macro_rules! spawning_variants {
     ($($file:ident as $value:ident),+ $(,)?) => {
@@ -201,6 +200,16 @@ fn names_by_protocol_id(
         }
     }
     Ok(names.into_iter().flatten().collect())
+}
+
+pub const DATAPACK_REPORT: &str = "mcrs/reports/datapack.json";
+
+pub const REGISTRY_REPORT: &str = "mcrs/reports/registries.json";
+
+#[derive(Clone, Copy)]
+pub struct Reports<'a> {
+    pub datapack: &'a [u8],
+    pub registries: &'a [u8],
 }
 
 pub fn declarations(

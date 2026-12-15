@@ -1,3 +1,4 @@
+use bevy::log::warn;
 use bevy::math::{DMat4, DVec3, IVec2, Vec2, Vec3};
 use mcrs_minecraft_block_entity::{SignText, Text as StoredText};
 use mcrs_minecraft_client_column_cache::{SignFamily, SignMount};
@@ -74,7 +75,13 @@ pub fn line_origin(index: i32, height: i32, width: i32) -> IVec2 {
     IVec2::new(-(width / 2), index * height - (4 * height) / 2)
 }
 
-pub fn dye_colors(dye: &str) -> (u32, u32) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DyeColors {
+    pub bright: u32,
+    pub dark: u32,
+}
+
+pub fn dye_colors(dye: &str) -> DyeColors {
     let bright: u32 = match dye {
         "white" => 0xFFFF_FFFF,
         "orange" => 0xFFFF_681F,
@@ -94,7 +101,10 @@ pub fn dye_colors(dye: &str) -> (u32, u32) {
         _ => 0xFF00_0000,
     };
     let dark = |shift: u32| (((bright >> shift) & 0xFF) * 4 / 10) << shift;
-    (bright, 0xFF00_0000 | dark(16) | dark(8) | dark(0))
+    DyeColors {
+        bright,
+        dark: 0xFF00_0000 | dark(16) | dark(8) | dark(0),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,7 +150,7 @@ pub struct Paint {
 }
 
 pub fn paint(dye: &str, glow: Glow, range: OutlineRange, block_light: u32) -> Paint {
-    let (bright, dark) = dye_colors(dye);
+    let DyeColors { bright, dark } = dye_colors(dye);
     if glow == Glow::Plain {
         return Paint {
             color: dark,
@@ -161,7 +171,7 @@ pub fn paint(dye: &str, glow: Glow, range: OutlineRange, block_light: u32) -> Pa
 }
 
 pub fn dye_is_black(dye: &str) -> bool {
-    dye_colors(dye).0 == 0xFF00_0000
+    dye_colors(dye).bright == 0xFF00_0000
 }
 
 pub fn packed_light(block: u8, sky: u8) -> u32 {
@@ -178,9 +188,13 @@ pub fn selected(side: &SignText, filtering: bool) -> &[StoredText] {
 fn component(stored: &StoredText) -> Text<Named> {
     match stored {
         StoredText::Plain(text) => Text::text(text.clone()),
-        StoredText::Rich(tag) => {
-            mcrs_minecraft_nbt_serde::from_tag(tag.clone()).unwrap_or_else(|_| "".into_text())
-        }
+        StoredText::Rich(tag) => match mcrs_minecraft_nbt_serde::from_tag(tag.clone()) {
+            Ok(text) => text,
+            Err(error) => {
+                warn!("a sign line is not a text component: {error}");
+                "".into_text()
+            }
+        },
     }
 }
 
@@ -283,7 +297,7 @@ pub fn span_quads(
     let mut glyphs = Vec::new();
     let mut x = start.x;
     for span in spans {
-        let chars = span.text.chars().map(|ch| (ch, span.bold));
+        let chars = span.text.chars().map(|ch| (ch, span.weight()));
         let color = forced.unwrap_or(span.color);
         x = draw_glyphs(
             font,
@@ -329,6 +343,7 @@ pub fn span_quads(
 mod tests {
     use super::*;
     use mcrs_minecraft_client_column_cache::yaw_of;
+    use mcrs_minecraft_font::Weight;
     use mcrs_minecraft_gui_primitives::gui_test_assets::{corpus_font, corpus_language};
     use serde::Deserialize;
 
@@ -436,7 +451,14 @@ mod tests {
         let mut rows = 0;
         for case in cases() {
             if let Case::DyeColors { dye, bright, dark } = case {
-                assert_eq!(dye_colors(&dye), (bright as u32, dark as u32), "{dye}");
+                assert_eq!(
+                    dye_colors(&dye),
+                    DyeColors {
+                        bright: bright as u32,
+                        dark: dark as u32
+                    },
+                    "{dye}"
+                );
                 rows += 1;
             }
         }
@@ -755,7 +777,7 @@ mod tests {
             assert!(line.iter().all(|quad| quad.color == 0xFF00_00FF));
             assert!(matches!(line[0].source, ImageSource::Bitmap { .. }));
             assert_eq!(line[1].source, ImageSource::Missing);
-            assert_eq!(line[1].corners[0].x, font.advance('a', false));
+            assert_eq!(line[1].corners[0].x, font.advance('a', Weight::Regular));
             assert!(matches!(line[2].source, ImageSource::Bitmap { .. }));
             assert_eq!(line[3].corners[0].x - line[2].corners[0].x, 1.0);
             assert!(line[0].corners[0].z > out[0].corners[0].z);

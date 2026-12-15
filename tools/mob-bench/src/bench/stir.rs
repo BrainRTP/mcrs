@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use crate::bench::scene::{self, Area, FLOOR_Y};
 
-pub const PERIOD: i64 = 80;
+pub(crate) const PERIOD: i64 = 80;
 const SLOTS: usize = PERIOD as usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -28,7 +28,7 @@ impl FromStr for Mode {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Stir {
+pub(crate) struct Stir {
     pub mode: Mode,
     pub area: Area,
     pub margin: i32,
@@ -47,7 +47,7 @@ struct Strip {
 impl Stir {
     #[must_use]
     pub fn lines(&self, tick: i64) -> Vec<String> {
-        let slot = tick.rem_euclid(PERIOD) as usize;
+        let slot = ((tick % PERIOD) + PERIOD) as usize % SLOTS;
         match self.mode {
             Mode::Strip => {
                 let strip = self.strip(slot);

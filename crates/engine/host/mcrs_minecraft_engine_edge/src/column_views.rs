@@ -488,11 +488,8 @@ impl ColumnViews {
 }
 
 fn keep_nearest(columns: &mut Vec<ColumnPos>, center: ColumnPos, count: usize) {
-    if count < columns.len() {
-        columns.select_nth_unstable_by_key(count, |column| column.distance_squared(center));
-        columns.truncate(count);
-    }
     columns.sort_unstable_by_key(|column| column.distance_squared(center));
+    columns.truncate(count);
 }
 
 fn send_cache_view(

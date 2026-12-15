@@ -10,7 +10,7 @@ use mcrs_minecraft_engine_column_streams::ColumnStreams;
 use mcrs_minecraft_engine_dimension::{DimensionTypeConfig, InDimension};
 use mcrs_minecraft_engine_entity::{Player, Transform};
 use mcrs_minecraft_engine_section::{
-    ColumnIndex, SectionIndex, SectionStage, SectionStageChanged, SectionStates,
+    ColumnIndex, SectionIndex, SectionStage, SectionStageChanged, SectionStates, Ticking,
 };
 use mcrs_minecraft_engine_server::drain_dim_spawn_queue;
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundLightUpdate;
@@ -85,7 +85,7 @@ fn spawn_loaded_section(
         .get_mut::<SectionIndex>(dimension)
         .expect("the dimension indexes its sections");
     index.insert(pos, section);
-    index.land(pos, section, blocks, None, false);
+    index.land(pos, section, blocks, None, Ticking::Static);
     section
 }
 
@@ -329,6 +329,8 @@ fn the_column_under_the_player_is_lit_before_the_far_ones() {
         .next()
         .expect("the dimension entity");
     world.spawn((Player, Transform::from_xyz(8.0, 64.0, 8.0)));
+    app.update();
+    let world = host_app::sub_app(&mut app, label).world_mut();
     for (x, z) in SPREAD {
         for y in SECTIONS {
             let solid = y == STONE_SECTION_Y;

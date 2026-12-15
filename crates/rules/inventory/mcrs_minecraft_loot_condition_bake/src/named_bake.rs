@@ -1,4 +1,5 @@
 use mcrs_minecraft_block::definition::BlockDefinitions;
+use mcrs_minecraft_core::put;
 use mcrs_minecraft_item_registries::registry_names::RegistryNames;
 use mcrs_minecraft_item_table::ItemTable;
 use mcrs_minecraft_location_predicate::SmokeTable;
@@ -119,8 +120,9 @@ pub fn bake_named_entries(
         predicates: ints.len() + floats.len(),
     };
     let reaches = check(&links, offsets, &mut issues);
-    let (int_reaches, rest) = reaches.split_at(offsets.floats.min(reaches.len()));
-    let (float_reaches, predicate_reaches) = rest.split_at(floats.len().min(rest.len()));
+    let int_reaches = reaches.iter().take(offsets.floats);
+    let float_reaches = reaches.iter().skip(offsets.floats).take(floats.len());
+    let predicate_reaches = reaches.iter().skip(offsets.predicates);
     let entries = NamedEntries {
         ints: named(ints, int_reaches, || IntProvider::Fault),
         floats: named(floats, float_reaches, || FloatProvider::Fault),
@@ -155,7 +157,11 @@ fn link<'r>(
     }
 }
 
-fn named<N>(nodes: Vec<N>, outcomes: &[Outcome], fault: fn() -> N) -> Box<[NamedEntry<N>]> {
+fn named<'a, N>(
+    nodes: Vec<N>,
+    outcomes: impl Iterator<Item = &'a Outcome>,
+    fault: fn() -> N,
+) -> Box<[NamedEntry<N>]> {
     nodes
         .into_iter()
         .zip(outcomes)
@@ -178,7 +184,7 @@ fn check(links: &[Link<'_>], offsets: Offsets, issues: &mut Vec<NamedIssue>) -> 
         if marks.get(root) != Some(&Mark::New) {
             continue;
         }
-        set(&mut marks, root, Mark::Open);
+        put(&mut marks, root, Mark::Open);
         stack.push(Frame {
             node: root,
             next: 0,
@@ -195,8 +201,8 @@ fn check(links: &[Link<'_>], offsets: Offsets, issues: &mut Vec<NamedIssue>) -> 
                     Some(false) => limit(link, reach, issues),
                     _ => Outcome::Faulty { below: reach.below },
                 };
-                set(&mut outcomes, node, outcome);
-                set(&mut marks, node, Mark::Done);
+                put(&mut outcomes, node, outcome);
+                put(&mut marks, node, Mark::Done);
                 stack.pop();
                 continue;
             };
@@ -204,7 +210,7 @@ fn check(links: &[Link<'_>], offsets: Offsets, issues: &mut Vec<NamedIssue>) -> 
             let target = graph_index(dependency, offsets);
             match marks.get(target) {
                 Some(Mark::New) => {
-                    set(&mut marks, target, Mark::Open);
+                    put(&mut marks, target, Mark::Open);
                     stack.push(Frame {
                         node: target,
                         next: 0,
@@ -240,11 +246,11 @@ fn cut_cycle(
         if cut.get(member) != Some(&false) {
             continue;
         }
-        set(cut, member, true);
-        let (before, after) = members.split_at(position);
-        let path: Vec<&str> = after
+        put(cut, member, true);
+        let path: Vec<&str> = members
             .iter()
-            .chain(before)
+            .skip(position)
+            .chain(members.iter().take(position))
             .chain([&member])
             .filter_map(|node| links.get(*node))
             .map(|link| link.name.as_str())
@@ -288,12 +294,6 @@ fn graph_index(dependency: &Dependency, offsets: Offsets) -> usize {
         MemberKind::IntProvider => dependency.index,
         MemberKind::FloatProvider => offsets.floats.saturating_add(dependency.index),
         MemberKind::Predicate => offsets.predicates.saturating_add(dependency.index),
-    }
-}
-
-fn set<T>(values: &mut [T], index: usize, value: T) {
-    if let Some(place) = values.get_mut(index) {
-        *place = value;
     }
 }
 

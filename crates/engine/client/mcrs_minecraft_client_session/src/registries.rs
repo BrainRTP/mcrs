@@ -10,6 +10,10 @@ use bevy::prelude::*;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
 use mcrs_minecraft_block::definition::{BlockDefinitions, Blocks, LoadReport};
+use mcrs_minecraft_client_connection::{
+    ClientNetworkSystems, ConnectionEnd, ConnectionEnded, RegistriesReceived,
+    close_connection_later, finish_configuration,
+};
 use mcrs_minecraft_datapack::{DirectoryPacks, PackSource, read_vanilla};
 use mcrs_minecraft_engine_item::ItemPlugin;
 use mcrs_minecraft_engine_registries::{
@@ -17,21 +21,16 @@ use mcrs_minecraft_engine_registries::{
 };
 use mcrs_minecraft_environment::Timeline;
 use mcrs_minecraft_environment::{ClockTimeMarkers, WorldClock, WorldClocks};
-use mcrs_minecraft_game_registries::packs::Reports;
+use mcrs_minecraft_game_registries::registries::Reports;
 use mcrs_minecraft_game_registries::registries::declarations;
 use mcrs_minecraft_inventory_client::InventoryClientPlugin;
 use mcrs_minecraft_item::Items;
 use mcrs_minecraft_item_registries::item_table_inputs::ItemTableInputs;
 use mcrs_minecraft_item_registries::loaded_items::LoadedItems;
 use mcrs_minecraft_item_table::ItemTable;
-use mcrs_minecraft_network::client::{
-    ClientNetworkSystems, ConnectionEnd, ConnectionEnded, RegistriesReceived,
-    close_connection_later, finish_configuration,
-};
-use mcrs_minecraft_network::event;
 use mcrs_minecraft_player_holders::PlayerHoldersPlugin;
 use mcrs_minecraft_protocol::Packet;
-use mcrs_minecraft_protocol::packets::configuration::clientbound::{
+use mcrs_minecraft_protocol::configuration::{
     ClientboundFinishConfiguration, ClientboundRegistryData,
 };
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundUpdateTags;
@@ -292,7 +291,7 @@ fn load_server_registries(
 }
 
 fn replace_server_tags(
-    event: On<event::Received<ClientboundUpdateTags<'static>>>,
+    event: On<mcrs_minecraft_engine_packet_events::Received<ClientboundUpdateTags<'static>>>,
     mut connections: Query<&mut LastConfiguration>,
     corpus: Option<Res<LocalCorpus>>,
     assets: Res<AssetServer>,
@@ -399,7 +398,7 @@ mod tests {
     use mcrs_minecraft_item_table::ItemTable;
     use mcrs_minecraft_registries::{Diagnostics, Registries};
     use mcrs_minecraft_registry_fixtures::{
-        load_received, sent_by, test_item_table, test_registries,
+        ClientPacks, load_received, sent_by, test_item_table, test_registries,
     };
 
     use super::{
@@ -408,7 +407,7 @@ mod tests {
     };
 
     static WITHOUT_ONE_BLOCK_TAG: LazyLock<Registries> = LazyLock::new(|| {
-        let mut received = sent_by(test_registries(), false);
+        let mut received = sent_by(test_registries(), ClientPacks::Unknown);
         let (_, block_tags) = received
             .tags
             .iter_mut()
@@ -421,7 +420,7 @@ mod tests {
     #[test]
     fn the_client_gets_every_table_and_tag_of_the_reports_from_the_server() {
         let configuration = LastConfiguration {
-            received: sent_by(test_registries(), false),
+            received: sent_by(test_registries(), ClientPacks::Unknown),
             vanilla_known: false,
         };
         let (registries, _) = load_registries(&configuration, None).unwrap();

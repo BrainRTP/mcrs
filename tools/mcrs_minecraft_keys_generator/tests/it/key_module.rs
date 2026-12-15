@@ -1,6 +1,7 @@
+use mcrs_minecraft_keys_generator::KeysError;
 use mcrs_minecraft_keys_generator::key_writer;
+use mcrs_minecraft_keys_generator::keys::{Constants, Crates};
 use mcrs_minecraft_keys_generator::keys::{Files, generate};
-use mcrs_minecraft_keys_generator::{Constants, Crates};
 
 use crate::fixture::{
     BLOCK, CATALOG_LIB, CATALOG_MANIFEST, Data, Statics, assert_refused, constants, dirs,
@@ -109,7 +110,7 @@ fn generated_with_tags(
     statics: Statics,
     data: Data,
     tags: &[(&str, &[&str])],
-) -> Result<Files, String> {
+) -> Result<Files, KeysError> {
     let (registries, datapack, mut names) = reports(statics, data);
     names.tags = tags
         .iter()

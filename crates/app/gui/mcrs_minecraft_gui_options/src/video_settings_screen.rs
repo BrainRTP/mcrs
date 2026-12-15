@@ -12,7 +12,6 @@ use mcrs_minecraft_gui_screen::WorldPause;
 use mcrs_minecraft_widget_kernel::KeyModifiers;
 use mcrs_minecraft_widget_kernel::{CycleButton, Slider, WidgetId};
 
-use crate::max_gui_scale::max_gui_scale;
 use crate::option_screen::{OptionInput, OptionLayout, OptionScreen};
 use crate::option_sub_screen::{self, OptionList, option_sub_screen};
 use mcrs_minecraft_font::{ClientLanguage, Font, Span};
@@ -274,58 +273,6 @@ pub(crate) fn tooltips(language: &ClientLanguage) -> Vec<WidgetTooltip> {
     .collect()
 }
 
-pub(crate) fn write_option(
-    options: &mut ClientOptions,
-    widget: &Widget,
-    max_gui_scale: u32,
-    modifiers: KeyModifiers,
-) {
-    match (widget.id(), widget.value()) {
-        (BRIGHTNESS, Some(WidgetValue::Number(position))) => options.brightness = position as f32,
-        (MAX_FRAMERATE, Some(WidgetValue::Int(steps))) => {
-            if let Some(framerate) = u16::try_from(steps)
-                .ok()
-                .and_then(|steps| steps.checked_mul(MAX_FRAMERATE_STEP))
-            {
-                options.max_framerate = framerate;
-            }
-        }
-        (RENDER_DISTANCE, Some(WidgetValue::Int(columns))) => {
-            if let Some(columns) = u8::try_from(columns).ok()
-                && columns != options.view_distance.unwrap_or(VIEW_DISTANCE_DEFAULT)
-            {
-                options.view_distance = Some(columns);
-            }
-        }
-        (SIMULATION_DISTANCE, Some(WidgetValue::Int(columns))) => {
-            if let Ok(columns) = u8::try_from(columns) {
-                options.simulation_distance = columns;
-            }
-        }
-        (MENU_BACKGROUND_BLUR, Some(WidgetValue::Int(radius))) => {
-            if let Ok(radius) = u8::try_from(radius) {
-                options.menu_background_blur = radius;
-            }
-        }
-        (IMPROVED_FOG, Some(WidgetValue::Choice(_))) => {
-            options.improved_fog = !options.improved_fog;
-        }
-        (VSYNC, Some(WidgetValue::Choice(_))) => options.vsync = !options.vsync,
-        (FULLSCREEN, Some(WidgetValue::Choice(_))) => options.fullscreen = !options.fullscreen,
-        (SMOOTH_LIGHTING, Some(WidgetValue::Choice(_))) => {
-            options.smooth_light = !options.smooth_light;
-        }
-        (CLOUDS, Some(WidgetValue::Choice(_))) => options.clouds = !options.clouds,
-        (IMPROVED_TRANSPARENCY, Some(WidgetValue::Choice(_))) => {
-            options.improved_transparency = !options.improved_transparency;
-        }
-        (GUI_SCALE, Some(WidgetValue::Choice(_))) => {
-            options.gui_scale = activated_gui_scale(options.gui_scale, max_gui_scale, modifiers);
-        }
-        _ => {}
-    }
-}
-
 fn activated_gui_scale(stored: u32, max: u32, modifiers: KeyModifiers) -> u32 {
     if modifiers.shift {
         stored
@@ -466,7 +413,53 @@ impl OptionScreen for VideoSettingsScreen {
     }
 
     fn write_option(options: &mut ClientOptions, widget: &Widget, input: OptionInput) {
-        write_option(options, widget, input.max_gui_scale, input.modifiers);
+        match (widget.id(), widget.value()) {
+            (BRIGHTNESS, Some(WidgetValue::Number(position))) => {
+                options.brightness = position as f32;
+            }
+            (MAX_FRAMERATE, Some(WidgetValue::Int(steps))) => {
+                if let Some(framerate) = u16::try_from(steps)
+                    .ok()
+                    .and_then(|steps| steps.checked_mul(MAX_FRAMERATE_STEP))
+                {
+                    options.max_framerate = framerate;
+                }
+            }
+            (RENDER_DISTANCE, Some(WidgetValue::Int(columns))) => {
+                if let Some(columns) = u8::try_from(columns).ok()
+                    && columns != options.view_distance.unwrap_or(VIEW_DISTANCE_DEFAULT)
+                {
+                    options.view_distance = Some(columns);
+                }
+            }
+            (SIMULATION_DISTANCE, Some(WidgetValue::Int(columns))) => {
+                if let Ok(columns) = u8::try_from(columns) {
+                    options.simulation_distance = columns;
+                }
+            }
+            (MENU_BACKGROUND_BLUR, Some(WidgetValue::Int(radius))) => {
+                if let Ok(radius) = u8::try_from(radius) {
+                    options.menu_background_blur = radius;
+                }
+            }
+            (IMPROVED_FOG, Some(WidgetValue::Choice(_))) => {
+                options.improved_fog = !options.improved_fog;
+            }
+            (VSYNC, Some(WidgetValue::Choice(_))) => options.vsync = !options.vsync,
+            (FULLSCREEN, Some(WidgetValue::Choice(_))) => options.fullscreen = !options.fullscreen,
+            (SMOOTH_LIGHTING, Some(WidgetValue::Choice(_))) => {
+                options.smooth_light = !options.smooth_light;
+            }
+            (CLOUDS, Some(WidgetValue::Choice(_))) => options.clouds = !options.clouds,
+            (IMPROVED_TRANSPARENCY, Some(WidgetValue::Choice(_))) => {
+                options.improved_transparency = !options.improved_transparency;
+            }
+            (GUI_SCALE, Some(WidgetValue::Choice(_))) => {
+                options.gui_scale =
+                    activated_gui_scale(options.gui_scale, input.max_gui_scale, input.modifiers);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -481,7 +474,11 @@ pub(crate) fn ctrl_wheel_gui_scale(
         return;
     }
     let y = std::mem::take(&mut scroll.delta.y);
-    if let Some(scale) = wheel_gui_scale(options.gui_scale, max_gui_scale(&size), y) {
+    if let Some(scale) = wheel_gui_scale(
+        options.gui_scale,
+        GuiSize::auto_scale(size.framebuffer).get(),
+        y,
+    ) {
         options
             .reborrow()
             .map_unchanged(|options| &mut options.gui_scale)

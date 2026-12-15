@@ -1,4 +1,5 @@
 use std::net::{SocketAddr, ToSocketAddrs};
+use std::num::NonZero;
 use std::path::{Path, PathBuf};
 
 use bevy::app::ScheduleRunnerPlugin;
@@ -21,7 +22,11 @@ use mcrs_minecraft_datapack::DirectoryPacks;
 use mcrs_minecraft_dimension_environment::dimension_type::DimensionTypeFile;
 use mcrs_minecraft_dimension_environment::environment::WeatherLevel;
 use mcrs_minecraft_engine_entity::Transform as PhysicsTransform;
+use mcrs_minecraft_engine_inventory_menu::Menus;
 use mcrs_minecraft_environment::{AdvanceTime, WorldClocks};
+use mcrs_minecraft_game_mode::Abilities;
+use mcrs_minecraft_gui_container::menu_screen_kind::MenuScreenKind;
+use mcrs_minecraft_gui_in_world::PauseScreen;
 use mcrs_minecraft_registries::CurrentRegistries;
 use mcrs_minecraft_resource_id::Id;
 
@@ -35,6 +40,7 @@ use mcrs_minecraft_client::{
 };
 use mcrs_minecraft_client_capture::{OFFSCREEN_FRAME, OffscreenPlugin, ScreenshotPlugin};
 use mcrs_minecraft_client_chat::ClientChatPlugin;
+use mcrs_minecraft_client_connection::JoinRequest;
 use mcrs_minecraft_client_headless::ClientCorePlugins;
 use mcrs_minecraft_client_headless::HeadlessClientPlugin;
 #[cfg(feature = "singleplayer")]
@@ -51,10 +57,10 @@ use mcrs_minecraft_gui_in_world::{DeathScreenPlugin, PausePlugin};
 use mcrs_minecraft_gui_menu::MenuPlugin;
 use mcrs_minecraft_gui_menu_draw::MenuDrawPlugin;
 use mcrs_minecraft_gui_options::OptionsPlugin;
+use mcrs_minecraft_gui_screen::WorldShown;
 use mcrs_minecraft_gui_session::{SessionScreensPlugin, TitlePlugin};
 use mcrs_minecraft_gui_worlds::WorldsPlugin;
 use mcrs_minecraft_mesh_format::pack::SECTION_SIZE;
-use mcrs_minecraft_network::client::JoinRequest;
 
 #[cfg(feature = "telemetry-tracy")]
 #[global_allocator]
@@ -99,7 +105,7 @@ pub fn run() -> AppExit {
         time::UtcOffset::UTC
     });
     #[cfg(target_os = "macos")]
-    mcrs_minecraft_client::app_nap::decline();
+    decline_app_nap();
     let arguments = Arguments::read();
     let world = arguments.world;
     let game_directory = game_directory();
@@ -234,7 +240,7 @@ pub fn run() -> AppExit {
     .init_resource::<mcrs_minecraft_gui_atlas::StitchRequests>()
     .add_systems(
         First,
-        mcrs_minecraft_client::show_world
+        show_world
             .run_if(any_match_filter::<Added<Player>>.or_else(any_component_removed::<Player>)),
     )
     .add_systems(
@@ -339,10 +345,10 @@ pub fn run() -> AppExit {
     app.add_plugins(DeathScreenPlugin);
     app.add_plugins(mcrs_minecraft_gui_container::inventory_clicks::InventoryClicksPlugin);
     if knobs.opens_inventory() {
-        app.add_observer(mcrs_minecraft_gui_container::open_start_inventory::open_start_inventory);
+        app.add_observer(open_start_inventory);
     }
     if knobs.opens_pause() {
-        app.add_systems(Startup, mcrs_minecraft_gui_in_world::open_start_pause);
+        app.add_systems(Startup, open_start_pause);
     }
     if let Some(start) = knobs.start_option_screens() {
         app.insert_resource(start);
@@ -502,12 +508,16 @@ fn log_monitors(monitors: Query<(&Monitor, Has<PrimaryMonitor>)>) {
     }
 }
 
+const SECTION_SPAN: NonZero<u32> = NonZero::new(SECTION_SIZE as u32).unwrap();
+
 fn terrain_limits(view_distance: u8) -> TerrainLimits {
     TerrainLimits {
         arena_scale: 4,
         groups: 1 << 23,
         sections: 1 << 19,
-        tint_span: (2 * (u32::from(view_distance) + 2) + 1) * SECTION_SIZE as u32,
+        tint_span: NonZero::<u32>::MIN
+            .saturating_add(2 * (u32::from(view_distance) + 2))
+            .saturating_mul(SECTION_SPAN),
     }
 }
 
@@ -629,4 +639,43 @@ fn log_seeded_resources(
         thunder = weather.thunder,
         "seeded resources from save"
     );
+}
+
+fn open_start_pause(mut commands: Commands) {
+    commands.spawn(PauseScreen);
+}
+
+fn open_start_inventory(
+    add: On<Add<Menus>>,
+    players: Query<(&Menus, Option<&Abilities>), With<Player>>,
+    mut commands: Commands,
+) {
+    let Ok((menus, abilities)) = players.get(add.entity) else {
+        return;
+    };
+    let Some(menu) = menus.open() else {
+        return;
+    };
+    MenuScreenKind::of(menus, abilities).open(commands.entity(menu));
+    commands.entity(add.observer()).despawn();
+}
+
+#[cfg(target_os = "macos")]
+fn decline_app_nap() {
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+
+    let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+        NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
+            | NSActivityOptions::LatencyCritical,
+        &NSString::from_str("rendering"),
+    );
+    std::mem::forget(activity);
+}
+
+fn show_world(players: Query<(), With<Player>>, mut shown: ResMut<WorldShown>) {
+    shown.set_if_neq(if players.is_empty() {
+        WorldShown::Hidden
+    } else {
+        WorldShown::Shown
+    });
 }

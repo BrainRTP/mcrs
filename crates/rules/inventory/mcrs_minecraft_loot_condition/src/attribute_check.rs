@@ -8,7 +8,7 @@ use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
 use serde::de::{self, IntoDeserializer, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
-use crate::environment_view::EnvironmentView;
+use crate::loot_world::EnvironmentView;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "AttributeCheckFile")]
@@ -49,9 +49,10 @@ impl TryFrom<AttributeCheckFile> for AttributeCheck {
         }
         let value = match (kind, file.value.number) {
             (AttributeType::Float | AttributeType::AngleDegrees, Some(number)) => {
-                AttributeValue::read(kind, &NbtTag::Double(number))?
+                AttributeValue::read(kind, &NbtTag::Double(number))
+                    .map_err(|error| error.to_string())?
             }
-            _ => AttributeValue::read(kind, &file.value.tag)?,
+            _ => AttributeValue::read(kind, &file.value.tag).map_err(|error| error.to_string())?,
         };
         Ok(AttributeCheck {
             attribute: file.attribute,

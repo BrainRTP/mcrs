@@ -7,8 +7,8 @@ use crate::PoolAlias;
 use crate::piece_box::PieceBox;
 use glam::IVec3;
 use mcrs_minecraft_block_entity::{EMPTY_LABEL, Joint};
-use mcrs_minecraft_block_predicate::predicate::HeightmapName;
 use mcrs_minecraft_core::Direction;
+use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_core::{Mirror, Rotation};
 use mcrs_minecraft_random::legacy::LegacyRandom;
 use mcrs_minecraft_random::{Random, block_pos_seed, shuffle, shuffled};
@@ -18,8 +18,9 @@ use mcrs_voxel::{BlockPos, BoundingBox};
 
 use super::frozen::{ElementId, FrozenElement, FrozenPool, FrozenStructures, PoolId};
 use super::orient::random_rotation;
-use super::piece::{JigsawPiece, Junction};
+use super::piece::JigsawPiece;
 use super::site::{CentrePiece, Context, Site, SiteWorld, Stub};
+use mcrs_minecraft_structure_piece::piece::Junction;
 
 const EXPANSION_HACK_MAX_HEIGHT: i32 = 16;
 

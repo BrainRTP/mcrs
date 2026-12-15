@@ -103,7 +103,7 @@ pub fn structure_dimension(structure: &str, biome_id: &str) -> Dimension {
     mask.insert(biome.index());
     let tables = DimensionStructureTables {
         frozen: Arc::clone(frozen),
-        live: live_sets(frozen, &mask),
+        live: live_sets(frozen, &mask).expect("every set names a frozen structure"),
     };
     let tables = Arc::new(tables);
     let index = StructureIndex::new(IndexInputs {
@@ -113,10 +113,11 @@ pub fn structure_dimension(structure: &str, biome_id: &str) -> Dimension {
         biomes: BiomeLookup::Fixed(biome.number()),
         predicates: ctx.terrain.predicates.clone(),
         world: Arc::clone(
-            ctx.decoration
-                .world
+            &ctx.decoration
+                .features
                 .as_ref()
-                .expect("the dimension has a program"),
+                .expect("the dimension has a program")
+                .world,
         ),
         climate: Arc::clone(corpus_climate().unwrap()),
         accessor_min_y: -64,

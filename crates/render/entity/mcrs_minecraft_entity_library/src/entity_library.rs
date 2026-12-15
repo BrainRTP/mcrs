@@ -1,3 +1,4 @@
+use core::num::NonZero;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -30,7 +31,7 @@ pub struct DefinitionSource<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextureImage {
     pub identifier: String,
-    pub width: u32,
+    pub width: NonZero<u32>,
     pub height: u32,
     pub rgba: Vec<u8>,
 }
@@ -275,32 +276,32 @@ impl EntityLibrary {
     ) {
         let slots = self.cuboids.len() / 32;
         for image in textures {
-            let side = image.width.max(image.height).max(1);
-            let array =
-                match self.arrays.iter().position(|array| {
-                    array.side == side && (array.layers.len() as u32) < layer_limit
-                }) {
-                    Some(array) => array,
-                    None if self.arrays.len() < MAX_ARRAYS => {
-                        self.arrays.push(TextureArray {
-                            side,
-                            layers: Vec::new(),
-                        });
-                        self.arrays.len() - 1
-                    }
-                    None => {
-                        self.diagnostics.push(format!(
-                            "{}: more than {MAX_ARRAYS} entity texture arrays",
-                            image.identifier
-                        ));
-                        continue;
-                    }
-                };
+            let width = image.width;
+            let side = NonZero::new(image.height).map_or(width, |height| width.max(height));
+            let array = match self.arrays.iter().position(|array| {
+                array.side == side.get() && (array.layers.len() as u32) < layer_limit
+            }) {
+                Some(array) => array,
+                None if self.arrays.len() < MAX_ARRAYS => {
+                    self.arrays.push(TextureArray {
+                        side: side.get(),
+                        layers: Vec::new(),
+                    });
+                    self.arrays.len() - 1
+                }
+                None => {
+                    self.diagnostics.push(format!(
+                        "{}: more than {MAX_ARRAYS} entity texture arrays",
+                        image.identifier
+                    ));
+                    continue;
+                }
+            };
             let Some(target) = self.arrays.get_mut(array) else {
                 continue;
             };
             let layer = target.layers.len() as u32;
-            target.layers.push(pad(image, side));
+            target.layers.push(pad(image, width, side));
             let Ok(variant) = u16::try_from(self.variants.len()) else {
                 continue;
             };
@@ -317,8 +318,8 @@ impl EntityLibrary {
             self.variants.push(VariantRecord {
                 array_layer: layer | ((array as u32) << 16),
                 uv_scale: [
-                    image.width as f32 / side as f32,
-                    image.height as f32 / side as f32,
+                    image.width.get() as f32 / side.get() as f32,
+                    image.height as f32 / side.get() as f32,
                 ],
                 cutout_first,
             });
@@ -378,19 +379,23 @@ fn rest_corners(geometry: &BakedGeometry) -> impl Iterator<Item = Vec3> + '_ {
     })
 }
 
-fn pad(image: &TextureImage, side: u32) -> Vec<u8> {
+fn pad(image: &TextureImage, width: NonZero<u32>, side: NonZero<u32>) -> Vec<u8> {
     if image.rgba.is_empty() {
         return Vec::new();
     }
-    let side = side as usize;
-    let row = image.width as usize * 4;
-    let mut out = vec![0; side * side * 4];
-    for (target, line) in out
-        .chunks_exact_mut(side * 4)
-        .zip(image.rgba.chunks_exact(row.max(4)))
-    {
-        if let (Some(start), Some(line)) = (target.get_mut(..row), line.get(..row)) {
-            start.copy_from_slice(line);
+    let side_texels = side.get() as usize;
+    let width_texels = width.get() as usize;
+    let mut out = vec![0; side_texels * side_texels * 4];
+    let source = image
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .chunks(width.get() as usize)
+        .filter(|row| row.len() == width_texels);
+    let target = out.as_chunks_mut::<4>().0.chunks_mut(side.get() as usize);
+    for (target, row) in target.zip(source) {
+        for (texel, source) in target.iter_mut().zip(row) {
+            *texel = *source;
         }
     }
     out
@@ -404,18 +409,19 @@ fn cutout_faces(image: &TextureImage, cube: &BakedCube) -> u8 {
 }
 
 fn has_cutout(image: &TextureImage, uvs: [glam::Vec2; 4]) -> bool {
-    let (width, height) = (image.width as f32, image.height as f32);
+    let image_width = image.width.get();
+    let (width, height) = (image_width as f32, image.height as f32);
     let min = uvs.iter().fold(glam::Vec2::INFINITY, |a, b| a.min(*b));
     let max = uvs.iter().fold(glam::Vec2::NEG_INFINITY, |a, b| a.max(*b));
     let x0 = (min.x * width).floor().max(0.0) as u32;
     let y0 = (min.y * height).floor().max(0.0) as u32;
-    let x1 = ((max.x * width).ceil() as u32).min(image.width);
+    let x1 = ((max.x * width).ceil() as u32).min(image_width);
     let y1 = ((max.y * height).ceil() as u32).min(image.height);
     for y in y0..y1 {
         for x in x0..x1 {
             let alpha = image
                 .rgba
-                .get(((y * image.width + x) * 4 + 3) as usize)
+                .get(((y * image_width + x) * 4 + 3) as usize)
                 .copied()
                 .unwrap_or(0);
             if f32::from(alpha) / 255.0 < 0.1 {

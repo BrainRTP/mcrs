@@ -1,7 +1,7 @@
 use glam::IVec3;
-use mcrs_minecraft_block_predicate::predicate::HeightmapName;
 use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_core::Direction;
+use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_numeric::lerp;
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
@@ -297,7 +297,7 @@ fn drop_nested_spheres(spheres: &mut [[f64; 4]], step_distance: f64, largest_rad
 
 fn can_place_ore<W: WorldGenVolume>(
     cfg: &CompiledOre,
-    volume: &W,
+    volume: &mut W,
     rng: &mut WorldgenRandom,
     target: &OreReplacement,
     state: VoxelId,
@@ -322,7 +322,7 @@ fn should_skip_air_check(rng: &mut WorldgenRandom, discard_chance_on_air_exposur
     }
 }
 
-fn is_adjacent_to_air<W: WorldGenVolume>(volume: &W, pos: BlockPos) -> bool {
+fn is_adjacent_to_air<W: WorldGenVolume>(volume: &mut W, pos: BlockPos) -> bool {
     Direction::ALL
         .into_iter()
         .any(|direction| volume.is_air(pos + direction.normal()))

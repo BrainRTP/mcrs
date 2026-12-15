@@ -1,16 +1,17 @@
 use crate::piece_box::PieceBox;
 use glam::IVec3;
-use mcrs_minecraft_block_predicate::predicate::HeightmapName;
+use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_core::{Mirror, Rotation};
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::legacy::LegacyRandom;
 use mcrs_minecraft_worldgen_feature::template::bounding_box;
 
+use crate::RuinedPortalSetup;
 use crate::frozen::TemplateId;
 use crate::orient::random_rotation;
-use crate::piece::{Piece, PortalProperties, RuinedPortalPiece};
+use crate::piece::{Piece, RuinedPortalPiece};
 use crate::site::{Context, Site, SiteWorld, Stub};
-use crate::{PortalPlacement, RuinedPortalSetup};
+use mcrs_minecraft_structure_piece::piece::{PortalPlacement, PortalProperties};
 
 const GIANT_PORTAL_PROBABILITY: f32 = 0.05;
 const MIN_Y_INDEX: i32 = 15;

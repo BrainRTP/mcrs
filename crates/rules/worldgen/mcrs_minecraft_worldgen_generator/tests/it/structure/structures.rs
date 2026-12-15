@@ -27,7 +27,8 @@ use mcrs_minecraft_worldgen_feature::template::{PaletteState, Template};
 
 use mcrs_minecraft_worldgen_feature::template::{ResolvedState, TemplateBlock};
 
-use mcrs_minecraft_worldgen_structure::{MineshaftType, OceanTemperature};
+use mcrs_minecraft_structure_piece::piece::OceanTemperature;
+use mcrs_minecraft_worldgen_structure::MineshaftType;
 
 use mcrs_minecraft_worldgen_structure::{Structure, StructureSet};
 
@@ -276,7 +277,7 @@ fn live_set_names(source: &BiomeSource) -> Checked<Vec<String>> {
     let frozen = frozen();
     let mask =
         mcrs_minecraft_worldgen_generator_fixtures::feature_programs::possible_biome_mask(source);
-    let names: Checked<Vec<String>> = live_sets(frozen, &mask)
+    let names: Checked<Vec<String>> = live_sets(frozen, &mask)?
         .into_iter()
         .map(|(set, _)| {
             let set = frozen.sets.get(usize::from(set.0)).or_fault("a live set")?;
@@ -358,7 +359,8 @@ fn try_freeze_with(
         resolve: &resolve,
         registries: test_registries(),
         variants: &VariantInputs::default(),
-    }))
+    })
+    .map_err(|error| error.to_string()))
 }
 
 fn check(

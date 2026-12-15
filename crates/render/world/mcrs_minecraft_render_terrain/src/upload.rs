@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::num::NonZero;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -18,7 +19,7 @@ use mcrs_minecraft_render_sprites::{SpriteUpload, Sprites, Staged, Staging, stag
 pub enum Upload {
     Tints {
         origin: [u32; 2],
-        size: u32,
+        size: NonZero<u32>,
         data: Vec<u8>,
     },
     Sprites(SpriteUpload),
@@ -153,13 +154,23 @@ pub(crate) fn apply_uploads(params: &mut UploadParams, encoder: &mut CommandEnco
                 None => break,
                 Some(Upload::Tints { origin, size, data }) => {
                     let _writing = info_span!("upload tints").entered();
-                    stage_tint_square(&sprites.tints, origin, size, &data, &mut staged);
+                    if let Err(short) =
+                        stage_tint_square(&sprites.tints, origin, size, &data, &mut staged)
+                    {
+                        error!(?origin, "{short}");
+                    }
                     budget = budget.saturating_sub(data.len());
                     continue;
                 }
                 Some(Upload::Sprites(upload)) => {
                     let _adding = info_span!("upload sprites").entered();
-                    let (spent, rebound) = sprites.update(&upload, device, &mut staged);
+                    let (spent, rebound) = match sprites.update(&upload, device, &mut staged) {
+                        Ok(done) => done,
+                        Err(error) => {
+                            error!("sprite upload dropped: {error}");
+                            continue;
+                        }
+                    };
                     if rebound {
                         terrain.rebuild_draw(sprites, lightmap, device, pipeline_cache);
                     }

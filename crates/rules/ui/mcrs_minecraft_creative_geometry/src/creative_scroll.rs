@@ -1,12 +1,7 @@
-use mcrs_minecraft_gui_geometry::GuiRect;
-use mcrs_minecraft_resource::ResourceLocation;
-use mcrs_minecraft_resource::rl;
-
 use crate::CreativeTabKind;
-use crate::CreativeThumb;
-use crate::creative_hit::GRID_COLUMNS;
-use crate::creative_hit::GRID_ROWS;
-use crate::creative_hit::GRID_SLOTS;
+use crate::creative_hit::{GRID_COLUMNS, GRID_ROWS, GRID_SLOTS};
+use mcrs_minecraft_gui_geometry::GuiRect;
+use mcrs_minecraft_resource::{ResourceLocation, rl};
 
 pub(crate) const SCROLL_BAR: GuiRect = GuiRect::new(175, 18, 14, 112);
 pub(crate) const SCROLLER: ResourceLocation<'static> =
@@ -102,7 +97,13 @@ impl CreativeScroll {
     }
 
     const fn row_count(self) -> i32 {
-        let rows = self.content_len.div_ceil(GRID_COLUMNS as usize);
+        let columns = GRID_COLUMNS as usize;
+        let extra = if self.content_len.is_multiple_of(columns) {
+            0
+        } else {
+            1
+        };
+        let rows = self.content_len / columns + extra;
         let rows = if rows > i32::MAX as usize {
             i32::MAX
         } else {
@@ -110,4 +111,10 @@ impl CreativeScroll {
         };
         rows.saturating_sub(GRID_ROWS as i32)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CreativeThumb {
+    pub rect: GuiRect,
+    pub sprite: ResourceLocation<'static>,
 }

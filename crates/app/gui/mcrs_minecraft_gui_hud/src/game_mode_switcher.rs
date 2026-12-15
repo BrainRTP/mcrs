@@ -1,6 +1,7 @@
 use bevy::math::IVec2;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
+use mcrs_minecraft_client_connection::{ClientConnection, ClientNetworkSystems};
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode, PreviousGameMode};
 use mcrs_minecraft_item::Text;
 use mcrs_minecraft_item_icon::Overlays;
@@ -11,7 +12,6 @@ use mcrs_minecraft_item_stack::Count;
 use mcrs_minecraft_item_stack::ItemStack;
 use mcrs_minecraft_item_stack::Kind;
 use mcrs_minecraft_item_table::ItemTable;
-use mcrs_minecraft_network::client::{ClientConnection, ClientNetworkSystems};
 use mcrs_minecraft_protocol::WritePacket;
 use mcrs_minecraft_protocol_serverbound::serverbound::ServerboundChangeGameMode;
 use mcrs_minecraft_registries::Named;
@@ -22,7 +22,7 @@ use mcrs_minecraft_client_player::PermissionLevel;
 use mcrs_minecraft_client_session::Player;
 use mcrs_minecraft_font::{ClientLanguage, Font, Span};
 use mcrs_minecraft_gui_item_icon::ItemIcons;
-use mcrs_minecraft_gui_menu::grab;
+use mcrs_minecraft_gui_menu::{CursorGrab, grab};
 use mcrs_minecraft_gui_primitives::draw_centered_text;
 use mcrs_minecraft_gui_scene::GuiBand;
 use mcrs_minecraft_gui_scene::GuiLayer;
@@ -155,7 +155,7 @@ impl Plugin for GameModeSwitcherPlugin {
         reason = "builds the debug feedback text only on the key press that cannot open the switcher"
     )
 )]
-#[cfg_attr(mcrs_lint, mcrs::alloc_sites(5))]
+#[cfg_attr(mcrs_lint, mcrs::alloc_sites(4))]
 fn switch_game_mode(
     keys: Res<ButtonInput<KeyCode>>,
     stack: Res<ScreenStack>,
@@ -185,9 +185,9 @@ fn switch_game_mode(
                 connection.write_packet(&ServerboundChangeGameMode { mode: send });
             }
             commands.entity(entity).try_despawn();
-            grab(&mut cursor, true);
+            grab(&mut cursor, CursorGrab::Grabbed);
         } else if keys.just_pressed(KeyCode::Escape) {
-            grab(&mut cursor, true);
+            grab(&mut cursor, CursorGrab::Grabbed);
         } else if keys.just_pressed(SWITCH) {
             switcher.set_if_neq(GameModeSwitcher(next(selected)));
         }
@@ -201,7 +201,7 @@ fn switch_game_mode(
     match open_on(mode, permission) {
         Some(selected) => {
             commands.spawn(GameModeSwitcher(selected));
-            grab(&mut cursor, false);
+            grab(&mut cursor, CursorGrab::Free);
         }
         None => {
             chat.write(ChatMessage::system(debug_feedback("debug.gamemodes.error")));
@@ -447,7 +447,7 @@ mod tests {
                 scale: 1,
                 framebuffer: UVec2::new(427, 240),
             })
-            .insert_resource(ClientLanguage::load(ResourceSet::corpus().files()).unwrap())
+            .insert_resource(ClientLanguage::load(ResourceSet::corpus().unwrap().files()).unwrap())
             .insert_resource(*TABLE)
             .insert_resource(MODELS.clone())
             .init_resource::<SwitcherText>()

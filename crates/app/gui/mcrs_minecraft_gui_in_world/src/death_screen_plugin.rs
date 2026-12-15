@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
+use mcrs_minecraft_client_connection::LeaveRequest;
 use mcrs_minecraft_client_player::RespawnScreen;
 use mcrs_minecraft_client_session::Player;
 use mcrs_minecraft_client_world::player_killed::PlayerKilled;
@@ -10,7 +11,6 @@ use mcrs_minecraft_gui_screen::ScreenStack;
 use mcrs_minecraft_gui_screen::close_top_screen;
 use mcrs_minecraft_gui_screen::despawn_without_entry;
 use mcrs_minecraft_item::Text;
-use mcrs_minecraft_network::client::LeaveRequest;
 use mcrs_minecraft_widget_kernel::WidgetEvent;
 
 use crate::death_screen::{self, DeathScreen};
@@ -18,8 +18,8 @@ use mcrs_minecraft_gui_menu::Menu;
 use mcrs_minecraft_gui_menu::MenuEvent;
 use mcrs_minecraft_gui_menu::MenuEventKind;
 use mcrs_minecraft_gui_menu::MenuInputSystems;
-use mcrs_minecraft_gui_menu::grab;
 use mcrs_minecraft_gui_menu::lay_out_widget_screen;
+use mcrs_minecraft_gui_menu::{CursorGrab, grab};
 use mcrs_minecraft_gui_menu::{lays_out, spawned_without_menu};
 
 pub struct DeathScreenPlugin;
@@ -84,7 +84,7 @@ fn open_death_screen(
     }
     commands.spawn(DeathScreen::new(killed.message.clone()));
     if let Some(mut cursor) = cursor {
-        grab(&mut cursor, false);
+        grab(&mut cursor, CursorGrab::Free);
     }
 }
 
@@ -110,7 +110,7 @@ fn open_death_screen_for_dead_player(
     }
     commands.spawn(DeathScreen::new(Text::text("")));
     if let Some(mut cursor) = cursor {
-        grab(&mut cursor, false);
+        grab(&mut cursor, CursorGrab::Free);
     }
 }
 
@@ -127,7 +127,7 @@ fn close_death_screen(
         commands.entity(screen).try_despawn();
     }
     if let Some(mut cursor) = cursor {
-        grab(&mut cursor, true);
+        grab(&mut cursor, CursorGrab::Grabbed);
     }
 }
 

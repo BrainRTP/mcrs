@@ -1,20 +1,25 @@
 use crate::gui_atlas_error::GuiAtlasError;
 use crate::gui_atlas_layout::GuiAtlasLayout;
-use crate::gui_image_handles::GuiImageHandles;
 use crate::gui_images::GuiImages;
 use crate::gui_sprite_id::GuiSpriteId;
 use crate::gui_texture_id::GuiTextureId;
-use crate::sprite::{GuiSprite, Scaling};
-use crate::stitch_request::StitchRequest;
-use crate::stitch_requests::StitchRequests;
+use crate::sprite::{GuiSprite, Scaling, ScalingError};
+use crate::stitch_request::{StitchRequest, StitchRequests};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::math::{IRect, IVec2, UVec2};
 use bevy::prelude::*;
+use core::num::NonZero;
 use mcrs_minecraft_font::{CELL, COLUMNS, Font, MISSING_GLYPH_SIZE, ROWS, missing_glyph_pixels};
 use mcrs_minecraft_resource_pack::{MISSING_SIZE, PackFiles, RgbaImage, missing_pixels};
 use std::collections::HashMap;
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
+
+#[derive(Resource)]
+pub struct GuiImageHandles {
+    atlas: Handle<Image>,
+    glint: Handle<Image>,
+}
 
 pub(crate) const ATLAS_WIDTH: u32 = 512;
 pub(crate) const SWITCHER_WIDTH: u32 = 125;
@@ -85,7 +90,7 @@ pub fn load_gui_atlas(
     requests: &StitchRequests,
     mut commands: Commands,
 ) -> Result<(), GuiAtlasError> {
-    let parts = build_gui_atlas(pack, font, requests).map_err(GuiAtlasError::Textures)?;
+    let parts = build_gui_atlas(pack, font, requests)?;
     let GuiAtlasParts {
         layout,
         atlas,
@@ -144,7 +149,7 @@ pub fn build_gui_atlas(
     pack: &PackFiles,
     font: &Font,
     requests: &StitchRequests,
-) -> Result<GuiAtlasParts, String> {
+) -> Result<GuiAtlasParts, GuiAtlasError> {
     let mut images = Vec::new();
     let mut glint = None;
     let sprite_scalings = load_widget_images(pack, &mut images);
@@ -154,8 +159,7 @@ pub fn build_gui_atlas(
             rgba: pixels,
             width,
             height,
-        } = RgbaImage::decode_png(pack.read(&path).map_err(|error| error.to_string())?)
-            .map_err(|error| format!("cannot decode {path}: {error}"))?;
+        } = decode(pack, &path)?;
         match name {
             "misc/enchanted_glint_item" => glint = Some((width, height, pixels)),
             "container/gamemode_switcher" => images.push((
@@ -189,8 +193,7 @@ pub fn build_gui_atlas(
                     rgba: pixels,
                     width,
                     height,
-                } = RgbaImage::decode_png(pack.read(&path).map_err(|error| error.to_string())?)
-                    .map_err(|error| format!("cannot decode {path}: {error}"))?;
+                } = decode(pack, &path)?;
                 let extent = extent.min(UVec2::new(width, height));
                 images.push((
                     Packed::Named(region),
@@ -203,7 +206,12 @@ pub fn build_gui_atlas(
     }
     for (source, page) in font.bitmap_pages() {
         let (width, height) = page.size();
-        images.push((Packed::Page(source), page.pixels().to_vec(), width, height));
+        images.push((
+            Packed::Page(source),
+            page.pixels().to_vec(),
+            width.get(),
+            height.get(),
+        ));
     }
     images.push((Packed::Named(BLANK), vec![255; 16], 2, 2));
     images.push((
@@ -251,11 +259,14 @@ pub fn build_gui_atlas(
     let mut regions = HashMap::new();
     let mut page_origins = Vec::new();
     for (name, source, rect) in placed {
-        let width = rect.width() as usize;
-        for (line, source_row) in source.chunks_exact(width * 4).enumerate() {
+        let Some(row) = NonZero::new(rect.width() as usize * 4) else {
+            continue;
+        };
+        let rows = source.chunks(row.get()).take(source.len() / row);
+        for (line, source_row) in rows.enumerate() {
             let start =
                 ((rect.min.y as usize + line) * atlas_width as usize + rect.min.x as usize) * 4;
-            if let Some(target) = pixels.get_mut(start..start + width * 4) {
+            if let Some(target) = pixels.get_mut(start..start + row.get()) {
                 target.copy_from_slice(source_row);
             }
         }
@@ -304,11 +315,18 @@ pub fn build_gui_atlas(
         glyph_origin,
         chat_modified,
     };
-    let (glint_width, glint_height, glint_pixels) = glint.ok_or("the GUI atlas lists no glint")?;
+    let (glint_width, glint_height, glint_pixels) = glint.ok_or(GuiAtlasError::NoGlint)?;
     Ok(GuiAtlasParts {
         layout,
         atlas: srgb_image(atlas_width, atlas_height, pixels),
         glint: glint_image(glint_width, glint_height, glint_pixels),
+    })
+}
+
+fn decode(pack: &PackFiles, path: &str) -> Result<RgbaImage, GuiAtlasError> {
+    RgbaImage::decode_png(pack.read(path)?).map_err(|error| GuiAtlasError::Png {
+        path: path.to_owned(),
+        error,
     })
 }
 
@@ -331,22 +349,24 @@ pub(crate) fn load_image(
     pack: &PackFiles,
     name: &'static str,
     path: &str,
-    scaling: Result<Scaling, String>,
+    scaling: Result<Scaling, ScalingError>,
     images: &mut Vec<(Packed, Vec<u8>, u32, u32)>,
 ) -> Option<Scaling> {
     let bytes = pack.get(path)?;
-    let loaded = scaling.and_then(|scaling| {
-        let image = RgbaImage::decode_png(bytes)
-            .map_err(|error| format!("cannot decode {path}: {error}"))?;
-        Ok((scaling, image))
-    });
-    match loaded {
-        Ok((scaling, image)) => {
+    let scaling = match scaling {
+        Ok(scaling) => scaling,
+        Err(error) => {
+            error!("GUI image minecraft:{name}: {error}");
+            return None;
+        }
+    };
+    match RgbaImage::decode_png(bytes) {
+        Ok(image) => {
             images.push((Packed::Named(name), image.rgba, image.width, image.height));
             Some(scaling)
         }
-        Err(reason) => {
-            error!("GUI image minecraft:{name}: {reason}");
+        Err(error) => {
+            error!("GUI image minecraft:{name}: cannot decode {path}: {error}");
             None
         }
     }
@@ -376,14 +396,14 @@ mod tests {
     #[test]
     fn every_sprite_id_is_stitched_and_a_sprite_the_pack_lacks_is_the_missing_sprite() {
         let font = Font::load(
-            ResourceSet::corpus().files(),
+            ResourceSet::corpus().unwrap().files(),
             FontOptions::default(),
             inflate_zip,
         )
         .unwrap()
         .font;
         let GuiAtlasParts { layout: atlas, .. } = build_gui_atlas(
-            ResourceSet::corpus().files(),
+            ResourceSet::corpus().unwrap().files(),
             &font,
             &StitchRequests::default(),
         )
@@ -400,13 +420,14 @@ mod tests {
             "minecraft/textures/gui/",
             "minecraft/textures/misc/",
         ];
-        let without_button: ResourceSet =
+        let without_button = ResourceSet::from_files(
             mcrs_minecraft_resource_set::vanilla_source::resource_files()
                 .iter()
                 .filter(|(path, _)| gui.iter().any(|folder| path.starts_with(folder)))
                 .filter(|(path, _)| !path.contains("sprites/widget/button.png"))
-                .cloned()
-                .collect();
+                .cloned(),
+        )
+        .unwrap();
         let GuiAtlasParts { layout: atlas, .. } =
             build_gui_atlas(without_button.files(), &font, &StitchRequests::default()).unwrap();
         assert_eq!(atlas.sprite(GuiSpriteId::Button), atlas.missing);

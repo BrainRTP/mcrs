@@ -8,18 +8,23 @@ pub mod versioned;
 
 mod block_state_number;
 mod cardinal_light;
+mod cave_surface;
 mod look;
 mod look_anchor;
-mod wire;
+mod slice;
 
 pub use block_state_number::BlockStateNumber;
 pub use cardinal_light::CardinalLight;
+pub use cave_surface::CaveSurface;
 pub use direction::{Axis, Direction, DirectionSet};
 pub use heightmap::HeightmapName;
 pub use look::Look;
 pub use look_anchor::LookAnchor;
 pub use mirror::Mirror;
 pub use rotation::Rotation;
-pub use version::{PackVersion, VERSION, VERSION_JSON, Version, check_corpus_version};
+pub use slice::put;
+pub use version::{
+    CorpusVersionError, PackVersion, VERSION, VERSION_JSON, Version, check_corpus_version,
+};
 #[cfg(feature = "bevy")]
 pub use versioned::Versioned;

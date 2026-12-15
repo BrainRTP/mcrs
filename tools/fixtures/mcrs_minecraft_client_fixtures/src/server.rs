@@ -1,11 +1,11 @@
 use anyhow::Context as _;
 use bytes::BytesMut;
+use mcrs_minecraft_protocol::client_information::ClientInformation;
+use mcrs_minecraft_protocol::configuration::ClientboundFinishConfiguration;
+use mcrs_minecraft_protocol::configuration::ServerboundClientInformation as ConfigurationClientInformation;
 use mcrs_minecraft_protocol::decode::{PacketDecoder, PacketFrame};
-use mcrs_minecraft_protocol::packets::common::serverbound::ClientInformation;
-use mcrs_minecraft_protocol::packets::configuration::clientbound::ClientboundFinishConfiguration;
-use mcrs_minecraft_protocol::packets::configuration::serverbound::ServerboundClientInformation as ConfigurationClientInformation;
-use mcrs_minecraft_protocol::packets::login::clientbound::{ClientboundLoginFinished, OptionFlags};
-use mcrs_minecraft_protocol::profile::GameProfile;
+use mcrs_minecraft_protocol::login::GameProfile;
+use mcrs_minecraft_protocol::login::{ClientboundLoginFinished, OptionFlags};
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{
     Bounded, CompressionThreshold, Decode, Encode, Packet, PacketEncoder,

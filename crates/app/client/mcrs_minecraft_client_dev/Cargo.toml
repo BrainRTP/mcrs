@@ -16,6 +16,7 @@ mcrs_minecraft_block = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_client_camera.workspace = true
 mcrs_minecraft_client_column.workspace = true
 mcrs_minecraft_client_column_cache.workspace = true
+mcrs_minecraft_client_connection.workspace = true
 mcrs_minecraft_client_local_world.workspace = true
 mcrs_minecraft_client_session.workspace = true
 mcrs_minecraft_client_terrain.workspace = true
@@ -26,7 +27,7 @@ mcrs_minecraft_game_mode = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_gui_debug.workspace = true
 mcrs_minecraft_gui_render.workspace = true
 mcrs_minecraft_mesh_format.workspace = true
-mcrs_minecraft_network = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_engine_packet_events.workspace = true
 mcrs_minecraft_render.workspace = true
 mcrs_minecraft_render_terrain.workspace = true
 mcrs_minecraft_render_probe.workspace = true

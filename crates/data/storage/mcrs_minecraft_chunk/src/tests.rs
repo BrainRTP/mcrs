@@ -1,5 +1,9 @@
 use super::*;
 
+fn bits_of(bits: u32) -> Bits {
+    Bits::new(bits).unwrap()
+}
+
 struct Section16;
 
 impl SectionKind for Section16 {
@@ -13,11 +17,14 @@ fn packing_and_unpacking_are_inverses() {
         let cells: Vec<u16> = (0..Section16::ENTRY_COUNT)
             .map(|i| (i as u16).wrapping_mul(2654) & ((1u32 << bits) - 1) as u16)
             .collect();
-        let packed = PackedArray::pack_from(bits, &cells, |&c| u32::from(c));
-        assert_eq!(packed.len(), PackedArray::packed_len(bits, cells.len()));
+        let packed = PackedArray::pack_from(bits_of(bits), &cells, |&c| u32::from(c));
+        assert_eq!(
+            packed.len(),
+            PackedArray::packed_len(bits_of(bits), cells.len())
+        );
 
         let mut out = vec![0u16; Section16::ENTRY_COUNT];
-        PackedArray::new(bits, &packed, cells.len())
+        PackedArray::new(bits_of(bits), &packed, cells.len())
             .unwrap()
             .unpack_into(&mut out)
             .unwrap();
@@ -31,20 +38,23 @@ fn a_data_array_of_the_wrong_length_is_an_error() {
         found: 3,
         expected: 4,
     };
-    assert_eq!(PackedArray::new(4, &[0i64; 3], 64).err(), Some(short));
+    assert_eq!(
+        PackedArray::new(bits_of(4), &[0i64; 3], 64).err(),
+        Some(short)
+    );
 
     let mut out = [0u16; 64];
-    let fits_48 = PackedArray::new(4, &[0i64; 3], 48).unwrap();
+    let fits_48 = PackedArray::new(bits_of(4), &[0i64; 3], 48).unwrap();
     assert_eq!(fits_48.unpack_into(&mut out), Err(short));
 }
 
 #[test]
 fn remapping_translates_every_cell_through_the_table() {
     let cells: Vec<u16> = (0..64u16).map(|i| i % 4).collect();
-    let packed = PackedArray::pack_from(2, &cells, |&c| u32::from(c));
+    let packed = PackedArray::pack_from(bits_of(2), &cells, |&c| u32::from(c));
     let table = [70u16, 71, 72, 73];
     let mut out = [0u16; 64];
-    PackedArray::new(2, &packed, 64)
+    PackedArray::new(bits_of(2), &packed, 64)
         .unwrap()
         .remap_into(&table, &mut out)
         .unwrap();
@@ -70,10 +80,10 @@ fn the_word_wise_bound_test_matches_a_cell_by_cell_scan() {
             let cells: Vec<u16> = (0..entry_count)
                 .map(|_| (next() % u64::from(width)) as u16)
                 .collect();
-            let packed = PackedArray::pack_from(bits, &cells, |&c| u32::from(c));
+            let packed = PackedArray::pack_from(bits_of(bits), &cells, |&c| u32::from(c));
             for limit in [1usize, 2, 3, (width / 2) as usize, width as usize] {
                 let naive = cells.iter().any(|&c| c as usize >= limit);
-                let array = PackedArray::new(bits, &packed, entry_count).unwrap();
+                let array = PackedArray::new(bits_of(bits), &packed, entry_count).unwrap();
                 assert_eq!(
                     array.any_entry_past(limit),
                     naive,
@@ -92,10 +102,11 @@ fn the_word_wise_bound_test_matches_a_cell_by_cell_scan() {
 #[test]
 fn padding_past_the_last_cell_is_not_an_entry() {
     let entry_count = 10;
-    let mut packed = PackedArray::pack_from(3, &vec![1u16; entry_count], |&c| u32::from(c));
+    let mut packed =
+        PackedArray::pack_from(bits_of(3), &vec![1u16; entry_count], |&c| u32::from(c));
     let last = packed.len() - 1;
-    packed[last] |= 0b111 << (3 * (entry_count % PackedArray::entries_per_long(3)));
-    let array = PackedArray::new(3, &packed, entry_count).unwrap();
+    packed[last] |= 0b111 << (3 * (entry_count % bits_of(3).entries_per_long()));
+    let array = PackedArray::new(bits_of(3), &packed, entry_count).unwrap();
     assert!(!array.any_entry_past(2));
     assert_eq!(array.first_entry_past(2), None);
 }
@@ -105,8 +116,8 @@ fn first_entry_past_finds_the_earliest_offender() {
     let mut cells = vec![0u16; 64];
     cells[9] = 5;
     cells[40] = 6;
-    let packed = PackedArray::pack_from(4, &cells, |&c| u32::from(c));
-    let array = PackedArray::new(4, &packed, 64).unwrap();
+    let packed = PackedArray::pack_from(bits_of(4), &cells, |&c| u32::from(c));
+    let array = PackedArray::new(bits_of(4), &packed, 64).unwrap();
     assert_eq!(array.first_entry_past(2), Some(5));
     assert_eq!(array.first_entry_past(7), None);
 }
@@ -115,13 +126,13 @@ fn first_entry_past_finds_the_earliest_offender() {
 fn a_single_out_of_range_entry_is_found_wherever_it_sits() {
     for bits in 1..=16u32 {
         let limit = 1usize << (bits - 1);
-        let per_long = PackedArray::entries_per_long(bits);
+        let per_long = bits_of(bits).entries_per_long().get();
         let entry_count = 3 * per_long + 5;
         for position in 0..entry_count {
             let mut cells = vec![0u16; entry_count];
             cells[position] = limit as u16;
-            let packed = PackedArray::pack_from(bits, &cells, |&c| u32::from(c));
-            let array = PackedArray::new(bits, &packed, entry_count).unwrap();
+            let packed = PackedArray::pack_from(bits_of(bits), &cells, |&c| u32::from(c));
+            let array = PackedArray::new(bits_of(bits), &packed, entry_count).unwrap();
             assert!(array.any_entry_past(limit), "{bits} bits, cell {position}");
             assert_eq!(
                 array.first_entry_past(limit),
@@ -145,12 +156,24 @@ fn splitting_a_homogeneous_cube_matches_a_full_scan() {
         let c = C::from_cells(cells).unwrap();
         match c {
             PalettedContainer::Homogeneous(v) => (vec![v], vec![V as u16]),
-            PalettedContainer::Heterogeneous(d) => (d.palette.clone(), d.counts.clone()),
+            PalettedContainer::Heterogeneous(d) => (
+                d.entries().iter().map(|e| e.value).collect::<Vec<_>>(),
+                d.entries()
+                    .iter()
+                    .map(|e| e.count.get())
+                    .collect::<Vec<_>>(),
+            ),
         }
     };
     let actual = |c: &C| match c {
         PalettedContainer::Homogeneous(v) => (vec![*v], vec![V as u16]),
-        PalettedContainer::Heterogeneous(d) => (d.palette.clone(), d.counts.clone()),
+        PalettedContainer::Heterogeneous(d) => (
+            d.entries().iter().map(|e| e.value).collect::<Vec<_>>(),
+            d.entries()
+                .iter()
+                .map(|e| e.count.get())
+                .collect::<Vec<_>>(),
+        ),
     };
 
     for &(x, y, z) in &[
@@ -197,10 +220,9 @@ fn mapping_two_values_onto_one_merges_their_palette_entries() {
         panic!("two values remain");
     };
     let mut entries: Vec<(u16, u16)> = data
-        .palette
+        .entries()
         .iter()
-        .copied()
-        .zip(data.counts.iter().copied())
+        .map(|entry| (entry.value, entry.count.get()))
         .collect();
     entries.sort_unstable();
     assert_eq!(entries, [(0, 1366), (1, 2730)]);
@@ -210,4 +232,34 @@ fn mapping_two_values_onto_one_merges_their_palette_entries() {
         mapped.set(x, y, z, 0);
     }
     assert_eq!(mapped, PalettedContainer::Homogeneous(0));
+}
+
+#[test]
+fn releasing_an_inner_palette_entry_keeps_the_packed_indices_on_their_values() {
+    type C = PalettedContainer<u16, 16>;
+    let mut cells: Vec<u16> = (0..C::VOLUME).map(|i| (i % 3) as u16).collect();
+    let mut container = C::from_cells(&cells).unwrap();
+    for (index, cell) in cells.iter_mut().enumerate() {
+        if *cell == 0 {
+            *cell = 2;
+            container.set(index & 15, index >> 8, (index >> 4) & 15, 2);
+        }
+    }
+
+    let PalettedContainer::Heterogeneous(data) = &container else {
+        panic!("two values remain");
+    };
+    let table: Vec<u16> = data.entries().iter().map(|entry| entry.value).collect();
+    let bits = bits_of(4);
+    let words = data.packed_indices(bits);
+    let mut decoded = vec![0u16; C::VOLUME];
+    PackedArray::new(bits, &words, C::VOLUME)
+        .unwrap()
+        .remap_into(&table, &mut decoded)
+        .unwrap();
+    assert_eq!(decoded, cells);
+    for entry in data.entries() {
+        let expected = cells.iter().filter(|&&cell| cell == entry.value).count();
+        assert_eq!(usize::from(entry.count.get()), expected);
+    }
 }

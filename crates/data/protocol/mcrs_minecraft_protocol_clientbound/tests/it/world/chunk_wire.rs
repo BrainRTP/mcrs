@@ -5,7 +5,7 @@ use mcrs_minecraft_protocol_clientbound::chunk::{
     ChunkData, ChunkSection, decode_container, encode_container, encode_section,
 };
 use mcrs_minecraft_protocol_clientbound::light_codec::{RowLight, unpack_light_data};
-use mcrs_minecraft_protocol_clientbound::section::{biome_direct_bits, block_direct_bits};
+use mcrs_minecraft_protocol_clientbound::section::direct_bits;
 use std::borrow::Cow;
 
 type BlockContainer = PalettedContainer<VoxelId, { Blocks::SIZE }>;
@@ -38,17 +38,17 @@ fn biome_ids(distinct: u32) -> Vec<u32> {
 
 fn encoded_blocks(container: &BlockContainer) -> Vec<u8> {
     let mut buf = Vec::new();
-    encode_container(container, block_direct_bits(BLOCK_STATE_COUNT), &mut buf).expect("encode");
+    encode_container(container, direct_bits(BLOCK_STATE_COUNT), &mut buf).expect("encode");
     buf
 }
 
 fn decoded_blocks(r: &mut &[u8]) -> mcrs_minecraft_protocol::Result<BlockContainer> {
-    decode_container(r, block_direct_bits(BLOCK_STATE_COUNT))
+    decode_container(r, direct_bits(BLOCK_STATE_COUNT))
 }
 
 fn encoded_biomes(container: &BiomeContainer) -> Vec<u8> {
     let mut buf = Vec::new();
-    encode_container(container, biome_direct_bits(BIOME_REGISTRY_LEN), &mut buf).expect("encode");
+    encode_container(container, direct_bits(BIOME_REGISTRY_LEN), &mut buf).expect("encode");
     buf
 }
 
@@ -65,7 +65,7 @@ fn round_trip_biomes(container: BiomeContainer) {
     let bytes = encoded_biomes(&container);
     let mut r = bytes.as_slice();
     let decoded: BiomeContainer =
-        decode_container(&mut r, biome_direct_bits(BIOME_REGISTRY_LEN)).expect("decode container");
+        decode_container(&mut r, direct_bits(BIOME_REGISTRY_LEN)).expect("decode container");
     assert!(r.is_empty(), "{} bytes left unread", r.len());
     assert_eq!(decoded, container);
     assert_eq!(encoded_biomes(&decoded), bytes);
@@ -94,7 +94,7 @@ fn the_three_forms_are_the_ones_under_test() {
     assert_eq!(indirect[..2], [4, 9], "four bits, then a palette of nine");
     assert_eq!(
         indirect.len(),
-        2 + 9 + 8 * PackedArray::packed_len(4, Blocks::ENTRY_COUNT)
+        2 + 9 + 8 * PackedArray::packed_len(bits_of(4), Blocks::ENTRY_COUNT)
     );
 
     let direct = encoded_blocks(&blocks(&block_ids(400)));
@@ -104,7 +104,7 @@ fn the_three_forms_are_the_ones_under_test() {
     );
     assert_eq!(
         direct.len(),
-        1 + 8 * PackedArray::packed_len(16, Blocks::ENTRY_COUNT),
+        1 + 8 * PackedArray::packed_len(bits_of(16), Blocks::ENTRY_COUNT),
         "no palette list"
     );
 
@@ -116,7 +116,7 @@ fn the_three_forms_are_the_ones_under_test() {
     );
     assert_eq!(
         biome_indirect.len(),
-        2 + 40 + 8 * PackedArray::packed_len(6, Biomes::ENTRY_COUNT)
+        2 + 40 + 8 * PackedArray::packed_len(bits_of(6), Biomes::ENTRY_COUNT)
     );
 }
 
@@ -147,7 +147,7 @@ fn a_palette_index_past_the_palette_is_an_error() {
     for id in [2, 0, 1] {
         VarInt(id).encode(&mut bytes).unwrap();
     }
-    for word in &PackedArray::pack_from(4, &indices, |&index| u32::from(index)) {
+    for word in &PackedArray::pack_from(bits_of(4), &indices, |&index| u32::from(index)) {
         word.encode(&mut bytes).unwrap();
     }
     assert!(decoded_blocks(&mut bytes.as_slice()).is_err());
@@ -156,7 +156,7 @@ fn a_palette_index_past_the_palette_is_an_error() {
 fn a_hand_built_direct_biome_container(declared_bits: u8) -> Vec<u8> {
     let mut bytes = Vec::new();
     declared_bits.encode(&mut bytes).unwrap();
-    for _ in 0..PackedArray::packed_len(u32::from(declared_bits), Biomes::ENTRY_COUNT) {
+    for _ in 0..PackedArray::packed_len(bits_of(u32::from(declared_bits)), Biomes::ENTRY_COUNT) {
         0i64.encode(&mut bytes).unwrap();
     }
     bytes
@@ -166,7 +166,7 @@ fn a_hand_built_direct_biome_container(declared_bits: u8) -> Vec<u8> {
 fn a_direct_container_from_a_registry_of_one_biome_is_a_decode_error() {
     let bytes = a_hand_built_direct_biome_container(9);
     let decoded: mcrs_minecraft_protocol::Result<BiomeContainer> =
-        decode_container(&mut bytes.as_slice(), biome_direct_bits(1));
+        decode_container(&mut bytes.as_slice(), direct_bits(1));
     assert!(decoded.is_err());
 }
 
@@ -189,8 +189,8 @@ fn write_column_the_way_the_server_does(sections: &[ChunkSection]) -> Vec<u8> {
             section.fluid_count,
             &section.blocks,
             &section.biomes,
-            block_direct_bits(BLOCK_STATE_COUNT),
-            biome_direct_bits(BIOME_REGISTRY_LEN),
+            direct_bits(BLOCK_STATE_COUNT),
+            direct_bits(BIOME_REGISTRY_LEN),
             &mut data,
         )
         .unwrap();
@@ -298,4 +298,8 @@ fn light_rows_come_back_split_by_mask() {
         ..data
     };
     assert!(unpack_light_data(overlapping, 4).is_err());
+}
+
+fn bits_of(bits: u32) -> mcrs_minecraft_chunk::Bits {
+    mcrs_minecraft_chunk::Bits::new(bits).unwrap()
 }

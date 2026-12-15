@@ -8,9 +8,9 @@ use bytes::Buf;
 use glam::IVec3;
 use mcrs_minecraft_block_entity::GeneratedBlockEntity;
 use mcrs_minecraft_block_predicate::block_state::BlockState;
-use mcrs_minecraft_block_predicate::predicate::HeightmapName;
 use mcrs_minecraft_block_predicate::provider::Holder;
 use mcrs_minecraft_chunk::VoxelId;
+use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_core::{Mirror, Rotation};
 use mcrs_minecraft_fixtures::fixture;
 use mcrs_minecraft_nbt::Nbt;
@@ -23,17 +23,17 @@ use mcrs_minecraft_random::block_pos_seed;
 use mcrs_minecraft_random::legacy::LegacyRandom;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
 use mcrs_minecraft_resource::{ResourceLocationBuf, TagKeyBuf, rl};
+use mcrs_minecraft_structure_piece::piece::LiquidSettings;
 use mcrs_minecraft_volume::{BoxVolume, Volume, VoxelStore};
 use mcrs_minecraft_worldgen_feature::compile::CompiledPlacedFeature;
 use mcrs_minecraft_worldgen_feature::placer::{BoxRegion, WorldStates};
-use mcrs_minecraft_worldgen_feature::pool::LiquidSettings;
 use mcrs_minecraft_worldgen_feature::proto::{
     Feature, PlacedFeature, ProcessorRule, StructureProcessor, processor_list,
 };
 use mcrs_minecraft_worldgen_feature::rule_test::RuleTest;
 use mcrs_minecraft_worldgen_fixtures::dump_string;
 use mcrs_minecraft_worldgen_template_place::{
-    ChainKind, Placement, SettingsRandom, compile_chain, place_template,
+    ChainKind, EntitySpawning, Placement, SettingsRandom, compile_chain, place_template,
 };
 use mcrs_voxel::{BlockPos, BoundingBox};
 
@@ -44,7 +44,7 @@ use mcrs_minecraft_registry_fixtures::corpus;
 use mcrs_minecraft_registry_fixtures::corpus_state_of;
 use mcrs_minecraft_worldgen_generator::feature_program::FeatureProgram;
 use mcrs_minecraft_worldgen_generator::generator::RunScratch;
-use mcrs_minecraft_worldgen_generator::structures::place::place_element;
+use mcrs_minecraft_worldgen_generator::structure_place::place_element;
 use mcrs_minecraft_worldgen_generator_fixtures::feature_programs::build_program_with;
 use mcrs_minecraft_worldgen_generator_fixtures::feature_programs::corpus_features;
 use mcrs_minecraft_worldgen_generator_fixtures::feature_programs::one_step;
@@ -748,7 +748,7 @@ mod exhaustive {
             assert_eq!(
                 GeneratedBlockEntity::LOOT_SEEDED_IDS.contains(&id),
                 seeded.contains(id),
-                "{id}: RandomizableContainer membership"
+                "{id}: loot-seeded membership"
             );
         }
         assert_eq!(
@@ -756,7 +756,7 @@ mod exhaustive {
             GeneratedBlockEntity::LOOT_SEEDED_IDS
                 .into_iter()
                 .collect::<BTreeSet<_>>(),
-            "every RandomizableContainer kind is listed, described or not"
+            "every loot-seeded kind is listed, described or not"
         );
 
         let frozen = frozen_shared();
@@ -880,7 +880,8 @@ mod exhaustive {
                     BlockPos::new(63, 319, 63),
                     placement.floor,
                 )?;
-                let mut run = program.run(RunScratch::default());
+                let world = region.world.clone();
+                let mut run = program.run(&world, RunScratch::default());
                 let mut rng = WorldgenRandom::new(placement.seed as u64);
                 let placed = place_element(
                     program,
@@ -954,7 +955,8 @@ mod exhaustive {
                     BlockPos::new(31, 319, 31),
                     placement.floor,
                 )?;
-                let mut run = program.run(RunScratch::default());
+                let world = region.world.clone();
+                let mut run = program.run(&world, RunScratch::default());
                 let mut rng = WorldgenRandom::new(placement.seed as u64);
                 let placed = generator.place(
                     &mut run,
@@ -1038,8 +1040,8 @@ mod exhaustive {
                         random: SettingsRandom::Positional,
                         clip: case.clip,
                         chain: &chain,
-                        waterlog: true,
-                        place_entities: false,
+                        liquid: LiquidSettings::ApplyWaterlogging,
+                        entities: EntitySpawning::Skip,
                     },
                     &mut region,
                     &mut rng,

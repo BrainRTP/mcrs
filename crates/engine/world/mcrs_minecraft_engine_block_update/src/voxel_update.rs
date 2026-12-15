@@ -22,6 +22,20 @@ pub struct BlockSetRequest {
     pub recursion_left: i16,
 }
 
+impl BlockSetRequest {
+    pub const RECURSION_LIMIT: i16 = 512;
+
+    pub fn set(dimension: Entity, pos: impl Into<BlockPos>, new_state: BlockStateId) -> Self {
+        Self {
+            dimension,
+            pos: pos.into(),
+            new_state,
+            flags: BlockUpdateFlags::ALL,
+            recursion_left: Self::RECURSION_LIMIT,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellBlockWrite {
     pub pos: BlockPos,
@@ -121,7 +135,7 @@ mod tests {
     use bevy_ecs::system::SystemState;
     use bevy_ecs::world::World;
     use mcrs_minecraft_engine_dimension::DimensionTypeConfig;
-    use mcrs_minecraft_engine_section::{SectionIndex, air_section};
+    use mcrs_minecraft_engine_section::{SectionIndex, Ticking, air_section};
     use mcrs_minecraft_volume::BlockVolume;
 
     type HaloParams<'w, 's> = (WorldViewMut<'w, 's>, MessageWriter<'w, BlockPlaced>);
@@ -161,7 +175,7 @@ mod tests {
                 landing,
                 air_section(),
                 None,
-                false,
+                Ticking::Static,
             );
         apply(&mut world, dimension, &mut changes);
         assert!(

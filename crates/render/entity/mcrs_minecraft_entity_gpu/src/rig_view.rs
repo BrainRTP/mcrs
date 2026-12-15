@@ -7,7 +7,7 @@ use wgpu::{
 use crate::counts_readback::CountsReadback;
 use crate::frame_uniform::FrameUniform;
 use crate::gpu_buffers::{FrameBuffers, SlotBuffers, StaticBuffers, impostor_draws, impostor_list};
-use crate::gpu_layouts::{ARGS, CULL, DRAW, EXPAND, Layouts, POSE, PREPARE, SCATTER, Slot};
+use crate::gpu_layouts::{ARGS, Access, CULL, DRAW, EXPAND, Layouts, POSE, PREPARE, SCATTER, Slot};
 use crate::gpu_pipelines::Pipelines;
 use crate::impostor_atlas::{BakeResources, ImpostorAtlas, SharedBakeResources};
 use mcrs_minecraft_entity_library::{MAX_DEFINITIONS, ScatterEntry};
@@ -112,7 +112,15 @@ impl Binds {
             impostor: bind(
                 "entity impostor",
                 &layouts.impostor,
-                &[(0, Slot::Frame), (24, Slot::Storage { read_only: true })],
+                &[
+                    (0, Slot::Frame),
+                    (
+                        24,
+                        Slot::Storage {
+                            access: Access::ReadOnly,
+                        },
+                    ),
+                ],
             ),
         }
     }
@@ -210,7 +218,7 @@ impl RigView {
         if count > 0 {
             pass.set_pipeline(&pipelines.scatter);
             pass.set_bind_group(0, &self.binds.scatter, &[]);
-            pass.dispatch_workgroups(count.div_ceil(64), 1, 1);
+            pass.dispatch_workgroups(count / 64 + u32::from(!count.is_multiple_of(64)), 1, 1);
         }
     }
 
@@ -362,5 +370,5 @@ fn cull_workgroups(device: &Device, slots: &SlotBuffers) -> u32 {
     let grid = ((1u32 << 19) / 64)
         .min(device.limits().max_compute_workgroups_per_dimension)
         .max(1);
-    slots.capacity.div_ceil(64).min(grid)
+    (slots.capacity / 64 + u32::from(!slots.capacity.is_multiple_of(64))).min(grid)
 }

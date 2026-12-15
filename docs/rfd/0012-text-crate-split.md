@@ -3,6 +3,7 @@
 - Authors: andreypfau
 - State: published
 - Labels: crate, text
+- Amended by: RFD 21 (determinations 1, 3, 7 and 9), RFD 52 (the open recursion of determinations 2 and 8, in discussion)
 
 This RFD splits `mcrs_minecraft_text` into three crates in layer 2 (`wire`). The text node, its
 content and its events stop naming each other. A type parameter carries the recursion instead.
@@ -581,3 +582,11 @@ so the state stays published and the implementation can start with step 2.
 (`docs/rfd/0021-text-crate-placement.md`) holds the new design. It proposes to replace
 determinations 1 and 9, the crate map and migration steps 4 and 5. Steps 2 and 3 are built.
 Determinations 2, 4, 5, 6, 8 and 10 stand, and RFD 21 runs step 3a.
+
+2026-12-13: RFD 52 (`docs/rfd/0052-text-model.md`) is in discussion. It proposes to replace
+determination 2, determination 8 and the section "How the recursion is expressed", except its
+error path steps. In RFD 52 the grammar types name `Text` directly, and the parameter `T` ends.
+RFD 52 keeps determinations 4, 5, 6 and 10. The stated reason of determination 6 ends, because
+`TranslateArg` names `Text` directly. The maintainer decided to land RFD 52 with its
+implementation in one pull request, so the code of that pull request already follows RFD 52. The
+replacement takes effect when the maintainer publishes RFD 52.

@@ -5,6 +5,7 @@ use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
 use mcrs_minecraft_block::definition::{BlockDefinitions, Blocks};
 use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_block_key::fluid_keys::Fluid;
+use mcrs_minecraft_client_connection::ClientConnection;
 use mcrs_minecraft_core::Direction;
 use mcrs_minecraft_engine_entity::Transform as PhysicsTransform;
 use mcrs_minecraft_engine_item::Stacks;
@@ -14,15 +15,14 @@ use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_visual::SyncedData;
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
 use mcrs_minecraft_item_shape::Holds;
-use mcrs_minecraft_network::ConnectionState;
-use mcrs_minecraft_network::client::ClientConnection;
 use mcrs_minecraft_player_motion_state::PlayerState;
+use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::{VarInt, WritePacket};
 use mcrs_minecraft_protocol_field::player::PlayerAction;
 use mcrs_minecraft_protocol_serverbound::serverbound::{
     ServerboundAttack, ServerboundPlayerAction, ServerboundPunch,
 };
-use mcrs_minecraft_volume::BlockVolume;
+use mcrs_minecraft_volume::{BlockVolume, Unavailable};
 use mcrs_voxel::{BlockPos, BlockStateId};
 
 use crate::attack_counter_plugin::{self, AttackCounterPlugin};
@@ -229,7 +229,10 @@ struct ClientWorld<'a, 'w, 's> {
 
 impl BreakWorld for ClientWorld<'_, '_, '_> {
     fn is_air(&self, pos: BlockPos) -> bool {
-        self.store.block(pos).unwrap_or(AIR) == AIR
+        match self.store.block(pos) {
+            Ok(state) => state == AIR,
+            Err(Unavailable::Outside | Unavailable::Unloaded | Unavailable::Foreign) => true,
+        }
     }
 
     fn predict_break(&mut self, pos: BlockPos) -> i32 {

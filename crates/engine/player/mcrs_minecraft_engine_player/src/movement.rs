@@ -8,8 +8,8 @@ use bevy_math::DVec3;
 use mcrs_minecraft_engine_block_update::VoxelUpdateSet;
 use mcrs_minecraft_engine_bus::{GameTime, OutboundPlayerPacket, PacketPayload, to};
 use mcrs_minecraft_engine_entity::{Player, Rotation, Transform};
+use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_engine_tick::TickSet;
-use mcrs_minecraft_network::event::Received;
 use mcrs_minecraft_protocol_serverbound::serverbound::{
     ServerboundAcceptTeleportation, ServerboundMovePlayerPos, ServerboundMovePlayerPosRot,
     ServerboundMovePlayerRot, ServerboundMovePlayerStatusOnly, ServerboundMoveVehicle,
@@ -56,12 +56,13 @@ fn handle_move_pos(
     mut writer: MessageWriter<PlayerMovement>,
 ) {
     if let Some(p) = on.packet() {
-        writer.write(PlayerMovement {
-            entity: on.entity,
-            position: Some(p.position.into()),
-            look: None,
-            on_ground: Some(ClientOnGround(p.flags.on_ground())),
-        });
+        write_movement(
+            &mut writer,
+            on.entity,
+            Some(p.position.into()),
+            None,
+            Some(p.flags.on_ground()),
+        );
     }
 }
 
@@ -70,12 +71,13 @@ fn handle_move_pos_rot(
     mut writer: MessageWriter<PlayerMovement>,
 ) {
     if let Some(p) = on.packet() {
-        writer.write(PlayerMovement {
-            entity: on.entity,
-            position: Some(p.position.into()),
-            look: Some(Rotation::new(p.look.yaw, p.look.pitch)),
-            on_ground: Some(ClientOnGround(p.flags.on_ground())),
-        });
+        write_movement(
+            &mut writer,
+            on.entity,
+            Some(p.position.into()),
+            Some(Rotation::new(p.look.yaw, p.look.pitch)),
+            Some(p.flags.on_ground()),
+        );
     }
 }
 
@@ -84,12 +86,13 @@ fn handle_move_rot(
     mut writer: MessageWriter<PlayerMovement>,
 ) {
     if let Some(p) = on.packet() {
-        writer.write(PlayerMovement {
-            entity: on.entity,
-            position: None,
-            look: Some(Rotation::new(p.look.yaw, p.look.pitch)),
-            on_ground: Some(ClientOnGround(p.flags.on_ground())),
-        });
+        write_movement(
+            &mut writer,
+            on.entity,
+            None,
+            Some(Rotation::new(p.look.yaw, p.look.pitch)),
+            Some(p.flags.on_ground()),
+        );
     }
 }
 
@@ -98,12 +101,13 @@ fn handle_move_status_only(
     mut writer: MessageWriter<PlayerMovement>,
 ) {
     if let Some(p) = on.packet() {
-        writer.write(PlayerMovement {
-            entity: on.entity,
-            position: None,
-            look: None,
-            on_ground: Some(ClientOnGround(p.flags.on_ground())),
-        });
+        write_movement(
+            &mut writer,
+            on.entity,
+            None,
+            None,
+            Some(p.flags.on_ground()),
+        );
     }
 }
 
@@ -112,13 +116,23 @@ fn handle_move_vehicle(
     mut writer: MessageWriter<PlayerMovement>,
 ) {
     if on.packet().is_some() {
-        writer.write(PlayerMovement {
-            entity: on.entity,
-            position: None,
-            look: None,
-            on_ground: None,
-        });
+        write_movement(&mut writer, on.entity, None, None, None);
     }
+}
+
+fn write_movement(
+    writer: &mut MessageWriter<PlayerMovement>,
+    entity: Entity,
+    position: Option<DVec3>,
+    look: Option<Rotation>,
+    on_ground: Option<bool>,
+) {
+    writer.write(PlayerMovement {
+        entity,
+        position,
+        look,
+        on_ground: on_ground.map(ClientOnGround),
+    });
 }
 
 #[derive(Message)]
@@ -474,7 +488,7 @@ mod tests {
     #[test]
     fn the_on_ground_flag_follows_each_move_packet_of_the_player_and_no_vehicle_move() {
         use mcrs_minecraft_protocol::Encode;
-        use mcrs_minecraft_protocol::packets::table::Row;
+        use mcrs_minecraft_protocol::table::Row;
         use mcrs_minecraft_protocol_serverbound::MoveFlags;
 
         fn flag_after<P: Row + Encode>(world: &mut World, player: Entity, packet: &P) -> bool {

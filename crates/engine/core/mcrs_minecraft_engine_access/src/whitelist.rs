@@ -1,6 +1,6 @@
 use crate::json_list::{parse_json_list, read_json_list};
 use bevy_ecs::prelude::{Event, Resource};
-use mcrs_minecraft_network::client::offline_player_uuid;
+use mcrs_minecraft_profile::offline_player_uuid;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -82,7 +82,7 @@ impl Whitelist {
     }
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let entries: Vec<_> = self.entries.values().collect();
-        mcrs_minecraft_save::write_atomic(path, serde_json::to_string_pretty(&entries)?.as_bytes())
+        mcrs_atomic_file::write_atomic(path, serde_json::to_string_pretty(&entries)?.as_bytes())
     }
 
     pub fn remove(&mut self, id: &Uuid) -> Option<WhitelistEntry> {

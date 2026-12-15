@@ -1,8 +1,8 @@
 use glam::IVec3;
 use mcrs_minecraft_block_entity::{ContainerData, GeneratedBlockEntity};
-use mcrs_minecraft_block_predicate::predicate::HeightmapName;
 use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_core::Direction;
+use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_resource::ResourceKey;
 use mcrs_minecraft_worldgen_feature::compile::{BlockResolver, FeatureCompileError};
@@ -13,6 +13,18 @@ use mcrs_minecraft_worldgen_template_place::{GeneratedEntity, block_mask, reorie
 use mcrs_voxel::{BlockPos, BoundingBox};
 
 use mcrs_minecraft_block_key::block_keys::Block;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AirPolicy {
+    Place,
+    Skip,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Containment {
+    Free,
+    Inside,
+}
 
 #[derive(Clone, Debug)]
 pub struct ChestStates {
@@ -86,7 +98,7 @@ impl<W: WorldGenVolume> PieceCanvas<'_, W> {
         }
     }
 
-    pub fn get(&self, x: i32, y: i32, z: i32) -> VoxelId {
+    pub fn get(&mut self, x: i32, y: i32, z: i32) -> VoxelId {
         let pos = self.world_pos(x, y, z);
         if self.clip.is_inside(pos) {
             self.volume.get(pos)
@@ -95,7 +107,7 @@ impl<W: WorldGenVolume> PieceCanvas<'_, W> {
         }
     }
 
-    pub(crate) fn is_air(&self, x: i32, y: i32, z: i32) -> bool {
+    pub(crate) fn is_air(&mut self, x: i32, y: i32, z: i32) -> bool {
         let state = self.get(x, y, z);
         self.volume.world().air_states.contains(state.0 as usize)
     }
@@ -106,27 +118,66 @@ impl<W: WorldGenVolume> PieceCanvas<'_, W> {
         max: [i32; 3],
         edge: &Oriented,
         fill: &Oriented,
-        skip_air: bool,
+        air: AirPolicy,
     ) {
-        self.generate_selected_box(
-            min,
-            max,
-            skip_air,
-            |on_face| {
-                if on_face { edge } else { fill }
-            },
-        );
+        let [x0, y0, z0] = min;
+        let [x1, y1, z1] = max;
+        let Some(([cx0, cy0, cz0], [cx1, cy1, cz1])) = self.clipped_box(min, max) else {
+            return;
+        };
+        for y in cy0..=cy1 {
+            for x in cx0..=cx1 {
+                for z in cz0..=cz1 {
+                    if air == AirPolicy::Skip && self.is_air(x, y, z) {
+                        continue;
+                    }
+                    let on_face = y == y0 || y == y1 || x == x0 || x == x1 || z == z0 || z == z1;
+                    self.place(if on_face { edge } else { fill }, x, y, z);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn clipped_box(&self, min: [i32; 3], max: [i32; 3]) -> Option<([i32; 3], [i32; 3])> {
+        let origin = *self.world_pos(0, 0, 0);
+        let (clip_min, clip_max) = (*self.clip.min, *self.clip.max);
+        let (mut low, mut high) = (min, max);
+        for ((low, high), step) in
+            low.iter_mut()
+                .zip(high.iter_mut())
+                .zip([IVec3::X, IVec3::Y, IVec3::Z])
+        {
+            let delta = *self.world_pos(step.x, step.y, step.z) - origin;
+            let (from, sign, clip_low, clip_high) = if delta.x != 0 {
+                (origin.x, delta.x, clip_min.x, clip_max.x)
+            } else if delta.y != 0 {
+                (origin.y, delta.y, clip_min.y, clip_max.y)
+            } else {
+                (origin.z, delta.z, clip_min.z, clip_max.z)
+            };
+            let (first, last) = if sign > 0 {
+                (clip_low - from, clip_high - from)
+            } else {
+                (from - clip_high, from - clip_low)
+            };
+            *low = (*low).max(first);
+            *high = (*high).min(last);
+        }
+        low.iter()
+            .zip(&high)
+            .all(|(low, high)| low <= high)
+            .then_some((low, high))
     }
 
     pub fn solid(&mut self, state: &Oriented, min: [i32; 3], max: [i32; 3]) {
-        self.generate_box(min, max, state, state, false);
+        self.generate_box(min, max, state, state, AirPolicy::Place);
     }
 
     pub fn generate_selected_box<'s>(
         &mut self,
         min: [i32; 3],
         max: [i32; 3],
-        skip_air: bool,
+        air: AirPolicy,
         mut select: impl FnMut(bool) -> &'s Oriented,
     ) {
         let [x0, y0, z0] = min;
@@ -134,7 +185,7 @@ impl<W: WorldGenVolume> PieceCanvas<'_, W> {
         for y in y0..=y1 {
             for x in x0..=x1 {
                 for z in z0..=z1 {
-                    if skip_air && self.is_air(x, y, z) {
+                    if air == AirPolicy::Skip && self.is_air(x, y, z) {
                         continue;
                     }
                     let edge = y == y0 || y == y1 || x == x0 || x == x1 || z == z0 || z == z1;
@@ -159,8 +210,8 @@ impl<W: WorldGenVolume> PieceCanvas<'_, W> {
         max: [i32; 3],
         edge: &Oriented,
         fill: &Oriented,
-        skip_air: bool,
-        has_to_be_inside: bool,
+        air: AirPolicy,
+        containment: Containment,
     ) {
         let [x0, y0, z0] = min;
         let [x1, y1, z1] = max;
@@ -168,8 +219,8 @@ impl<W: WorldGenVolume> PieceCanvas<'_, W> {
             for x in x0..=x1 {
                 for z in z0..=z1 {
                     if rng.next_f32() > probability
-                        || (skip_air && self.is_air(x, y, z))
-                        || (has_to_be_inside && !self.is_interior(x, y, z))
+                        || (air == AirPolicy::Skip && self.is_air(x, y, z))
+                        || (containment == Containment::Inside && !self.is_interior(x, y, z))
                     {
                         continue;
                     }
@@ -199,7 +250,7 @@ impl<W: WorldGenVolume> PieceCanvas<'_, W> {
         min: [i32; 3],
         max: [i32; 3],
         fill: &Oriented,
-        skip_air: bool,
+        air: AirPolicy,
     ) {
         let [x0, y0, z0] = min;
         let [x1, y1, z1] = max;
@@ -208,13 +259,16 @@ impl<W: WorldGenVolume> PieceCanvas<'_, W> {
         let diag_z = (z1 - z0 + 1) as f32;
         let centre_x = x0 as f32 + diag_x / 2.0;
         let centre_z = z0 as f32 + diag_z / 2.0;
-        for y in y0..=y1 {
+        let Some(([cx0, cy0, cz0], [cx1, cy1, cz1])) = self.clipped_box(min, max) else {
+            return;
+        };
+        for y in cy0..=cy1 {
             let dy = (y - y0) as f32 / diag_y;
-            for x in x0..=x1 {
+            for x in cx0..=cx1 {
                 let dx = (x as f32 - centre_x) / (diag_x * 0.5);
-                for z in z0..=z1 {
+                for z in cz0..=cz1 {
                     let dz = (z as f32 - centre_z) / (diag_z * 0.5);
-                    if skip_air && self.is_air(x, y, z) {
+                    if air == AirPolicy::Skip && self.is_air(x, y, z) {
                         continue;
                     }
                     if dx * dx + dy * dy + dz * dz <= 1.05 {
@@ -244,7 +298,7 @@ impl<W: WorldGenVolume> PieceCanvas<'_, W> {
         }
     }
 
-    pub fn is_interior(&self, x: i32, y: i32, z: i32) -> bool {
+    pub fn is_interior(&mut self, x: i32, y: i32, z: i32) -> bool {
         let pos = self.world_pos(x, y + 1, z);
         self.clip.is_inside(pos)
             && pos.y
@@ -353,14 +407,14 @@ mod tests {
         let mut spawns = Vec::new();
         let brick = Oriented([BRICK; 4]);
         let mut east = canvas(&mut region, &mut spawns, Orientation::East);
-        east.generate_box([0, 0, 0], [3, 0, 3], &brick, &brick, false);
+        east.generate_box([0, 0, 0], [3, 0, 3], &brick, &brick, AirPolicy::Place);
         let writes = region.writes.len();
         assert_eq!(
             writes, 16,
             "the east box lands in x 8..=11, inside the clip"
         );
         let mut north = canvas(&mut region, &mut spawns, Orientation::North);
-        north.generate_box([10, 0, 0], [13, 0, 3], &brick, &brick, false);
+        north.generate_box([10, 0, 0], [13, 0, 3], &brick, &brick, AirPolicy::Place);
         assert_eq!(region.writes.len(), writes, "x 18..=21 is past the clip");
     }
 
@@ -385,7 +439,7 @@ mod tests {
             "y 11 is above the height of 10"
         );
         assert!(canvas.is_interior(0, -3, 0));
-        canvas.upper_half_sphere([0, 0, 0], [4, 4, 4], &brick, false);
+        canvas.upper_half_sphere([0, 0, 0], [4, 4, 4], &brick, AirPolicy::Place);
         assert_eq!(region.writes.len(), 76);
     }
 
@@ -404,8 +458,8 @@ mod tests {
             [2, 1, 2],
             &brick,
             &brick,
-            false,
-            true,
+            AirPolicy::Place,
+            Containment::Inside,
         );
         for _ in 0..18 {
             replay.next_f32();

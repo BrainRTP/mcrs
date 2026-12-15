@@ -1,3 +1,4 @@
+use bevy::ecs::system::{StaticSystemParam, SystemParam, SystemParamItem};
 use bevy::prelude::*;
 use mcrs_minecraft_engine_inventory_menu::{MenuParts, MenuTitle, Menus};
 use mcrs_minecraft_engine_slots::{SlotChanged, Slots};
@@ -47,6 +48,46 @@ pub fn slot_view_changed() -> impl SystemCondition<()> {
         .or_else(ItemIcons::changed())
 }
 
-pub fn changed_or_removed<C: Component>() -> impl SystemCondition<()> {
-    any_match_filter::<Changed<C>>.or_else(any_component_removed::<C>)
+#[derive(SystemParam)]
+pub struct Redrawn<'w, 's, C: Component> {
+    changed: Query<'w, 's, (), Changed<C>>,
+    removed: RemovedComponents<'w, 's, C>,
+}
+
+impl<C: Component> Redrawn<'_, '_, C> {
+    fn any(&mut self) -> bool {
+        !self.changed.is_empty() || !self.removed.is_empty()
+    }
+}
+
+pub trait RedrawInputs {
+    type Param: SystemParam + 'static;
+
+    fn any(param: &mut SystemParamItem<Self::Param>) -> bool;
+}
+
+macro_rules! redraw_inputs {
+    ($($ty:ident $index:tt),+) => {
+        impl<$($ty: Component),+> RedrawInputs for ($($ty,)+) {
+            type Param = ($(Redrawn<'static, 'static, $ty>,)+);
+
+            fn any(param: &mut SystemParamItem<Self::Param>) -> bool {
+                false $(|| param.$index.any())+
+            }
+        }
+    };
+}
+
+redraw_inputs!(A 0);
+redraw_inputs!(A 0, B 1);
+redraw_inputs!(A 0, B 1, C 2);
+redraw_inputs!(A 0, B 1, C 2, D 3);
+redraw_inputs!(A 0, B 1, C 2, D 3, E 4);
+redraw_inputs!(A 0, B 1, C 2, D 3, E 4, F 5);
+redraw_inputs!(A 0, B 1, C 2, D 3, E 4, F 5, G 6);
+redraw_inputs!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
+
+#[cfg_attr(mcrs_lint, mcrs::event_condition)]
+pub fn redraws_on<Inputs: RedrawInputs>(mut param: StaticSystemParam<Inputs::Param>) -> bool {
+    Inputs::any(&mut param)
 }

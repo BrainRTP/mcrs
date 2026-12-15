@@ -1,14 +1,14 @@
 use bevy::prelude::*;
 use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
+use mcrs_minecraft_client_connection::{ClientConnection, ClientNetworkSystems};
 use mcrs_minecraft_engine_entity::{Rotation, Transform as PhysicsTransform, Velocity};
 use mcrs_minecraft_entity::SPRINT_MODIFIER;
 use mcrs_minecraft_entity_attribute::{
     AttributeInstances, InstanceChange, InstanceEdit, InstanceModifier,
 };
 use mcrs_minecraft_motion_state::Orientation;
-use mcrs_minecraft_network::ConnectionState;
-use mcrs_minecraft_network::client::{ClientConnection, ClientNetworkSystems};
 use mcrs_minecraft_player_motion_state::{PlayerState, Relative, Teleport, apply_teleport};
+use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::{VarInt, WritePacket};
 use mcrs_minecraft_protocol_clientbound::clientbound::{ClientboundLogin, ClientboundRespawn};
 use mcrs_minecraft_protocol_serverbound::MoveFlags;
@@ -226,11 +226,15 @@ fn give_sprint_modifier(
         } else {
             InstanceEdit::Remove(SPRINT_MODIFIER.id.to_buf())
         };
-        let change = instances
+        match instances
             .bypass_change_detection()
-            .apply(Attribute::MovementSpeed, &edit);
-        if change == InstanceChange::Changed {
-            instances.set_changed();
+            .apply(Attribute::MovementSpeed, &edit)
+        {
+            Ok(InstanceChange::Changed) => instances.set_changed(),
+            Ok(_) => {}
+            Err(error) => {
+                warn!(%error, "a sprint modifier edit failed and the instance is unchanged");
+            }
         }
     }
 }

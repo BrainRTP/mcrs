@@ -3,11 +3,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use mcrs_minecraft_block::definition::BlockDefinitions;
 use mcrs_minecraft_item::definition::FORMAT_VERSION;
-use mcrs_minecraft_item::definition::schema::ItemDefinitionFile;
 use mcrs_minecraft_item::{ItemDefinitions, ItemEntry, ItemTableError};
 use mcrs_minecraft_item_key::item_keys::Item;
 use mcrs_minecraft_item_stack::SavedError;
 use mcrs_minecraft_item_stack_saved::read_saved_template;
+use mcrs_minecraft_item_table::ItemDefinitionFile;
 use mcrs_minecraft_item_table::ItemTable;
 use mcrs_minecraft_registries::{Registries, Resolver};
 use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocationBuf};
@@ -88,9 +88,12 @@ pub fn from_files(
         paths.push(path);
     }
     ItemDefinitions::from_entries(&items, entries).map_err(|error| match error {
-        ItemTableError::Duplicate(duplicate) => ItemCorpusError::DuplicateIdentifier {
-            item: duplicate.identifier.as_str().to_owned(),
-            file: paths.swap_remove(duplicate.second),
+        ItemTableError::Duplicate(duplicate) => match paths.get(duplicate.second) {
+            Some(file) => ItemCorpusError::DuplicateIdentifier {
+                item: duplicate.identifier.as_str().to_owned(),
+                file: file.clone(),
+            },
+            None => ItemCorpusError::Table(ItemTableError::Duplicate(duplicate)),
         },
         other => ItemCorpusError::Table(other),
     })

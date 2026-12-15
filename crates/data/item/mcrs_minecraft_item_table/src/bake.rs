@@ -12,11 +12,16 @@ use mcrs_minecraft_resource::ResourceLocation;
 use mcrs_minecraft_resource::ResourceLocationBuf;
 
 use crate::BakeError;
-use crate::DefinitionFile;
 use crate::ItemTable;
-use crate::item_definition::DefinedItem;
 use crate::item_definition::ItemDefinition;
+use crate::item_definition::ItemDefinitionFile;
 use crate::item_names::ItemNames;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DefinitionFile<'file> {
+    pub name: &'file str,
+    pub bytes: &'file [u8],
+}
 
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -73,10 +78,10 @@ pub fn bake<'file, L: NameLookup>(
 
 fn read_items<'file>(
     files: impl IntoIterator<Item = DefinitionFile<'file>>,
-) -> Result<Vec<DefinedItem>, BakeError> {
-    let mut by_id: Vec<Option<DefinedItem>> = Vec::new();
+) -> Result<Vec<ItemDefinition>, BakeError> {
+    let mut by_id: Vec<Option<ItemDefinition>> = Vec::new();
     for file in files {
-        let definition: ItemDefinition =
+        let definition: ItemDefinitionFile =
             serde_json::from_slice(file.bytes).map_err(|error| BakeError::Layout {
                 file: file.name.to_owned(),
                 line: error.line(),
@@ -99,7 +104,7 @@ fn read_items<'file>(
         }
         *slot = Some(item);
     }
-    let mut items: Vec<DefinedItem> = Vec::with_capacity(by_id.len());
+    let mut items: Vec<ItemDefinition> = Vec::with_capacity(by_id.len());
     for (id, item) in (0..=u16::MAX).zip(by_id) {
         items.push(item.ok_or(BakeError::MissingId(id))?);
     }

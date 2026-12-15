@@ -1,8 +1,6 @@
-use mcrs_minecraft_block_predicate::predicate::HeightmapName;
+use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_registries::{Named, dispatch};
 use serde::{Deserialize, Serialize};
-
-pub use mcrs_minecraft_biome::DecorationStep;
 
 use mcrs_minecraft_block_predicate::predicate::BlockPredicate;
 use mcrs_minecraft_block_predicate::provider::UnitFloat;
@@ -116,7 +114,10 @@ impl<P> PlacementModifier<P> {
         let (min, max) = domain.into_inner();
         match self {
             InSquare {} | CountOnEveryLayer { .. } => min..=max + 15,
-            Cuboid { xz_size, .. } => min..=max + xz_size.bounds().1 - 1,
+            Cuboid { xz_size, .. } => {
+                let (_, upper) = xz_size.bounds();
+                min..=max + upper - 1
+            }
             Offset { x, z, .. } => {
                 let (x, z) = (x.bounds(), z.bounds());
                 min + x.0.min(z.0)..=max + x.1.max(z.1)

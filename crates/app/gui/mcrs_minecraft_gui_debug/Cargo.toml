@@ -12,6 +12,7 @@ doctest = false
 workspace = true
 
 [dependencies]
+mcrs_minecraft_client_connection.workspace = true
 mcrs_minecraft_client_session.workspace = true
 mcrs_minecraft_client_column_cache.workspace = true
 mcrs_minecraft_core = { workspace = true, features = ["bevy"] }
@@ -33,6 +34,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "default_font",
 ] }
 mcrs_minecraft_engine_entity.workspace = true
+mcrs_minecraft_protocol.workspace = true
 
 [dev-dependencies]
 mcrs_minecraft_dimension_key.workspace = true

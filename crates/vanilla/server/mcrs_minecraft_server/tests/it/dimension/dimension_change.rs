@@ -2,7 +2,6 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::message::Messages;
 use bevy_math::DVec3;
 use mcrs_engine_link::Placement;
-use mcrs_minecraft_chat_server::ChatPlugin;
 use mcrs_minecraft_core::Look;
 use mcrs_minecraft_engine_bus::{OutboundPlayerPacket, PacketPayload, PacketTarget, to};
 use mcrs_minecraft_engine_dimension::AddDimensionPlugins;
@@ -12,7 +11,7 @@ use mcrs_minecraft_engine_server::take_dim_outputs;
 use mcrs_minecraft_engine_session::{Place, SessionPlacement};
 use mcrs_minecraft_engine_shared::{GameProfile, PlayerFlying};
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
-use mcrs_minecraft_protocol::setting::ChatMode;
+use mcrs_minecraft_protocol::client_information::ChatMode;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{Decode, Packet, VarInt};
 use mcrs_minecraft_protocol_clientbound::clientbound::{
@@ -26,9 +25,11 @@ use mcrs_minecraft_protocol_serverbound::serverbound::{
 use mcrs_minecraft_replication_codec::LIST_INTERVAL_TICKS;
 use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocationBuf};
 use mcrs_minecraft_text::TextContent;
+use mcrs_minecraft_vanilla_chat::ChatPlugin;
 
-use crate::command::chat::{client_information, line};
+use crate::command::chat::line;
 use crate::host_app::{self, PlayServer};
+use crate::support::client_information;
 
 fn player_in(server: &mut PlayServer, dim: Entity, anchor: Entity) -> Option<(Entity, Transform)> {
     let player = server.player_in(dim, anchor)?;
@@ -518,7 +519,7 @@ fn the_chunk_cache_view_is_told_once_after_the_login_and_once_after_a_respawn() 
 #[test]
 fn the_chat_mode_a_player_chose_holds_after_a_dimension_change() {
     let (mut server, anchor, overworld, _, _) = walker_and_its_join();
-    server.queue(anchor, &client_information(ChatMode::Hidden));
+    server.queue(anchor, &client_information(2, ChatMode::Hidden));
     server.ticks_all(2);
     request_the_end(&mut server, overworld, anchor);
     server.ticks_all(3);

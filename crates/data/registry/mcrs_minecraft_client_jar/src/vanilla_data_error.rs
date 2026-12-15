@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use crate::JarError;
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum VanillaDataError {
@@ -12,13 +14,11 @@ pub enum VanillaDataError {
     #[error("no launcher has installed the client jar of {id}")]
     NotInstalled { id: &'static str },
     #[error("the client jar is not a readable zip: {0}")]
-    MalformedJar(String),
+    MalformedJar(JarError),
     #[error("the client jar holds no version.json")]
     NoVersionFile,
     #[error("the client jar entry {name} is not a plain relative path")]
     UnsafeEntry { name: String },
-    #[error("a download worker thread did not start: {0}")]
-    Worker(std::io::Error),
     #[error("{}: {source}", path.display())]
     Io {
         path: PathBuf,

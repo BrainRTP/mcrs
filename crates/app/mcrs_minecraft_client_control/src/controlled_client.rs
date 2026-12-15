@@ -31,14 +31,18 @@ use mcrs_minecraft_entity_attribute::AttributeInstances;
 use mcrs_minecraft_entity_visual::{ClientEntity, Motion};
 use mcrs_minecraft_game_mode::PlayerGameMode;
 use mcrs_minecraft_gui_screen::ScreenStack;
-use mcrs_minecraft_network::ConnectionState;
+use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_volume::BlockVolume;
 use mcrs_voxel::BlockPos;
 use mcrs_voxel::ColumnPos;
 
-use crate::gui_scale::GuiScale;
-use crate::meshed::Meshed;
 use crate::reply;
+
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuiScale(pub u32);
+
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Meshed(pub bool);
 
 pub(crate) const TERRAIN_RADIUS: i32 = 2;
 

@@ -1,20 +1,12 @@
+use crate::entry_layout::EntryLayout;
+use crate::grid::{Grid, SLOT_PITCH};
+use crate::inventory_entries::INVENTORY_ENTRIES;
+use crate::{BackgroundPart, MenuLabels, TextureRect, TitlePosition};
 use mcrs_minecraft_container_click::Clicked;
-use mcrs_minecraft_gui_geometry::GuiPoint;
-use mcrs_minecraft_gui_geometry::GuiRect;
+use mcrs_minecraft_gui_geometry::{GuiPoint, GuiRect};
 use mcrs_minecraft_inventory_menu::MenuLayout;
 use mcrs_minecraft_menu_key::menu_keys::MenuType;
-use mcrs_minecraft_resource::ResourceLocation;
-use mcrs_minecraft_resource::rl;
-
-use crate::BackgroundPart;
-use crate::EntryCorner;
-use crate::MenuLabels;
-use crate::TextureRect;
-use crate::TitlePosition;
-use crate::entry_layout::EntryLayout;
-use crate::grid::Grid;
-use crate::grid::SLOT_PITCH;
-use crate::inventory_entries::INVENTORY_ENTRIES;
+use mcrs_minecraft_resource::{ResourceLocation, rl};
 
 const ENTRY_SIZE: i32 = 16;
 const WINDOW_WIDTH: i32 = 176;
@@ -104,8 +96,8 @@ impl MenuGeometry {
     #[must_use]
     pub const fn window(&self, screen_width: i32, screen_height: i32) -> GuiPoint {
         GuiPoint::new(
-            screen_width.saturating_sub(self.width).div_euclid(2),
-            screen_height.saturating_sub(self.height).div_euclid(2),
+            screen_width.saturating_sub(self.width) >> 1,
+            screen_height.saturating_sub(self.height) >> 1,
         )
     }
 
@@ -214,4 +206,10 @@ const fn whole_texture(texture: ResourceLocation<'static>, height: i32) -> Backg
         TextureRect::new(0, 0, WINDOW_WIDTH, height),
         GuiPoint::new(0, 0),
     )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct EntryCorner {
+    pub index: u16,
+    pub corner: GuiPoint,
 }

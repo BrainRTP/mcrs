@@ -10,18 +10,19 @@ use bevy_ecs::schedule::SystemSet;
 use bevy_ecs::system::{Local, Query, Res, ResMut};
 use bevy_math::{DVec3, IVec3};
 use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
-use mcrs_minecraft_block::definition::schema::PropertyValue;
+use mcrs_minecraft_block::block_schema::PropertyValue;
 use mcrs_minecraft_block::definition::{BlockDefinitions, BlockStateFlags, Blocks, FluidState};
 use mcrs_minecraft_block_break::{Dig, Finish};
 use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_block_key::fluid_keys::Fluid;
 use mcrs_minecraft_core::{BlockStateNumber, Direction};
-use mcrs_minecraft_engine_block_update::{BlockBroken, BlockSetRequest, remove_block};
+use mcrs_minecraft_engine_block_update::{BlockBroken, BlockSetRequest};
 use mcrs_minecraft_engine_bus::{
     BlockActionAck, ColumnChange, OutboundPlayerPacket, PacketPayload, to,
 };
 use mcrs_minecraft_engine_dimension::InDimension;
 use mcrs_minecraft_engine_entity::Transform;
+use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_engine_player_state::ClientOnGround;
 use mcrs_minecraft_engine_player_state::PlayerBody;
 use mcrs_minecraft_engine_player_state::UnloadedClient;
@@ -31,7 +32,6 @@ use mcrs_minecraft_engine_session::{Owner, PlayerSession};
 use mcrs_minecraft_entity_attribute::AttributeInstances;
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
-use mcrs_minecraft_network::event::Received;
 use mcrs_minecraft_pose::Dimensions;
 use mcrs_minecraft_protocol::VarInt;
 use mcrs_minecraft_protocol_clientbound::clientbound::{
@@ -161,7 +161,8 @@ fn remove_cracks(
     changes.write(destruction(breaker, pos, DESTRUCTION_NONE));
 }
 
-fn block_state(pos: BlockPos, state: BlockStateId) -> PacketPayload {
+#[must_use]
+pub fn block_state(pos: BlockPos, state: BlockStateId) -> PacketPayload {
     PacketPayload::BlockUpdate(ClientboundBlockUpdate {
         block_pos: pos,
         block_state_id: BlockStateNumber(state.number()),
@@ -285,10 +286,7 @@ pub(crate) fn break_block(
     for (pos, state) in changed {
         if let Some(new_state) = state_after_break(definitions, state) {
             new_states.push((pos, new_state));
-            blocks.write(BlockSetRequest {
-                new_state,
-                ..remove_block(hit.dimension, pos)
-            });
+            blocks.write(BlockSetRequest::set(hit.dimension, pos, new_state));
         }
     }
     new_states
@@ -392,7 +390,10 @@ pub(crate) fn break_blocks(
         let (old_state, inside) = match block_at(pos) {
             Ok(state) => (state, true),
             Err(Unavailable::Outside) => (void_air, false),
-            Err(_) => continue,
+            Err(error @ (Unavailable::Unloaded | Unavailable::Foreign)) => {
+                tracing::debug!(?pos, "dig request on an unavailable block: {error}");
+                continue;
+            }
         };
         match mode.0 {
             GameMode::Creative => {}

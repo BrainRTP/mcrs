@@ -5,7 +5,7 @@ use mcrs_minecraft_entity_library::{
     CULL_VALID, Capacities, CullRecord, EntityLibrary, EntityPack, StateRecord, TextureImage,
     TickRecord, f16_up,
 };
-use mcrs_minecraft_entity_view::{EntityViews, SlotArena};
+use mcrs_minecraft_entity_view::{EntityViews, Freshness, SlotArena};
 use wgpu::CommandEncoderDescriptor;
 use wgpu::SamplerDescriptor;
 use wgpu::TextureViewDescriptor;
@@ -26,7 +26,7 @@ fn figure_view_player_draws_with_figure_face_factor_in_scissor() {
     let pack = support::pack();
     let steve = TextureImage {
         identifier: "minecraft:entity/player/wide/steve".into(),
-        width: SIDE,
+        width: std::num::NonZero::new(SIDE).unwrap(),
         height: SIDE,
         rgba: SKIN.repeat((SIDE * SIDE) as usize),
     };
@@ -171,7 +171,7 @@ fn player_arena(pack: &EntityPack, library: &EntityLibrary) -> SlotArena {
             ..StateRecord::default()
         },
     );
-    arena.write_tick(slot, TICK, TickRecord::default(), true);
+    arena.write_tick(slot, TICK, TickRecord::default(), Freshness::Fresh);
     arena.write_cull(
         slot,
         CullRecord {

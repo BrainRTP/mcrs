@@ -1,3 +1,5 @@
+use std::num::NonZero;
+
 use bevy::prelude::*;
 use bevy::render::render_resource::*;
 use bevy::render::renderer::RenderDevice;
@@ -8,18 +10,73 @@ use wgpu::ComputePassTimestampWrites;
 use crate::arenas::Arenas;
 use crate::binds::Bindings;
 use crate::budget::{Budget, VISIBLE_BYTES};
-use crate::cull_bindings::cull as cull_bindings;
+use crate::cull_bindings::{CullOrderedEntries, CullQuadEntries};
 use crate::draw_mask::DrawMask;
 use crate::draws::{DrawList, PARAMS_STRIDE};
 use crate::layer::LayerGroup;
-use crate::stats::{DISPATCH_BYTES, DISPATCHES, args_reset, dispatch_offset};
+use mcrs_minecraft_mesh_format::DrawKind;
 use mcrs_minecraft_render_deferred::Hiz;
 use mcrs_minecraft_render_frame::{PassSlot, PassTimestamps};
-use mcrs_minecraft_render_layout::DrawArgRow;
+use mcrs_minecraft_render_layout::{DrawArgRow, DrawArgs};
 
 use mcrs_minecraft_render_sprites::{HEADROOM, Words};
 
 const VISIBLE_STEP: usize = 1 << 20;
+
+fn quad_list() -> DrawArgs {
+    DrawArgs {
+        instance_count: 1,
+        ..default()
+    }
+}
+
+pub fn args_reset() -> Vec<DrawArgs> {
+    let dispatch = DrawArgs {
+        vertex_count: 0,
+        instance_count: 1,
+        first_vertex: 1,
+        first_instance: 0,
+    };
+    let mut rows = vec![DrawArgs::default(); DrawArgRow::TOTAL_SLOTS];
+    for row in [DrawArgRow::FirstPassDraws, DrawArgRow::SecondPassDraws] {
+        let first = row.first_slot();
+        if let Some(draws) = rows.get_mut(first..first + DrawKind::COUNT) {
+            draws.fill(quad_list());
+        }
+    }
+    for row in [
+        DrawArgRow::FirstPassQuadDispatch,
+        DrawArgRow::SecondPassQuadDispatch,
+        DrawArgRow::CandidateDispatch,
+    ] {
+        let first = row.first_slot();
+        if let Some(dispatches) = rows.get_mut(first..first + DrawKind::COUNT) {
+            dispatches.fill(dispatch);
+        }
+    }
+    rows
+}
+
+const _: () = {
+    assert!(
+        DrawArgRow::FirstPassQuadDispatch.index() + 1 == DrawArgRow::SecondPassQuadDispatch.index()
+    );
+    assert!(
+        DrawArgRow::SecondPassQuadDispatch.index() + 1 == DrawArgRow::CandidateDispatch.index()
+    );
+};
+
+const DISPATCHES: u64 = DrawArgRow::FirstPassQuadDispatch.first_offset_bytes();
+const DISPATCH_BYTES: u64 = DrawArgRow::byte_len(3);
+
+const fn dispatch_offset(row: DrawArgRow, draw: DrawKind) -> Option<u64> {
+    match row {
+        DrawArgRow::FirstPassQuadDispatch
+        | DrawArgRow::SecondPassQuadDispatch
+        | DrawArgRow::CandidateDispatch => row.offset_bytes(draw).checked_sub(DISPATCHES),
+        _ => None,
+    }
+}
 
 pub const MODEL_DEPTH_BIAS: DepthBiasState = DepthBiasState {
     constant: 2,
@@ -30,13 +87,14 @@ pub const MODEL_DEPTH_BIAS: DepthBiasState = DepthBiasState {
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TerrainCullSystems;
 
-pub(crate) const CULL_THREADS: u32 = 32;
-pub(crate) const GROUP_THREADS: u32 = 256;
+pub(crate) const CULL_THREADS: NonZero<u32> = NonZero::new(32).unwrap();
+pub(crate) const GROUP_THREADS: NonZero<u32> = NonZero::new(256).unwrap();
 const GROUPS_PER_STEP: u32 = 2;
 const PYRAMID_GROUP: u32 = 2;
 
 const _: () = assert!(
-    mcrs_minecraft_mesh_format::pack::GROUP_QUADS <= CULL_THREADS as usize && CULL_THREADS <= 32
+    mcrs_minecraft_mesh_format::pack::GROUP_QUADS <= CULL_THREADS.get() as usize
+        && CULL_THREADS.get() <= 32
 );
 
 struct Pipelines {
@@ -87,7 +145,8 @@ pub(crate) struct Cull {
 }
 
 fn batch_bytes(groups: usize) -> u64 {
-    (groups.div_ceil(CULL_THREADS as usize) * 4) as u64
+    const THREADS: usize = CULL_THREADS.get() as usize;
+    ((groups / THREADS + usize::from(!groups.is_multiple_of(THREADS))) * 4) as u64
 }
 
 fn candidate_bytes(groups: usize) -> u64 {
@@ -132,11 +191,14 @@ impl Pipelines {
         ];
         let quad = vec![view_layout.clone(), layouts.quad.clone(), pyramid];
         let mut shader_defs = vec![
-            ShaderDefVal::UInt("CULL_THREADS".into(), CULL_THREADS),
-            ShaderDefVal::UInt("GROUP_THREADS".into(), GROUP_THREADS),
+            ShaderDefVal::UInt("CULL_THREADS".into(), CULL_THREADS.get()),
+            ShaderDefVal::UInt("GROUP_THREADS".into(), GROUP_THREADS.get()),
             ShaderDefVal::UInt("GROUPS_PER_STEP".into(), GROUPS_PER_STEP),
             ShaderDefVal::UInt("SECTION_SLOTS".into(), section_slots as u32),
-            ShaderDefVal::UInt("CAVE_WORDS".into(), section_slots.div_ceil(32) as u32),
+            ShaderDefVal::UInt(
+                "CAVE_WORDS".into(),
+                (section_slots / 32 + usize::from(!section_slots.is_multiple_of(32))) as u32,
+            ),
             ShaderDefVal::UInt(
                 "MAX_WORKGROUPS".into(),
                 device.limits().max_compute_workgroups_per_dimension,
@@ -186,7 +248,7 @@ impl Binds {
             ordered: device.create_bind_group(
                 "terrain cull",
                 &cache.get_bind_group_layout(&layouts.ordered),
-                &cull_bindings::ordered_entries(cull_bindings::OrderedEntries {
+                &CullOrderedEntries {
                     groups: &arenas.groups,
                     visible: &lists.visible,
                     args: &lists.args,
@@ -194,12 +256,13 @@ impl Binds {
                     sections: &arenas.sections,
                     batches: &lists.batches,
                     candidates: &lists.candidates,
-                }),
+                }
+                .entries(),
             ),
             quad: device.create_bind_group(
                 "terrain quad cull",
                 &cache.get_bind_group_layout(&layouts.quad),
-                &cull_bindings::quad_entries(cull_bindings::QuadEntries {
+                &CullQuadEntries {
                     groups: &arenas.groups,
                     visible: &lists.visible,
                     args: &lists.args,
@@ -208,7 +271,8 @@ impl Binds {
                     candidates: &lists.candidates,
                     quad_words: &arenas.quads,
                     model_words: &arenas.vertices,
-                }),
+                }
+                .entries(),
             ),
         }
     }
@@ -232,7 +296,13 @@ impl Cull {
             candidates: storage("terrain cull candidates", candidate_bytes(budget.groups)),
             cave: device.create_buffer_with_data(&BufferInitDescriptor {
                 label: Some("terrain cave visibility"),
-                contents: bytemuck::cast_slice(&vec![u32::MAX; 2 * budget.sections.div_ceil(32)]),
+                contents: bytemuck::cast_slice(&vec![
+                    u32::MAX;
+                    2 * (budget.sections / 32
+                        + usize::from(
+                            !budget.sections.is_multiple_of(32)
+                        ))
+                ]),
                 usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             }),
             args: device.create_buffer_with_data(&BufferInitDescriptor {
@@ -245,8 +315,8 @@ impl Cull {
             }),
         };
         let layouts = Layouts {
-            ordered: cull_bindings::ordered_layout(),
-            quad: cull_bindings::quad_layout(),
+            ordered: CullOrderedEntries::layout(),
+            quad: CullQuadEntries::layout(),
         };
         let limits = device.limits();
         Self {
@@ -272,8 +342,8 @@ impl Cull {
                 mapped_at_creation: false,
             }),
             layouts,
-            cull_grid: cull_grid(&limits, CULL_THREADS),
-            group_grid: cull_grid(&limits, GROUP_THREADS),
+            cull_grid: cull_grid(&limits, CULL_THREADS.get()),
+            group_grid: cull_grid(&limits, GROUP_THREADS.get()),
         }
     }
 
@@ -307,9 +377,10 @@ impl Cull {
     }
 
     pub fn grow_visible(&mut self, entries: usize, device: &RenderDevice) {
-        let entries = (entries + entries / HEADROOM)
-            .next_multiple_of(VISIBLE_STEP)
-            .max(VISIBLE_STEP);
+        let grown = entries + entries / HEADROOM;
+        let entries = (grown / VISIBLE_STEP * VISIBLE_STEP
+            + VISIBLE_STEP * usize::from(!grown.is_multiple_of(VISIBLE_STEP)))
+        .max(VISIBLE_STEP);
         bevy::log::info!(entries, "growing the visible list");
         self.lists.visible = visible_list(entries, device);
     }
@@ -360,9 +431,9 @@ impl Cull {
             pass.set_bind_group(1, &self.binds.quad, &[]);
             hiz.bind(&mut pass, PYRAMID_GROUP);
             pass.dispatch_workgroups(
-                (section_slots as u32)
-                    .div_ceil(CULL_THREADS)
-                    .min(self.cull_grid),
+                ((section_slots as u32) / CULL_THREADS
+                    + u32::from(!(section_slots as u32).is_multiple_of(CULL_THREADS.get())))
+                .min(self.cull_grid),
                 1,
                 1,
             );
@@ -538,7 +609,7 @@ fn timed_compute<'e>(
 
 #[derive(Clone, Copy)]
 struct Dispatch {
-    per_workgroup: u32,
+    per_workgroup: NonZero<u32>,
     grid: u32,
 }
 
@@ -563,9 +634,13 @@ fn cull_group<'pass>(
         }
         pass.set_bind_group(0, &binds.view, &[index as u32 * PARAMS_STRIDE]);
         pass.dispatch_workgroups(
-            draw.group_count
-                .div_ceil(dispatch.per_workgroup)
-                .min(dispatch.grid),
+            (draw.group_count / dispatch.per_workgroup
+                + u32::from(
+                    !draw
+                        .group_count
+                        .is_multiple_of(dispatch.per_workgroup.get()),
+                ))
+            .min(dispatch.grid),
             1,
             1,
         );
@@ -593,7 +668,7 @@ mod tests {
         ShaderModuleDescriptor, ShaderSource,
     };
 
-    use crate::terrain_bindings::terrain_view;
+    use crate::terrain_bindings::TerrainViewEntries;
 
     const SECTION_SLOTS: u32 = 64;
     const CAVE_WORDS: usize = 2;
@@ -772,13 +847,13 @@ mod tests {
             usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let view = gpu.bind(pipeline, 0, &[(terrain_view::CAMERA, &camera)]);
+        let view = gpu.bind(pipeline, 0, &[(TerrainViewEntries::CAMERA, &camera)]);
         let terrain = gpu.bind(
             pipeline,
             1,
             &[
-                (cull_bindings::CAVE_VISIBLE, &cave),
-                (cull_bindings::SECTIONS, &sections),
+                (CullQuadEntries::CAVE_VISIBLE, &cave),
+                (CullQuadEntries::SECTIONS, &sections),
             ],
         );
         let mut encoder = gpu
@@ -845,7 +920,7 @@ mod tests {
             },
         ] {
             for threads in [CULL_THREADS, GROUP_THREADS] {
-                let grid = cull_grid(&limits, threads);
+                let grid = cull_grid(&limits, threads.get());
                 assert!(grid >= 1);
                 assert!(grid <= limits.max_compute_workgroups_per_dimension.max(1));
             }

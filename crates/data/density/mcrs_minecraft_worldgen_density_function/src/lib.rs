@@ -15,16 +15,17 @@ mod spline;
 mod tiling;
 
 pub use args::{
-    BlendedNoiseArguments, ClampArguments, ConstantHolder, FindTopSurfaceArguments,
-    GradientArguments, IntervalSelectArguments, MAX_BLENDED_NOISE_SCALE,
-    MAX_SMEAR_SCALE_MULTIPLIER, MAX_SURFACE_LOWER_BOUND, MIN_BLENDED_NOISE_SCALE,
-    MIN_SMEAR_SCALE_MULTIPLIER, MIN_SURFACE_LOWER_BOUND, PowFunctionArguments,
-    RoundFunctionArguments, ScaleValue, SingleArgumentFunction, SmearScaleMultiplier,
-    TwoArgumentFunction, UpscaleArguments, UpscaleAxis, UpscaleMode,
+    BlendedNoiseArguments, GradientArguments, MAX_BLENDED_NOISE_SCALE, MAX_SMEAR_SCALE_MULTIPLIER,
+    MAX_SURFACE_LOWER_BOUND, MIN_BLENDED_NOISE_SCALE, MIN_SMEAR_SCALE_MULTIPLIER,
+    MIN_SURFACE_LOWER_BOUND, ScaleValue, SmearScaleMultiplier, SurfaceLowerBound, UpscaleAxis,
+    UpscaleMode,
 };
 pub use build::Functions;
 pub use constant_value::ConstantValue;
-pub use density_function::{DensityFunctionHolder, Df, ProtoDensityFunction};
+pub use density_function::{
+    ClampArguments, DensityFunctionHolder, Df, IntervalSelectArguments, ProtoDensityFunction,
+    ProtoSpline, SplinePoint,
+};
 pub use distance_metric::DistanceMetric;
 pub use noise_generator_settings::{
     Aquifers, CHUNK_SURFACE_LEVEL, CLIMATE_ROOTS, CONTINENTS, DEPTH, DebugFunction, EROSION,
@@ -32,9 +33,7 @@ pub use noise_generator_settings::{
     TEMPERATURE, VEGETATION,
 };
 pub use noise_settings::NoiseSettings;
-pub use noise_value::{MAX_REASONABLE_NOISE_VALUE, NoiseValue};
-pub use settings::{Either, ValueRange};
-pub use spline::{ProtoMultipoint, ProtoSpline, SplinePoints};
+pub use noise_value::{MAX_REASONABLE_NOISE_VALUE, NoiseValue, NoiseValueOutOfRange};
+pub use settings::ValueRange;
+pub use spline::{SplineError, SplinePoints};
 pub use tiling::Tiling;
-
-mcrs_minecraft_registries::resolve_as_is!(DensityFunctionHolder, NoiseGeneratorSettings);

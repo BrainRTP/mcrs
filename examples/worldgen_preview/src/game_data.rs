@@ -12,8 +12,8 @@ use mcrs_minecraft_datapack::{
     RootPacks,
 };
 use mcrs_minecraft_dimension_environment::dimension_type::DimensionTypeFile;
-use mcrs_minecraft_game_registries::packs::{DATAPACK_REPORT, REGISTRY_REPORT, Reports};
 use mcrs_minecraft_game_registries::registries::declarations;
+use mcrs_minecraft_game_registries::registries::{DATAPACK_REPORT, REGISTRY_REPORT, Reports};
 use mcrs_minecraft_heightmap::heightmap_predicates;
 use mcrs_minecraft_registries::{Registries, RegistriesBuilder};
 use mcrs_minecraft_registry_load::{Loaded, RegistryAdditions, load_packs};
@@ -25,7 +25,7 @@ use mcrs_minecraft_worldgen_builtin::add_vanilla_worldgen;
 use mcrs_minecraft_worldgen_density_router::RouterBuild;
 use mcrs_minecraft_worldgen_feature::placer::WorldStates;
 use mcrs_minecraft_worldgen_feature::template::Template;
-use mcrs_minecraft_worldgen_feature::template_file::decode_template;
+use mcrs_minecraft_worldgen_feature::template::decode_template;
 use mcrs_minecraft_worldgen_generator::stages::FeatureDecoration;
 use mcrs_minecraft_worldgen_generator::template_names::named_templates;
 use mcrs_minecraft_worldgen_seed_map::StructureIndex;

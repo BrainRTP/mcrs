@@ -2,6 +2,7 @@ use crate::fault::Checked;
 use std::sync::Arc;
 
 use mcrs_minecraft_chunk::VoxelId;
+use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_volume::{Access, BlockVolume, BlockVolumeMut, Denied, Unavailable, Volume};
 use mcrs_minecraft_worldgen_feature::placer::WorldGenVolume;
 use mcrs_voxel::BlockPos;
@@ -39,9 +40,35 @@ fn empty_region() -> RegionSnapshots {
 }
 
 #[test]
-#[cfg(debug_assertions)]
-#[should_panic = "left the region"]
-fn a_write_past_the_ring_is_a_debug_assertion() {
+fn fea_bnd_003_005_a_read_outside_the_area_gives_air_and_is_recorded() {
+    use mcrs_minecraft_worldgen_feature::placer::{AccessKind, DeniedAccess};
+
+    enum Read {
+        Block,
+        Biome,
+        Height,
+        HeightScan,
+    }
+    let cases = [
+        ("FEA-BND-003 block", Read::Block, [0, 8, -17], 1),
+        ("in the area", Read::Block, [31, 8, -16], 1),
+        ("FEA-BND-003 biome", Read::Biome, [32, 4, 0], 2),
+        (
+            "a biome above the top in the area",
+            Read::Biome,
+            [0, 40, 0],
+            2,
+        ),
+        ("FEA-BND-003 heightmap", Read::Height, [32, 0, 0], 3),
+        ("a heightmap in the area", Read::Height, [31, 0, 0], 3),
+        (
+            "FEA-BND-003 heightmap scan",
+            Read::HeightScan,
+            [40, 0, 0],
+            4,
+        ),
+    ];
+
     let snapshots = empty_region();
     let mut blocks = ColumnBlocks::new(&Y_SECTIONS);
     let ctx = bare_fill_context(build_beta_router().unwrap());
@@ -57,29 +84,46 @@ fn a_write_past_the_ring_is_a_debug_assertion() {
         &decoration,
         &mut cubes,
     );
-    region.set(BlockPos::new(32, 8, 0), VoxelId::default());
-}
-
-#[test]
-#[cfg(debug_assertions)]
-#[should_panic = "left the region"]
-fn a_read_past_the_ring_is_a_debug_assertion() {
-    let snapshots = empty_region();
-    let mut blocks = ColumnBlocks::new(&Y_SECTIONS);
-    let ctx = bare_fill_context(build_beta_router().unwrap());
-    let mut cubes = mcrs_minecraft_worldgen_staging::RingCubes::default();
-    let program = idle_program().expect("the idle program builds");
-    let inputs = ctx.terrain.region_inputs();
-    let decoration = ctx.with_program(Arc::new(program));
-    let region = ColumnRegion::new(
-        &snapshots,
-        &mut blocks,
-        &inputs,
-        world_states(),
-        &decoration,
-        &mut cubes,
+    for (name, read, [x, y, z], recorded) in cases {
+        let at = BlockPos::new(x, y, z);
+        match read {
+            Read::Block => assert_eq!(region.get(at), world_states().air, "{name} at {at}"),
+            Read::Biome => {
+                region.biome(at);
+            }
+            Read::Height => {
+                let min_y = region.extent().min_y;
+                assert_eq!(
+                    region.height(HeightmapName::MotionBlocking, x, z),
+                    min_y,
+                    "{name} at {at}"
+                );
+            }
+            Read::HeightScan => {
+                let floor = region.extent().min_y + 1;
+                let reaches = region.any_height_at_least(
+                    HeightmapName::OceanFloorWg,
+                    x..x + 8,
+                    z..z + 1,
+                    floor,
+                );
+                assert!(!reaches, "{name} at {at}");
+            }
+        }
+        assert_eq!(region.denied_accesses().count(), recorded, "{name} at {at}");
+    }
+    let dirt = VoxelId::from(corpus().default_state("minecraft:dirt").unwrap().number());
+    region.set(BlockPos::new(-33, 4, 0), dirt);
+    assert_eq!(region.denied_accesses().count(), 5);
+    assert_eq!(
+        region.denied_accesses().first(),
+        Some(DeniedAccess {
+            at: BlockPos::new(0, 8, -17),
+            kind: AccessKind::Read,
+            why: Denied::Outside
+        }),
+        "FEA-BND-005 names the first read or write outside the area"
     );
-    let _ = region.get(BlockPos::new(0, 8, -17));
 }
 
 #[test]
@@ -190,6 +234,99 @@ fn a_rewrite_answers_the_earlier_write() {
         assert_eq!(region.set_block(at, second), Ok(first), "{at}");
         assert_eq!(region.block(at), Ok(second), "{at}");
     }
+}
+
+#[test]
+fn fea_bnd_001_002_004_a_write_outside_the_extent_is_silent_and_one_outside_the_area_is_recorded() {
+    use mcrs_minecraft_block_key::fluid_keys::Fluid;
+    use mcrs_minecraft_scheduled_tick::{PendingTick, TickUrgency};
+    use mcrs_minecraft_worldgen_feature::placer::{AccessKind, DeniedAccess};
+
+    enum Write {
+        Block,
+        Tick,
+    }
+    let cases = [
+        ("FEA-BND-001 top", Write::Block, [0, 16, 0], 0),
+        ("FEA-BND-001 bottom", Write::Block, [20, -1, -3], 0),
+        ("FEA-BND-002 top", Write::Tick, [-16, 16, 0], 0),
+        ("FEA-BND-004 block", Write::Block, [32, 4, 0], 1),
+        ("FEA-BND-004 tick", Write::Tick, [-33, 4, 0], 2),
+    ];
+
+    let stone = VoxelId::from(corpus().default_state("minecraft:stone").unwrap().number());
+    let y_sections: Arc<[i32]> = Y_SECTIONS.as_slice().into();
+    let snapshots = region_of(CENTRE, |col| {
+        flat_snapshot(col, &y_sections, |_| Some(stone), None)
+    });
+    let mut blocks = ColumnBlocks::new(&Y_SECTIONS);
+    blocks.unpack(&snapshots[4].sections);
+    let ctx = bare_fill_context(build_beta_router().unwrap());
+    let mut cubes = mcrs_minecraft_worldgen_staging::RingCubes::default();
+    let program = idle_program().expect("the idle program builds");
+    let inputs = ctx.terrain.region_inputs();
+    let decoration = ctx.with_program(Arc::new(program));
+    let mut region = ColumnRegion::new(
+        &snapshots,
+        &mut blocks,
+        &inputs,
+        world_states(),
+        &decoration,
+        &mut cubes,
+    );
+    let dirt = VoxelId::from(corpus().default_state("minecraft:dirt").unwrap().number());
+    for (name, write, [x, y, z], recorded) in cases {
+        let at = BlockPos::new(x, y, z);
+        match write {
+            Write::Block => region.set(at, dirt),
+            Write::Tick => region.schedule(PendingTick::Fluid {
+                pos: at,
+                fluid: Fluid::Water,
+                delay: 0,
+                priority: TickUrgency::Normal,
+            }),
+        }
+        assert_eq!(region.denied_accesses().count(), recorded, "{name} at {at}");
+    }
+    let void_air = world_states().void_air;
+    assert_ne!(void_air, world_states().air);
+    assert_eq!(
+        region.get(BlockPos::new(0, 16, 0)),
+        void_air,
+        "FEA-BND-001 read above the top"
+    );
+    assert_eq!(
+        region.get(BlockPos::new(20, -1, -3)),
+        void_air,
+        "FEA-BND-001 read below the bottom in the ring"
+    );
+    assert_eq!(
+        region.get(BlockPos::new(0, 15, 0)),
+        stone,
+        "the top layer is in the extent"
+    );
+
+    let near = BlockPos::new(20, 4, -3);
+    region.set(near, dirt);
+    assert_eq!(region.get(near), dirt, "the placement goes on");
+    assert_eq!(
+        region.denied_accesses().first(),
+        Some(DeniedAccess {
+            at: BlockPos::new(32, 4, 0),
+            kind: AccessKind::Write,
+            why: Denied::Outside
+        }),
+        "FEA-BND-005 names the first write outside the area"
+    );
+    let deltas = region.finish();
+    assert!(deltas.iter().all(|(_, delta)| delta.ticks.is_empty()));
+    assert_eq!(
+        deltas
+            .iter()
+            .map(|(col, delta)| ((col.x, col.z), delta.writes.len()))
+            .collect::<Vec<_>>(),
+        vec![((1, -1), 1)]
+    );
 }
 
 #[test]

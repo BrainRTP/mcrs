@@ -2,14 +2,14 @@ use bevy::app::App;
 use bevy::ecs::message::Messages;
 use bevy::ecs::prelude::{DetectChangesMut, Entity, With};
 use bevy::time::{Real, Time};
-use mcrs_minecraft_client_fixtures::Server;
-use mcrs_minecraft_client_session::{PlayerViewPlugin, RequestedViewDistance};
-use mcrs_minecraft_network::client::{
+use mcrs_minecraft_client_connection::{
     ClientConnection, ClientNetworkPlugin, ClientSession, ConnectionEnd, ConnectionEnded,
     JoinRequest, LeaveRequest, finish_configuration,
 };
-use mcrs_minecraft_protocol::packets::common::serverbound::ClientInformation;
-use mcrs_minecraft_protocol::packets::configuration::serverbound::ServerboundFinishConfiguration;
+use mcrs_minecraft_client_fixtures::Server;
+use mcrs_minecraft_client_session::{PlayerViewPlugin, RequestedViewDistance};
+use mcrs_minecraft_protocol::client_information::ClientInformation;
+use mcrs_minecraft_protocol::configuration::ServerboundFinishConfiguration;
 use mcrs_minecraft_protocol::{Decode, Packet};
 use std::net::TcpListener;
 use std::thread;

@@ -42,14 +42,18 @@ pub fn place_spring<W: WorldGenVolume>(
         return false;
     }
 
-    let count = |volume: &W, mask: &StateMask| {
+    let count = |volume: &mut W, mask: &StateMask| {
         SIDES
             .iter()
             .filter(|side| volume.holds(mask, at + **side))
             .count() as i32
     };
     if count(volume, &config.valid_blocks) != config.rock_count
-        || count(volume, &volume.world().air_states) != config.hole_count
+        || SIDES
+            .iter()
+            .filter(|side| volume.is_air(at + **side))
+            .count() as i32
+            != config.hole_count
     {
         return false;
     }
@@ -63,7 +67,7 @@ pub fn place_spring<W: WorldGenVolume>(
         None
     };
     if let Some(fluid) = fluid {
-        let _ = volume.schedule_tick(PendingTick::Fluid {
+        volume.schedule(PendingTick::Fluid {
             pos: at,
             fluid,
             delay: 0,

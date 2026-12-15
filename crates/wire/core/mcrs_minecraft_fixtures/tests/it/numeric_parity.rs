@@ -1,9 +1,10 @@
 #![cfg(test)]
 
+use core::num::NonZeroI32;
 use std::sync::LazyLock;
 
 use mcrs_minecraft_fixtures::fixture;
-use mcrs_minecraft_numeric as numeric;
+use mcrs_minecraft_numeric::{self as numeric, Divisor};
 use mcrs_minecraft_trig as trig;
 use mcrs_minecraft_trig::Sine;
 use serde::Deserialize;
@@ -101,7 +102,14 @@ fn sine_tables_match_the_artefact() {
 fn conversions_match_the_artefact() {
     check("floor_div_mod", &ARTEFACT.floor_div_mod, |row| {
         let (a, b) = (i32_of(&row[0]), i32_of(&row[1]));
-        numeric::floor_div(a, b) == i32_of(&row[2]) && numeric::floor_mod(a, b) == i32_of(&row[3])
+        let Some(divisor) = NonZeroI32::new(b).map(Divisor::<NonZeroI32>::new) else {
+            return false;
+        };
+        let quotient = match (a, b) {
+            (i32::MIN, -1) => None,
+            _ => Some(i32_of(&row[2])),
+        };
+        divisor.checked_floor_div(a) == quotient && divisor.floor_mod(a) == i32_of(&row[3])
     });
 }
 

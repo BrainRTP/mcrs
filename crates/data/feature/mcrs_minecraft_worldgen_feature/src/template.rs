@@ -9,6 +9,7 @@ use mcrs_minecraft_nbt::Nbt;
 use mcrs_minecraft_nbt::nbt_tag::NbtCompound;
 use mcrs_minecraft_nbt::nbt_tag::NbtTag;
 use mcrs_minecraft_nbt_serde::from_bytes_unnamed;
+use mcrs_minecraft_nbt_serde::nbt_compress::from_gzip_bytes;
 use mcrs_minecraft_resource::{ResourceLocation, ResourceLocationBuf};
 use mcrs_voxel::BoundingBox;
 use serde::{Deserialize, Serialize};
@@ -208,7 +209,7 @@ pub fn data_markers(
         .filter(move |(pos, _)| clip.is_none_or(|clip| clip.is_inside((*pos).into())))
 }
 
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TemplateError {
     #[error("{id}: DataVersion {found}, expected {expected}")]
     DataVersion {
@@ -265,6 +266,12 @@ pub enum TemplateError {
         id: ResourceLocationBuf,
         pos: [u16; 3],
         what: String,
+    },
+    #[error("{id}: block entity at {pos:?} has id {block_entity:?}, which is not modelled")]
+    UnmodelledBlockEntity {
+        id: ResourceLocationBuf,
+        pos: [i32; 3],
+        block_entity: Option<String>,
     },
     #[error("{id}: entity {index}: {what}")]
     Entity {
@@ -747,6 +754,25 @@ pub fn resolve_palette_state(
         id: VoxelId(id.number()),
         full_block,
     })
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum TemplateFileError {
+    #[error(transparent)]
+    Nbt(#[from] mcrs_minecraft_nbt::Error),
+    #[error("DataVersion {found}, expected {expected}")]
+    DataVersion { found: i32, expected: i32 },
+}
+
+pub fn decode_template(bytes: &[u8]) -> Result<Template, TemplateFileError> {
+    let template: Template = from_gzip_bytes(bytes)?;
+    if template.data_version != VERSION.world_version {
+        return Err(TemplateFileError::DataVersion {
+            found: template.data_version,
+            expected: VERSION.world_version,
+        });
+    }
+    Ok(template)
 }
 
 #[cfg(test)]

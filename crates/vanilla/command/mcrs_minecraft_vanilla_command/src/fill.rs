@@ -4,9 +4,7 @@ use mcrs_command_graph::{ArgumentHandle, BuildError, NodeId};
 use mcrs_minecraft_block::definition::Blocks;
 use mcrs_minecraft_command::{CommandLevel, PermissionCheck};
 use mcrs_minecraft_command_argument_vanilla::BlockStateArgument;
-use mcrs_minecraft_command_context::{
-    CommandContext, CommandFailure, CommandResult, CommandSet, Invocation,
-};
+use mcrs_minecraft_command_context::{CommandContext, CommandFailure, CommandResult, Invocation};
 use mcrs_minecraft_command_coordinate::{BlockPosArgument, Coordinates, block_floor};
 use mcrs_minecraft_command_effects::{Call, CommandOutput, CommandRegistrar, Feedback};
 use mcrs_minecraft_engine_block_update::BlockSetRequest;
@@ -23,7 +21,6 @@ use crate::forceload::ForcedColumns;
 
 const COMMAND_SET: BlockUpdateFlags =
     BlockUpdateFlags::CLIENTS.union(BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDEEFFECTS);
-const RECURSION: i16 = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -194,7 +191,7 @@ pub(crate) fn run(
             pos,
             new_state: target,
             flags: COMMAND_SET,
-            recursion_left: RECURSION,
+            recursion_left: BlockSetRequest::RECURSION_LIMIT,
         });
         changed = changed.saturating_add(1);
     }
@@ -209,9 +206,9 @@ pub(crate) fn run(
     Ok(changed)
 }
 
-pub(crate) fn run_next_tick<S: CommandSet>(
+pub(crate) fn run_next_tick(
     mut commands: Commands<'_, '_>,
-    context: &CommandContext<S>,
+    context: &CommandContext<VanillaCommands>,
     label: &DimensionLabel,
     invocation: &Invocation,
 ) {

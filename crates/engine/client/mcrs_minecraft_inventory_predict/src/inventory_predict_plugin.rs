@@ -4,27 +4,27 @@ use bevy_app::Plugin;
 use bevy_app::Update;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::schedule::common_conditions::on_message;
+use mcrs_minecraft_client_connection::ClientNetworkSystems;
 use mcrs_minecraft_engine_inventory_click::MenuClickPlugin;
 use mcrs_minecraft_engine_item_commit::CommitPlugin;
 use mcrs_minecraft_engine_item_request::RequestSourceAppExt;
 use mcrs_minecraft_inventory_input::HandInput;
 use mcrs_minecraft_inventory_input::InventoryClientSet;
 use mcrs_minecraft_inventory_input::MenuInput;
-use mcrs_minecraft_network::client::ClientNetworkSystems;
 use mcrs_minecraft_player_holders::PlayerHolders;
 
 use crate::apply_menu_inputs::apply_menu_inputs;
-use crate::click_source::ClickSource;
+use crate::click_request_id::ClickSource;
 use crate::creative_drop_counter::CreativeDropCounter;
 use crate::creative_drop_counter::count_down_creative_drops;
 use crate::creative_drop_counter::creative_drops_pending;
 use crate::empty_creative_cursor::empty_creative_cursor;
 use crate::outbox::Outbox;
 use crate::outbox::outbox_has_packets;
+use crate::outbox::send_outbox;
 use crate::predict_click::ClickScratch;
 use crate::predict_creative::CreativeScratch;
 use crate::predict_hands::predict_hands;
-use crate::send_outbox::send_outbox;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InventoryPredictPlugin;

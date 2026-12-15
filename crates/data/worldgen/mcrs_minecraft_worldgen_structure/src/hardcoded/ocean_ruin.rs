@@ -1,5 +1,5 @@
 use glam::IVec3;
-use mcrs_minecraft_block_predicate::predicate::HeightmapName;
+use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_core::{Mirror, Rotation};
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::legacy::LegacyRandom;
@@ -7,26 +7,25 @@ use mcrs_minecraft_resource::ResourceLocation;
 use mcrs_minecraft_worldgen_feature::template::{bounding_box, transform};
 use mcrs_voxel::BoundingBox;
 
-use crate::OceanTemperature;
 use crate::frozen::OceanRuinConfig;
 use crate::orient::random_rotation;
 use crate::piece::{OceanRuinPiece, Piece};
 use crate::piece_box::PieceBox;
 use crate::site::{Context, Site, SiteWorld, Stub};
-use crate::structure_templates::OCEAN_RUIN;
+use crate::structure_templates::{
+    OCEAN_RUIN_BIG_BRICK, OCEAN_RUIN_BIG_CRACKED, OCEAN_RUIN_BIG_MOSSY, OCEAN_RUIN_BIG_WARM,
+    OCEAN_RUIN_BRICK, OCEAN_RUIN_CRACKED, OCEAN_RUIN_MOSSY, OCEAN_RUIN_WARM,
+};
+use mcrs_minecraft_structure_piece::piece::OceanTemperature;
 
-const WARM: &[ResourceLocation<'static>] = family(0, 8);
-const BRICK: &[ResourceLocation<'static>] = family(8, 8);
-const CRACKED: &[ResourceLocation<'static>] = family(16, 8);
-const MOSSY: &[ResourceLocation<'static>] = family(24, 8);
-const BIG_BRICK: &[ResourceLocation<'static>] = family(32, 4);
-const BIG_MOSSY: &[ResourceLocation<'static>] = family(36, 4);
-const BIG_CRACKED: &[ResourceLocation<'static>] = family(40, 4);
-const BIG_WARM: &[ResourceLocation<'static>] = family(44, 4);
-
-const fn family(start: usize, len: usize) -> &'static [ResourceLocation<'static>] {
-    OCEAN_RUIN.split_at(start).1.split_at(len).0
-}
+const WARM: &[ResourceLocation<'static>] = &OCEAN_RUIN_WARM;
+const BRICK: &[ResourceLocation<'static>] = &OCEAN_RUIN_BRICK;
+const CRACKED: &[ResourceLocation<'static>] = &OCEAN_RUIN_CRACKED;
+const MOSSY: &[ResourceLocation<'static>] = &OCEAN_RUIN_MOSSY;
+const BIG_BRICK: &[ResourceLocation<'static>] = &OCEAN_RUIN_BIG_BRICK;
+const BIG_MOSSY: &[ResourceLocation<'static>] = &OCEAN_RUIN_BIG_MOSSY;
+const BIG_CRACKED: &[ResourceLocation<'static>] = &OCEAN_RUIN_BIG_CRACKED;
+const BIG_WARM: &[ResourceLocation<'static>] = &OCEAN_RUIN_BIG_WARM;
 
 pub fn site(
     _config: &OceanRuinConfig,
@@ -54,7 +53,7 @@ pub fn layout(
         &mut pieces,
         position,
         rotation,
-        large,
+        if large { Size::Large } else { Size::Small },
         base_integrity,
     );
     if large && rng.next_f32() <= config.cluster_probability {
@@ -82,11 +81,9 @@ fn add_cluster(
     let mut positions = all_positions(rng, bottom_left);
     let ruins = next_int_between(rng, 4, 8);
     for _ in 0..ruins {
-        if positions.is_empty() {
+        let Some(position) = crate::placement::take_random(&mut positions, rng) else {
             continue;
-        }
-        let index = rng.next_i32_bound(positions.len() as i32) as usize;
-        let position = positions.remove(index);
+        };
         let next_rotation = random_rotation(rng);
         let corner = transform(
             IVec3::new(5, 0, 6),
@@ -103,7 +100,7 @@ fn add_cluster(
                 pieces,
                 position,
                 next_rotation,
-                false,
+                Size::Small,
                 0.8,
             );
         }
@@ -136,6 +133,12 @@ fn all_positions(rng: &mut LegacyRandom, origin: IVec3) -> Vec<IVec3> {
         .collect()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Size {
+    Small,
+    Large,
+}
+
 #[cfg_attr(
     mcrs_lint,
     expect(
@@ -150,9 +153,10 @@ fn add_piece(
     pieces: &mut Vec<Piece>,
     position: IVec3,
     rotation: Rotation,
-    large: bool,
+    size: Size,
     base_integrity: f32,
 ) {
+    let large = size == Size::Large;
     match config.biome_temp {
         OceanTemperature::Warm => {
             let warm = if large { BIG_WARM } else { WARM };

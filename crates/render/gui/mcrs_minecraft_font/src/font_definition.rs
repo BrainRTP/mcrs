@@ -1,3 +1,5 @@
+use core::fmt;
+use core::num::NonZero;
 use std::collections::{BTreeMap, HashMap};
 
 use bevy_math::{Rect, URect, UVec2};
@@ -11,8 +13,7 @@ use crate::definition_error::DefinitionError;
 use crate::font_error::FontError;
 use crate::font_glyph::{Glyph, GlyphImage, ImageSource};
 use crate::font_notice::FontNotice;
-use crate::font_unihex::{SizeOverride, Unihex};
-use crate::inflated_file::InflatedFile;
+use crate::font_unihex::{InflatedFile, SizeOverride, Unihex};
 use crate::unihex_error::UnihexError;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -175,7 +176,7 @@ pub(crate) struct Loading<'a, F> {
     notices: Vec<FontNotice>,
 }
 
-impl<'a, F: Fn(&[u8]) -> Result<Vec<InflatedFile>, String>> Loading<'a, F> {
+impl<'a, E: fmt::Display, F: Fn(&[u8]) -> Result<Vec<InflatedFile>, E>> Loading<'a, F> {
     pub(crate) fn new(pack: &'a PackFiles, inflate: F) -> Self {
         Self {
             pack,
@@ -270,7 +271,9 @@ impl<'a, F: Fn(&[u8]) -> Result<Vec<InflatedFile>, String>> Loading<'a, F> {
         let files =
             (self.inflate)(self.pack.read(&archive)?).map_err(|reason| FontError::Unihex {
                 archive: archive.clone(),
-                error: UnihexError::Inflate { reason },
+                error: UnihexError::Inflate {
+                    reason: reason.to_string(),
+                },
             })?;
         Unihex::new(&files, &spec.overrides()).map_err(|error| FontError::Unihex { archive, error })
     }
@@ -333,8 +336,8 @@ struct Cell {
 #[derive(Clone, Debug)]
 pub struct BitmapPage {
     pixels: Vec<u8>,
-    width: u32,
-    height: u32,
+    width: NonZero<u32>,
+    height: NonZero<u32>,
     scale: f32,
     top: f32,
     cells: BTreeMap<char, Cell>,
@@ -350,11 +353,14 @@ impl BitmapPage {
         let columns = spec.chars.first().map_or(0, |row| row.chars().count()) as u32;
         let rows = spec.chars.len() as u32;
         let (cell_width, cell_height) = (width / columns, height / rows);
-        if cell_width == 0 || cell_height == 0 || spec.height <= 0 {
+        let Some((page_width, page_height)) = NonZero::new(width)
+            .zip(NonZero::new(height))
+            .filter(|_| cell_width != 0 && cell_height != 0 && spec.height > 0)
+        else {
             return Err(FontError::Grid {
                 texture: spec.file.clone(),
             });
-        }
+        };
         let scale = spec.height as f32 / cell_height as f32;
         let mut cells = BTreeMap::new();
         for (row, line) in spec.chars.iter().enumerate() {
@@ -371,8 +377,8 @@ impl BitmapPage {
         }
         Ok(Self {
             pixels,
-            width,
-            height,
+            width: page_width,
+            height: page_height,
             scale,
             top: (BASELINE - spec.ascent) as f32,
             cells,
@@ -383,7 +389,7 @@ impl BitmapPage {
         &self.pixels
     }
 
-    pub fn size(&self) -> (u32, u32) {
+    pub fn size(&self) -> (NonZero<u32>, NonZero<u32>) {
         (self.width, self.height)
     }
 
@@ -436,7 +442,9 @@ mod tests {
     }
 
     fn load(pack: &PackFiles) -> (Vec<Source>, Vec<FontNotice>) {
-        let mut loading = Loading::new(pack, |_: &[u8]| Ok(Vec::new()));
+        let mut loading = Loading::new(pack, |_: &[u8]| {
+            Ok::<_, core::convert::Infallible>(Vec::new())
+        });
         let sources = loading.sources("minecraft:default").unwrap();
         (sources, loading.into_notices())
     }

@@ -5,6 +5,7 @@ use mcrs_minecraft_client_player::apply_entity_data;
 use mcrs_minecraft_client_session::{InSession, JoinedGame, Player};
 use mcrs_minecraft_engine_entity_motion_state::MotionKind;
 use mcrs_minecraft_engine_entity_motion_state::MotionState;
+use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_entity_attribute::{AttributeInstances, InstanceChange};
 use mcrs_minecraft_entity_key::{Cause, EntityUuid};
 use mcrs_minecraft_entity_tick::EntityState;
@@ -16,7 +17,6 @@ use mcrs_minecraft_entity_visual::{
 use mcrs_minecraft_item_registries::registry_names::RegistryNames;
 use mcrs_minecraft_item_table::ItemTable;
 use mcrs_minecraft_motion_state::{Body, MotionRow};
-use mcrs_minecraft_network::event::Received;
 use mcrs_minecraft_protocol_clientbound::clientbound::{
     ClientboundAddEntity, ClientboundDamageEvent, ClientboundEntityEvent, ClientboundHurtAnimation,
     ClientboundLogin, ClientboundRemoveEntities, ClientboundRespawn, ClientboundRotateHead,
@@ -157,18 +157,12 @@ fn on_remove_entities(
     }
 }
 
-fn clear_entities(entities: &mut NetworkEntities, mut commands: Commands<'_, '_>) {
-    for entity in entities.drain() {
-        commands.entity(entity).despawn();
-    }
-}
-
 fn on_login(
     _event: On<Received<ClientboundLogin>>,
     mut entities: ResMut<NetworkEntities>,
     mut commands: Commands,
 ) {
-    clear_entities(&mut entities, commands.reborrow());
+    entities.despawn_all(commands.reborrow());
 }
 
 fn on_respawn(
@@ -176,7 +170,7 @@ fn on_respawn(
     mut entities: ResMut<NetworkEntities>,
     mut commands: Commands,
 ) {
-    clear_entities(&mut entities, commands.reborrow());
+    entities.despawn_all(commands.reborrow());
 }
 
 fn on_rotate_head(

@@ -1,5 +1,6 @@
-use crate::axis_mut;
+use crate::quad_sink::axis_mut;
 use mcrs_minecraft_core::CardinalLight;
+use mcrs_minecraft_core::put;
 use mcrs_minecraft_mesh_block::block::{AIR, BlockInfo, face_axes};
 use mcrs_minecraft_mesh_block::smooth_light::{CellLight, LightState, Sample, SmoothLight};
 use mcrs_minecraft_mesh_format::pack::{FACE_NONE, FACE_WORDS, QUAD_WORDS};
@@ -7,8 +8,6 @@ use mcrs_minecraft_mesh_format::pack::{SECTION_SIZE, SECTION_VOLUME};
 use mcrs_minecraft_mesh_format::pass::Pass;
 use mcrs_minecraft_volume::{BlockVolume, LightVolume, SectionBlocks};
 use mcrs_voxel::{BlockPos, LocalPos, SectionPos};
-
-use crate::sloped::Sloped;
 
 pub(super) const BORDER: usize = SECTION_SIZE + 2;
 pub(super) const BORDER_VOLUME: usize = BORDER * BORDER * BORDER;
@@ -59,6 +58,21 @@ pub struct Scratch {
     pub(super) models_by_pass: [[Vec<u32>; FACE_GROUPS]; Pass::COUNT],
     pub(super) smooth_light: SmoothLight,
     pub(super) shade: CardinalLight,
+    pub(super) output: OutputSizes,
+}
+
+#[derive(Copy, Clone, Default)]
+pub(super) struct OutputSizes {
+    pub(super) greedy: usize,
+    pub(super) models: usize,
+    pub(super) groups: usize,
+    pub(super) faces: usize,
+}
+
+pub(super) struct Sloped {
+    pub(super) cell: [i32; 3],
+    pub(super) corners: [f32; 4],
+    pub(super) flow: Option<f32>,
 }
 
 #[derive(Copy, Clone)]
@@ -94,7 +108,41 @@ impl Scratch {
             models_by_pass: Default::default(),
             smooth_light: SmoothLight::default(),
             shade: CardinalLight::default(),
+            output: OutputSizes::default(),
         }
+    }
+
+    pub(super) fn emits_nothing<W>(world: &W, catalog: &[BlockInfo], section: [i32; 3]) -> bool
+    where
+        W: BlockVolume,
+    {
+        let mut shared = None;
+        for i in 0..27i32 {
+            let at = SectionPos::new(
+                section[0] + i % 3 - 1,
+                section[1] + i / 9 - 1,
+                section[2] + i / 3 % 3 - 1,
+            );
+            let state = match world.section(at) {
+                Ok(blocks) => match blocks.uniform() {
+                    Some(state) => state.number(),
+                    None => return false,
+                },
+                Err(_) => 0,
+            };
+            if *shared.get_or_insert(state) != state {
+                return false;
+            }
+        }
+        let info = catalog
+            .get(shared.unwrap_or(0) as usize)
+            .unwrap_or_else(|| block_info(catalog, 0));
+        info.cube.is_none()
+            && info.faces.is_none()
+            && info.quads.is_empty()
+            && info.fluid.is_none()
+            && info.variants.is_none()
+            && !info.occludes
     }
 
     #[expect(clippy::excessive_nesting, reason = "one pass reads each cell once")]
@@ -267,13 +315,6 @@ pub(super) fn block_info(catalog: &[BlockInfo], state: u16) -> &BlockInfo {
 #[inline]
 pub(super) fn cell<T: Copy + Default>(cells: &[T], index: usize) -> T {
     cells.get(index).copied().unwrap_or_default()
-}
-
-#[inline]
-pub(super) fn put<T>(cells: &mut [T], index: usize, value: T) {
-    if let Some(cell) = cells.get_mut(index) {
-        *cell = value;
-    }
 }
 
 #[inline]

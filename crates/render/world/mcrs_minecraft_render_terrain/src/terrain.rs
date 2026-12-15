@@ -25,11 +25,11 @@ use crate::draw_mask::DrawMask;
 use crate::draws::{DrawList, PARAMS_STRIDE};
 use crate::layer::LayerGroup;
 use crate::stats::{FrameCounts, VERTICES_PER_QUAD};
-use crate::terrain_bindings::{terrain_draw, terrain_view};
+use crate::terrain_bindings::{TerrainDrawEntries, TerrainViewEntries};
 use mcrs_minecraft_render_deferred::{Hiz, Lightmap, PyramidLevels};
 use mcrs_minecraft_render_frame::{PassTimestamps, RenderPath, TerrainShade, WorldFrameView};
 use mcrs_minecraft_render_layout::{CameraUniform, DrawArgRow};
-use mcrs_minecraft_render_sprites::Sprites;
+use mcrs_minecraft_render_sprites::{Sprites, tint_texel};
 
 #[derive(Resource, Clone, Copy, ExtractResource)]
 #[extract_app(RenderApp)]
@@ -108,12 +108,12 @@ pub struct Terrain {
 impl Terrain {
     #[must_use]
     pub fn view_layout() -> BindGroupLayoutDescriptor {
-        terrain_view::layout()
+        TerrainViewEntries::layout()
     }
 
     #[must_use]
     pub fn draw_layout(path: RenderPath) -> BindGroupLayoutDescriptor {
-        terrain_draw::layout(path)
+        TerrainDrawEntries::layout(path)
     }
 
     #[must_use]
@@ -178,13 +178,6 @@ impl Terrain {
         device: &RenderDevice,
         pipeline_cache: &PipelineCache,
     ) {
-        if let Err(kind) = self.list.rebuild() {
-            error!(
-                ?kind,
-                "cannot rebuild draw params with duplicate DrawKind; each kind owns one args row"
-            );
-            return;
-        }
         let entries = self.list.visible_entries;
         let Some(cull) = self
             .cull
@@ -217,7 +210,7 @@ pub(crate) fn init_terrain(
         Cull::new(
             &budget,
             &arenas,
-            &terrain_view::layout(),
+            &TerrainViewEntries::layout(),
             &device,
             &asset_server,
             &pipeline_cache,
@@ -262,11 +255,10 @@ pub(crate) fn write_camera(
         return;
     };
     let section = frame_view.camera_section;
+    let [tint_x, tint_z] = terrain.budget.sprites.tint_size;
     let tint_origin = [
-        -(section.x * SECTION_SIZE as i32).rem_euclid(terrain.budget.sprites.tint_size[0] as i32)
-            as f32,
-        -(section.z * SECTION_SIZE as i32).rem_euclid(terrain.budget.sprites.tint_size[1] as i32)
-            as f32,
+        -(tint_texel(section.x * SECTION_SIZE as i32, tint_x) as f32),
+        -(tint_texel(section.z * SECTION_SIZE as i32, tint_z) as f32),
     ];
     queue.write_buffer(
         &terrain.frame.camera,
@@ -277,10 +269,7 @@ pub(crate) fn write_camera(
             section: section.to_array(),
             offset: frame_view.camera_offset.to_array(),
             tint_origin,
-            tint_scale: [
-                1.0 / terrain.budget.sprites.tint_size[0] as f32,
-                1.0 / terrain.budget.sprites.tint_size[1] as f32,
-            ],
+            tint_scale: [1.0 / tint_x.get() as f32, 1.0 / tint_z.get() as f32],
             hiz_levels: hiz.filter(|_| occlusion.0).map_or(0, |hiz| hiz.levels()),
             viewport: frame_view.viewport.to_array(),
             raster_viewport: views

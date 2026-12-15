@@ -3,14 +3,14 @@ use bevy::window::CursorOptions;
 use bevy::window::PrimaryWindow;
 use mcrs_minecraft_client_session::Player;
 use mcrs_minecraft_engine_inventory_menu::Menus;
-use mcrs_minecraft_gui_menu::grab;
+use mcrs_minecraft_engine_packet_events::Received;
+use mcrs_minecraft_gui_menu::{CursorGrab, grab};
 use mcrs_minecraft_gui_scene::GuiSize;
 use mcrs_minecraft_gui_screen::FigurePlacement;
 use mcrs_minecraft_gui_screen::ScreenStack;
 use mcrs_minecraft_gui_screen::ShowsFigure;
 use mcrs_minecraft_inventory_client::shows_inventory_menu;
 use mcrs_minecraft_menu_geometry::MenuGeometry;
-use mcrs_minecraft_network::event::Received;
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundContainerClose;
 
 use crate::menu_screen_kind::ContainerScreen;
@@ -81,7 +81,14 @@ pub(crate) fn follow_open_menu(
         return;
     }
     if let Ok(mut cursor) = cursor.single_mut() {
-        grab(&mut cursor, !shows_container);
+        grab(
+            &mut cursor,
+            if !shows_container {
+                CursorGrab::Grabbed
+            } else {
+                CursorGrab::Free
+            },
+        );
     }
 }
 
@@ -98,7 +105,7 @@ pub(crate) fn close_menu_screen(
         MenuScreenKind::close(commands.entity(screen));
     }
     if let Ok(mut cursor) = cursor.single_mut() {
-        grab(&mut cursor, true);
+        grab(&mut cursor, CursorGrab::Grabbed);
     }
 }
 

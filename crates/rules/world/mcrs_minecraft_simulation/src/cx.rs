@@ -6,7 +6,7 @@ use crate::output::{BlockWrite, Destroyed, StepOutput};
 use crate::region::Region;
 use crate::shard::{BlockShard, Env, KernelConfig, StepState};
 use mcrs_minecraft_block_behaviour::{
-    BlockBehaviour, BlockFacts, StepBlocks, StepSchedule, StepUpdates, StepWrites,
+    BlockBehaviour, BlockFacts, Movement, StepBlocks, StepSchedule, StepUpdates, StepWrites,
 };
 use mcrs_minecraft_core::Direction;
 use mcrs_minecraft_random_tick::{
@@ -184,6 +184,31 @@ where
         });
     }
 
+    fn schedule_tick(
+        &mut self,
+        pos: BlockPos,
+        delay: i32,
+        priority: TickUrgency,
+        message: impl FnOnce(GameTick) -> MessageBody<K>,
+        push: impl FnOnce(&mut Self, TickKey),
+    ) {
+        let stamp = self.shard.clock.stamp(self.now);
+        let due = due_after(self.now, delay);
+        match self.lane_for_tick(pos) {
+            Lane::Own if self.task.is_some() => self.defer(stamp, message(due)),
+            Lane::Own => push(
+                self,
+                TickKey {
+                    due,
+                    priority,
+                    sequence: stamp,
+                },
+            ),
+            Lane::Away => self.send(stamp, message(due)),
+            Lane::Dropped => bump(&mut self.out.report.unaccepted_ticks),
+        }
+    }
+
     pub(crate) fn schedule_block_tick(
         &mut self,
         pos: BlockPos,
@@ -191,28 +216,18 @@ where
         delay: i32,
         priority: TickUrgency,
     ) {
-        let stamp = self.shard.clock.stamp(self.now);
-        let due = due_after(self.now, delay);
-        let body = MessageBody::BlockTick {
+        self.schedule_tick(
             pos,
-            block,
-            due,
+            delay,
             priority,
-        };
-        match self.lane_for_tick(pos) {
-            Lane::Own if self.task.is_some() => self.defer(stamp, body),
-            Lane::Own => self.push_block_tick(
+            |due| MessageBody::BlockTick {
                 pos,
                 block,
-                TickKey {
-                    due,
-                    priority,
-                    sequence: stamp,
-                },
-            ),
-            Lane::Away => self.send(stamp, body),
-            Lane::Dropped => bump(&mut self.out.report.unaccepted_ticks),
-        }
+                due,
+                priority,
+            },
+            |cx, key| cx.push_block_tick(pos, block, key),
+        );
     }
 
     pub(crate) fn schedule_fluid_tick(
@@ -222,28 +237,18 @@ where
         delay: i32,
         priority: TickUrgency,
     ) {
-        let stamp = self.shard.clock.stamp(self.now);
-        let due = due_after(self.now, delay);
-        let body = MessageBody::FluidTick {
+        self.schedule_tick(
             pos,
-            fluid,
-            due,
+            delay,
             priority,
-        };
-        match self.lane_for_tick(pos) {
-            Lane::Own if self.task.is_some() => self.defer(stamp, body),
-            Lane::Own => self.push_fluid_tick(
+            |due| MessageBody::FluidTick {
                 pos,
                 fluid,
-                TickKey {
-                    due,
-                    priority,
-                    sequence: stamp,
-                },
-            ),
-            Lane::Away => self.send(stamp, body),
-            Lane::Dropped => bump(&mut self.out.report.unaccepted_ticks),
-        }
+                due,
+                priority,
+            },
+            |cx, key| cx.push_fluid_tick(pos, fluid, key),
+        );
     }
 
     pub(crate) fn push_block_tick(&mut self, pos: BlockPos, kind: K::Block, key: TickKey) {
@@ -395,13 +400,13 @@ where
         target: BlockPos,
         state: BlockStateId,
         source: K::Block,
-        moved_by_piston: bool,
+        movement: Movement,
     ) {
         self.offer(UpdateRequest::WithState {
             target,
             state,
             block: source,
-            moved_by_piston,
+            movement,
         });
     }
 }
@@ -632,7 +637,7 @@ where
                 continue;
             };
             if facts.is_comparator(state) {
-                self.update_neighbour_with_state(target, state, source, false);
+                self.update_neighbour_with_state(target, state, source, Movement::InPlace);
                 continue;
             }
             if !facts.is_redstone_conductor(state) {
@@ -645,7 +650,7 @@ where
                 continue;
             };
             if facts.is_comparator(far_state) {
-                self.update_neighbour_with_state(far, far_state, source, false);
+                self.update_neighbour_with_state(far, far_state, source, Movement::InPlace);
             }
         }
     }
@@ -741,11 +746,11 @@ where
                 target,
                 state,
                 block,
-                moved_by_piston,
+                movement,
             } => {
                 let behaviour = self.behaviour;
                 if self.fits(target, state) {
-                    behaviour.neighbour_changed(self, target, state, block, moved_by_piston);
+                    behaviour.neighbour_changed(self, target, state, block, movement);
                 }
                 false
             }
@@ -781,7 +786,7 @@ where
         if let Ok(state) = self.state(target)
             && self.fits(target, state)
         {
-            behaviour.neighbour_changed(self, target, state, block, false);
+            behaviour.neighbour_changed(self, target, state, block, Movement::InPlace);
         }
     }
 

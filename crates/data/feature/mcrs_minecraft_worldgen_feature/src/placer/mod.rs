@@ -9,23 +9,29 @@ use mcrs_voxel::BlockPos;
 use mcrs_voxel::BlockStateId;
 
 use mcrs_minecraft_block_key::fluid_keys::Fluid;
-use mcrs_minecraft_block_predicate::predicate::HeightmapName;
-use mcrs_minecraft_scheduled_tick::{Kinds, ScheduleTicks};
+use mcrs_minecraft_core::HeightmapName;
+use mcrs_minecraft_scheduled_tick::{Kinds, PendingTick, ScheduleTicks};
 use mcrs_minecraft_value_provider::HeightContext;
-use mcrs_minecraft_volume::{BiomeVolume, BlockEntityVolumeMut, BlockVolumeMut, HeightVolume};
+use mcrs_minecraft_volume::{
+    BiomeVolume, BlockEntityVolumeMut, BlockVolumeMut, Denied, HeightVolume,
+};
 
 use mcrs_minecraft_block_entity::GeneratedBlockEntity;
 
 #[cfg(any(test, feature = "test-support"))]
 mod box_region;
+mod denied_accesses;
 mod modifier;
 mod predicate;
+mod reach;
 mod states;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use box_region::BoxRegion;
+pub use denied_accesses::{AccessKind, DeniedAccess, DeniedAccesses};
 pub use modifier::Modifier;
 pub use predicate::{Predicate, Rule, mask_of, single_state};
+pub use reach::Reach;
 pub use states::{BlockLayout, PropertyLayout, StateCount, WorldStates, with_digit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,27 +51,63 @@ pub trait WorldGenVolume:
 {
     fn world(&self) -> &WorldStates;
 
-    fn get(&self, p: BlockPos) -> VoxelId {
-        self.block(p)
-            .map_or(VoxelId::default(), |state| VoxelId(state.number()))
+    fn denied_accesses(&mut self) -> &mut DeniedAccesses;
+
+    fn reach(&self, p: BlockPos) -> Reach {
+        Reach::of(self.bounds(), p)
+    }
+
+    fn get(&mut self, p: BlockPos) -> VoxelId {
+        match self.reach(p) {
+            Reach::Area => self
+                .block(p)
+                .map_or(VoxelId::default(), |state| VoxelId(state.number())),
+            Reach::OutsideExtent => self.world().void_air,
+            Reach::OutsideArea => {
+                self.denied_accesses()
+                    .record(p, AccessKind::Read, Denied::Outside);
+                self.world().air
+            }
+        }
     }
 
     fn set(&mut self, p: BlockPos, state: VoxelId) {
-        if let Some(state) = BlockStateId::checked(state.0, self.world().state_count.0) {
-            let _ = self.set_block(p, state);
+        if self.reach(p) == Reach::OutsideExtent {
+            return;
+        }
+        if let Some(state) = BlockStateId::checked(state.0, self.world().state_count.0)
+            && let Err(why) = self.set_block(p, state)
+        {
+            self.denied_accesses().record(p, AccessKind::Write, why);
         }
     }
 
     fn add_block_entity(&mut self, entity: GeneratedBlockEntity) {
         let at = entity.position();
-        let _ = self.set_block_entity(at, entity);
+        if self.reach(at) == Reach::OutsideExtent {
+            return;
+        }
+        if let Err(why) = self.set_block_entity(at, entity) {
+            self.denied_accesses().record(at, AccessKind::Write, why);
+        }
     }
 
-    fn is_air(&self, p: BlockPos) -> bool {
-        self.holds(&self.world().air_states, p)
+    fn schedule(&mut self, tick: PendingTick<GenerationKinds>) {
+        let at = tick.pos();
+        if self.reach(at) == Reach::OutsideExtent {
+            return;
+        }
+        if let Err(why) = self.schedule_tick(tick) {
+            self.denied_accesses().record(at, AccessKind::Write, why);
+        }
     }
 
-    fn holds(&self, mask: &FixedBitSet, p: BlockPos) -> bool {
+    fn is_air(&mut self, p: BlockPos) -> bool {
+        let state = self.get(p);
+        self.world().air_states.contains(state.0 as usize)
+    }
+
+    fn holds(&mut self, mask: &FixedBitSet, p: BlockPos) -> bool {
         mask.contains(self.get(p).0 as usize)
     }
 
@@ -77,12 +119,19 @@ pub trait WorldGenVolume:
         true
     }
 
-    fn height(&self, kind: HeightmapName, x: i32, z: i32) -> i32 {
-        self.heightmap(kind, x, z).unwrap_or(self.extent().min_y)
+    fn height(&mut self, kind: HeightmapName, x: i32, z: i32) -> i32 {
+        let min_y = self.extent().min_y;
+        let at = BlockPos::new(x, min_y, z);
+        if self.reach(at) == Reach::OutsideArea {
+            self.denied_accesses()
+                .record(at, AccessKind::Read, Denied::Outside);
+            return min_y;
+        }
+        self.heightmap(kind, x, z).unwrap_or(min_y)
     }
 
     fn any_height_at_least(
-        &self,
+        &mut self,
         kind: HeightmapName,
         xs: Range<i32>,
         zs: Range<i32>,
@@ -91,17 +140,21 @@ pub trait WorldGenVolume:
         scan_height_at_least(self, kind, xs, zs, floor)
     }
 
-    fn biome(&self, p: BlockPos) -> u16 {
+    fn biome(&mut self, p: BlockPos) -> u16 {
+        if self.reach(p) == Reach::OutsideArea {
+            self.denied_accesses()
+                .record(p, AccessKind::Read, Denied::Outside);
+        }
         self.biome_at(p).unwrap_or(0)
     }
 
     fn extent(&self) -> HeightContext;
 
-    fn would_survive(&self, state: VoxelId, p: BlockPos) -> bool;
+    fn would_survive(&mut self, state: VoxelId, p: BlockPos) -> bool;
 }
 
 pub fn scan_height_at_least<W: WorldGenVolume + ?Sized>(
-    volume: &W,
+    volume: &mut W,
     kind: HeightmapName,
     xs: Range<i32>,
     zs: Range<i32>,
@@ -158,6 +211,12 @@ pub fn place<W: WorldGenVolume, R: Random>(
     placed_any
 }
 
+pub struct FeatureRow<'a, N> {
+    pub step: usize,
+    pub features: &'a [N],
+    pub present: &'a FixedBitSet,
+}
+
 #[cfg_attr(
     mcrs_lint,
     expect(
@@ -165,36 +224,46 @@ pub fn place<W: WorldGenVolume, R: Random>(
         reason = "independent inputs of one decoration pass"
     )
 )]
-pub fn decorate<'a, W: WorldGenVolume>(
-    present: &[FixedBitSet],
-    steps: Range<usize>,
-    chain: impl Fn(usize, usize) -> &'a [Modifier],
+pub fn decorate<'a, N: 'a, W: WorldGenVolume>(
+    rows: impl IntoIterator<Item = FeatureRow<'a, N>>,
+    placement: impl Fn(&N) -> &[Modifier],
     carries: impl Fn(u16, usize, usize) -> bool,
     volume: &mut W,
     scratch: &mut PlacerScratch,
     origin: BlockPos,
     decoration_seed: i64,
-    mut generate: impl FnMut((usize, usize), &mut W, &mut WorldgenRandom, BlockPos) -> bool,
+    mut generate: impl FnMut((usize, usize), &N, &mut W, &mut WorldgenRandom, BlockPos) -> bool,
+    mut report: impl FnMut((usize, usize), &N, DeniedAccess, u32),
 ) {
-    for step in steps {
-        let Some(bits) = present.get(step) else {
-            continue;
-        };
-        for index in bits.ones() {
+    for FeatureRow {
+        step,
+        features,
+        present,
+    } in rows
+    {
+        for (index, node) in features
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| present.contains(*index))
+        {
             let seed = decoration_seed
                 .wrapping_add(index as i64)
                 .wrapping_add(10_000 * step as i64);
             let mut rng = WorldgenRandom::new(seed as u64);
             let carry = |biome: u16| carries(biome, step, index);
             place(
-                chain(step, index),
+                placement(node),
                 volume,
                 scratch,
                 origin,
                 &mut rng,
                 &carry,
-                |volume, rng, at| generate((step, index), volume, rng, at),
+                |volume, rng, at| generate((step, index), node, volume, rng, at),
             );
+            let denied = std::mem::take(volume.denied_accesses());
+            if let Some(first) = denied.first() {
+                report((step, index), node, first, denied.count());
+            }
         }
     }
 }
@@ -539,19 +608,25 @@ mod tests {
             let mut scratch = PlacerScratch::default();
             let mut hits = Vec::new();
             for range in ranges {
+                let rows = steps.iter().zip(&present).enumerate();
+                let rows = rows.skip(range.start).take(range.len());
                 decorate(
-                    &present,
-                    range.clone(),
-                    |step, index| &steps[step][index],
+                    rows.map(|(step, (row, present))| FeatureRow {
+                        step,
+                        features: row.as_slice(),
+                        present,
+                    }),
+                    Vec::as_slice,
                     |_, _, _| true,
                     &mut volume,
                     &mut scratch,
                     ORIGIN,
                     777,
-                    |_, _, _, at| {
+                    |_, _, _, _, at| {
                         hits.push(at);
                         true
                     },
+                    |_, _, _, _| {},
                 );
             }
             hits

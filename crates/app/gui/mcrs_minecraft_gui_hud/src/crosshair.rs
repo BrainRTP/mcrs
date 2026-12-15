@@ -19,7 +19,7 @@ use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_visual::{ClientEntity, Living, Motion, SyncedData};
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
 use mcrs_minecraft_item_shape::Holds;
-use mcrs_minecraft_volume::BlockVolume;
+use mcrs_minecraft_volume::{BlockVolume, Unavailable};
 use mcrs_voxel::{BlockPos, BlockStateId};
 
 use mcrs_minecraft_gui_scene::DebugOverlay;
@@ -31,11 +31,11 @@ use mcrs_minecraft_gui_scene::GuiSize;
 use mcrs_minecraft_gui_scene::QuadSink;
 use mcrs_minecraft_gui_scene::inverted_sprite;
 use mcrs_minecraft_gui_scene::layer_stale;
+use mcrs_minecraft_gui_slots::redraws_on;
 
-use crate::aim::Aim;
 use crate::attack_indicator::{
-    AttackCharge, INDICATOR_BAR, INDICATOR_BELOW_CENTRE, INDICATOR_FULL, INDICATOR_LEFT_OF_CENTRE,
-    Indicator, attack_indicator, charging,
+    Aim, AttackCharge, INDICATOR_BAR, INDICATOR_BELOW_CENTRE, INDICATOR_FULL,
+    INDICATOR_LEFT_OF_CENTRE, Indicator, attack_indicator, charging,
 };
 use crate::hud_visibility::{HudVisibility, hud_hidden};
 use crate::spectator_blocks::SpectatorBlocks;
@@ -70,8 +70,7 @@ impl Plugin for CrosshairPlugin {
                 draw_crosshair
                     .run_if(
                         layer_stale::<CrosshairLayer>()
-                            .or_else(any_match_filter::<Added<HidesHud>>)
-                            .or_else(any_component_removed::<HidesHud>)
+                            .or_else(redraws_on::<(HidesHud,)>)
                             .or_else(resource_exists_and_changed::<DebugOverlay>)
                             .or_else(resource_exists_and_changed::<HudVisibility>)
                             .or_else(resource_exists_and_changed::<CameraMode>)
@@ -171,7 +170,12 @@ fn aim_crosshair(
         && match (target, entity) {
             (Some(Target::Entity(_)), Some((client, ..))) => carries_chest(client.kind),
             (Some(Target::Block(hit)), _) => blocks.zip(store).is_some_and(|(blocks, store)| {
-                let block_at = |pos| store.block(pos).unwrap_or(BlockStateId::AIR);
+                let block_at = |pos| match store.block(pos) {
+                    Ok(state) => state,
+                    Err(Unavailable::Outside | Unavailable::Unloaded | Unavailable::Foreign) => {
+                        BlockStateId::AIR
+                    }
+                };
                 let sitting_cat_above = |pos: BlockPos| sitting_cat_in_box_above(&cats, pos);
                 table.is_target(&blocks.0, hit.pos, block_at, sitting_cat_above)
             }),
@@ -232,13 +236,13 @@ fn crosshair_shows(view: CrosshairView) -> bool {
 
 fn push_crosshair(size: GuiSize, indicator: Indicator, quads: &mut impl QuadSink) {
     let crosshair_at = IVec2::new(
-        (size.width - CROSSHAIR.x).div_euclid(2),
-        (size.height - CROSSHAIR.y).div_euclid(2),
+        (size.width - CROSSHAIR.x) >> 1,
+        (size.height - CROSSHAIR.y) >> 1,
     );
     quads.push(inverted_sprite(crosshair_at, CROSSHAIR, "hud/crosshair"));
     let at = IVec2::new(
-        size.width.div_euclid(2) - INDICATOR_LEFT_OF_CENTRE,
-        size.height.div_euclid(2) + INDICATOR_BELOW_CENTRE,
+        (size.width >> 1) - INDICATOR_LEFT_OF_CENTRE,
+        (size.height >> 1) + INDICATOR_BELOW_CENTRE,
     );
     match indicator {
         Indicator::Hidden => {}
@@ -410,7 +414,9 @@ mod tests {
             .insert_resource(GuiTick(0))
             .init_resource::<Time<Real>>();
         let mut attributes = AttributeInstances::new(attribute_bases(EntityType::Player).unwrap());
-        let _ = attributes.apply(Attribute::AttackSpeed, &InstanceEdit::SetBase(1.6));
+        let _change = attributes
+            .apply(Attribute::AttackSpeed, &InstanceEdit::SetBase(1.6))
+            .unwrap();
         let player = app
             .world_mut()
             .spawn((

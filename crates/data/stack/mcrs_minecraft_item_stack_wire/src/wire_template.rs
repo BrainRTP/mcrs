@@ -13,11 +13,11 @@ use mcrs_minecraft_wire::Decode;
 use mcrs_minecraft_wire::Encode;
 
 use crate::WireError;
-use crate::entries::Entries;
-use crate::nbt_level::STACK_LEVEL;
 use crate::var_int::put_var_int;
 use crate::var_int::read_var_int;
 use crate::wire;
+use crate::wire::Entries;
+use crate::wire::STACK_LEVEL;
 use crate::wire_frame::codec_error;
 use crate::wire_scan;
 
@@ -37,8 +37,8 @@ impl WireTemplate {
             return Err(WireError::EmptyStack);
         }
         let mut bytes = Vec::new();
-        put_var_int(&mut bytes, i32::from(template.kind.0));
-        put_var_int(&mut bytes, i32::from(template.count.get()));
+        put_var_int(&mut bytes, i32::from(template.kind.0))?;
+        put_var_int(&mut bytes, i32::from(template.count.get()))?;
         wire::write_patch(template.patch(), names, Entries::Bare, &mut bytes)?;
         Ok(Self {
             bytes,

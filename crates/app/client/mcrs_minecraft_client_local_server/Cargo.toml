@@ -12,6 +12,8 @@ doctest = false
 workspace = true
 
 [dependencies]
+mcrs_minecraft_profile.workspace = true
+mcrs_minecraft_client_connection.workspace = true
 mcrs_minecraft_client_local_world.workspace = true
 mcrs_minecraft_client_options.workspace = true
 mcrs_minecraft_client_session.workspace = true
@@ -19,22 +21,19 @@ mcrs_minecraft_datapack.workspace = true
 mcrs_minecraft_dimension_environment = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_engine_column_lifecycle.workspace = true
 mcrs_minecraft_engine_login.workspace = true
-mcrs_minecraft_engine_registries.workspace = true
 mcrs_minecraft_engine_server.workspace = true
 mcrs_minecraft_engine_shared.workspace = true
 mcrs_minecraft_engine_tick.workspace = true
 mcrs_minecraft_gui_screen.workspace = true
 mcrs_minecraft_item_stack_wire.workspace = true
-mcrs_minecraft_network = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_engine_packet_events.workspace = true
 mcrs_minecraft_protocol.workspace = true
 mcrs_minecraft_registries = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_registry_load.workspace = true
 mcrs_minecraft_save.workspace = true
 mcrs_minecraft_server.workspace = true
 mcrs_minecraft_server_settings.workspace = true
-mcrs_minecraft_vanilla_worldgen.workspace = true
 mcrs_minecraft_worldgen_builtin.workspace = true
-time.workspace = true
 mcrs_minecraft_engine_item = { workspace = true, optional = true }
 mcrs_minecraft_engine_slots = { workspace = true, optional = true }
 mcrs_minecraft_game_mode = { workspace = true, features = ["bevy"], optional = true }
@@ -52,6 +51,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_log",
     "multi_threaded",
 ] }
+mcrs_minecraft_region_file.workspace = true
 
 [features]
 telemetry-tracy = ["mcrs_minecraft_server/telemetry-tracy"]

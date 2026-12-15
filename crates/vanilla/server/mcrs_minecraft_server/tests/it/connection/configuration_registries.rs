@@ -7,21 +7,20 @@ use bytes::BytesMut;
 use mcrs_minecraft_assets::AppState;
 use mcrs_minecraft_core::VERSION;
 use mcrs_minecraft_datapack::{VANILLA_PACK, VANILLA_ROOT};
+use mcrs_minecraft_engine_connection::ServerSideConnection;
 use mcrs_minecraft_engine_login::configuration::{
     KnownPackOffer, known_pack_offer, negotiated, offered_pack, on_known_packs_response,
     start_configuration,
 };
+use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_engine_registries::SyncedRegistries;
 use mcrs_minecraft_entity::damage_type::DamageType;
 use mcrs_minecraft_nbt::nbt_tag::NbtTag;
-use mcrs_minecraft_network::event::Received;
-use mcrs_minecraft_network::{ConnectionState, ServerSideConnection};
+use mcrs_minecraft_protocol::ConnectionState;
+use mcrs_minecraft_protocol::configuration::KnownPack;
+use mcrs_minecraft_protocol::configuration::ServerboundSelectKnownPacks;
+use mcrs_minecraft_protocol::configuration::{ClientboundRegistryData, ClientboundUpdateTags};
 use mcrs_minecraft_protocol::decode::PacketDecoder;
-use mcrs_minecraft_protocol::packets::configuration::serverbound::ServerboundSelectKnownPacks;
-use mcrs_minecraft_protocol::packets::configuration::{
-    ClientboundRegistryData, ClientboundUpdateTags,
-};
-use mcrs_minecraft_protocol::resource_pack::KnownPack;
 use mcrs_minecraft_protocol::{CompressionThreshold, Decode, Encode, Packet};
 use mcrs_minecraft_registries::{CurrentRegistries, NetworkSnapshot, Origin, Registries};
 use mcrs_minecraft_registry_fixtures::{test_network, test_registries};
@@ -115,7 +114,7 @@ fn sent_entry<'a>(
     packets: &'a [ClientboundRegistryData<'_>],
     registry: &str,
     entry: &str,
-) -> &'a mcrs_minecraft_protocol::registry::Entry<'a> {
+) -> &'a mcrs_minecraft_protocol::configuration::Entry<'a> {
     packets
         .iter()
         .find(|packet| packet.registry == registry)

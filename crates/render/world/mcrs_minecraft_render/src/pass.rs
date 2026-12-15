@@ -10,16 +10,16 @@ use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_phase::{TrackedRenderPass, ViewBinnedRenderPhases};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
-use bevy::render::view::{ViewDepthStencilTexture, ViewUniformOffset};
+use bevy::render::view::{ViewDepthStencilTexture, ViewTarget, ViewUniformOffset};
 
 use wgpu::RenderPassTimestampWrites;
 
-use super::pipeline::{DeferredPipelines, TransparencyPipelines, terrain_slot};
+use super::pipeline::{DeferredPipelines, TransparencyPipelines, Wireframe, terrain_slot};
 use super::show::{DepthDisplay, DepthSource};
 use super::sky::SkyDraws;
 use super::views::{DeferredViews, Display, Lighting, SelectedView};
 use mcrs_minecraft_render_deferred::{
-    DeferredFrame, Hiz, TransparencyTargets, color_attachment, loaded,
+    ColorLoad, DeferredFrame, Hiz, TransparencyTargets, color_attachment, loaded,
 };
 use mcrs_minecraft_render_frame::{ImprovedTransparency, LightTint, PassSlot, PassTimestamps};
 use mcrs_minecraft_render_layout::DrawArgRow;
@@ -102,7 +102,11 @@ impl DeferredParams<'_> {
         terrain: &'pass Terrain,
         row: DrawArgRow,
     ) {
-        let wireframe = self.display().wireframe;
+        let wireframe = if self.display().wireframe {
+            Wireframe::On
+        } else {
+            Wireframe::Off
+        };
         let draws = draw_layer_group(pass, terrain, LayerGroup::Opaque, row, &self.mask, |kind| {
             self.pipelines
                 .terrain(terrain_slot(kind, wireframe), &self.cache)
@@ -181,7 +185,7 @@ impl DeferredParams<'_> {
             &mut ctx,
             "gbuffer",
             depth,
-            true,
+            ColorLoad::Clear,
             self.render_timestamps(PassSlot::Gbuffer),
         );
         if let Some(terrain) = self.terrain.as_deref() {
@@ -201,7 +205,7 @@ impl DeferredParams<'_> {
             &mut ctx,
             "gbuffer second",
             depth,
-            false,
+            ColorLoad::Keep,
             self.render_timestamps(PassSlot::GbufferSecond),
         );
         self.draw_opaque(&mut pass, terrain, DrawArgRow::SecondPassDraws);
@@ -331,7 +335,7 @@ impl DeferredParams<'_> {
                     }
                     None => self
                         .pipelines
-                        .terrain(terrain_slot(kind, false), &self.cache),
+                        .terrain(terrain_slot(kind, Wireframe::Off), &self.cache),
                 },
             );
         }
@@ -392,4 +396,36 @@ pub(crate) fn draw_forward_deferred(
     ctx: RenderContext,
 ) {
     params.draw_forward_deferred(view, ctx);
+}
+
+pub(super) fn present(
+    view: ViewQuery<&ViewTarget>,
+    frame: Option<Res<DeferredFrame>>,
+    pipelines: Res<DeferredPipelines>,
+    cache: Res<PipelineCache>,
+    timestamps: Res<PassTimestamps>,
+    mut ctx: RenderContext,
+) {
+    let Some(frame) = frame.as_deref() else {
+        return;
+    };
+    let Some(pipeline) = pipelines
+        .present
+        .and_then(|id| cache.get_render_pipeline(id))
+    else {
+        return;
+    };
+    let target = view.into_inner();
+    let color_attachments = [Some(target.get_color_attachment())];
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("present"),
+        color_attachments: &color_attachments,
+        depth_stencil_attachment: None,
+        timestamp_writes: timestamps.render(PassSlot::Present),
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_render_pipeline(pipeline);
+    pass.set_bind_group(0, &frame.present, &[]);
+    pass.draw(0..3, 0..1);
 }

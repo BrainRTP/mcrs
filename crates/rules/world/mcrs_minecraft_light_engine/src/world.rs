@@ -2,10 +2,9 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
-use mcrs_minecraft_chunk::{ColumnHeights, PalettedContainer, VoxelId};
+use mcrs_minecraft_chunk::{ColumnHeights, PalettedContainer, VoxelId, VoxelPalette};
 use mcrs_voxel::{BlockPos, BlockStateId, BoundingBox, ColumnPos, LocalPos, SectionPos};
 
-use crate::SectionBlocks;
 use crate::block::LightRegistry;
 use crate::level::{BlockColumn, LightBounds, LightLevel, SECTION_WIDTH};
 use crate::region::Influence;
@@ -13,6 +12,8 @@ use mcrs_minecraft_chunk::LightLayer;
 use mcrs_minecraft_chunk::LightStorage;
 use mcrs_minecraft_volume::{Access, BlockVolume, ColumnLayout, SectionBox, Unavailable, Volume};
 use mcrs_minecraft_volume_paletted::{PalettedSection, Snapshot};
+
+pub type SectionBlocks = VoxelPalette<BlockStateId, { SectionPos::SIZE }>;
 
 #[derive(Clone, Debug)]
 pub struct Section {
@@ -26,13 +27,7 @@ pub struct Section {
 
 impl Section {
     pub fn new(registry: &LightRegistry, entity: u64, blocks: Arc<SectionBlocks>) -> Self {
-        let emits = match &blocks.0 {
-            PalettedContainer::Homogeneous(block) => !registry.emission((*block).into()).is_zero(),
-            PalettedContainer::Heterogeneous(data) => data
-                .palette
-                .iter()
-                .any(|block| !registry.emission((*block).into()).is_zero()),
-        };
+        let emits = holds_emitter(registry, &blocks);
         Self {
             entity,
             blocks,
@@ -48,6 +43,16 @@ impl Section {
             LightLayer::Block => &self.block_light,
             LightLayer::Sky => &self.sky_light,
         }
+    }
+}
+
+pub(crate) fn holds_emitter(registry: &LightRegistry, blocks: &SectionBlocks) -> bool {
+    match &blocks.0 {
+        PalettedContainer::Homogeneous(block) => !registry.emission((*block).into()).is_zero(),
+        PalettedContainer::Heterogeneous(data) => data
+            .entries()
+            .iter()
+            .any(|entry| !registry.emission(entry.value.into()).is_zero()),
     }
 }
 
@@ -109,7 +114,7 @@ pub enum Edit {
     },
     SetColumnSurface {
         column: ColumnPos,
-        surface: Arc<ColumnSurface>,
+        surface: Arc<ColumnHeights>,
     },
 }
 
@@ -125,8 +130,6 @@ impl Edit {
     }
 }
 
-pub type ColumnSurface = ColumnHeights;
-
 #[derive(Clone, Copy)]
 enum SkyColumnSection<'a> {
     Uniform(VoxelId),
@@ -140,7 +143,7 @@ pub struct LightWorld {
     sections: FxHashMap<SectionPos, Section>,
     loaded_per_column: FxHashMap<ColumnPos, u32>,
     sky_floors: FxHashMap<ColumnPos, Arc<SkyFloor>>,
-    surfaces: FxHashMap<ColumnPos, Arc<ColumnSurface>>,
+    surfaces: FxHashMap<ColumnPos, Arc<ColumnHeights>>,
 }
 
 impl LightWorld {
@@ -205,7 +208,7 @@ impl LightWorld {
         Some(section)
     }
 
-    pub(crate) fn set_column_surface(&mut self, column: ColumnPos, surface: Arc<ColumnSurface>) {
+    pub(crate) fn set_column_surface(&mut self, column: ColumnPos, surface: Arc<ColumnHeights>) {
         self.surfaces.insert(column, surface);
     }
 
@@ -213,7 +216,7 @@ impl LightWorld {
         self.surfaces.remove(&column);
     }
 
-    fn column_surface(&self, column: ColumnPos) -> Option<&ColumnSurface> {
+    fn column_surface(&self, column: ColumnPos) -> Option<&ColumnHeights> {
         self.surfaces.get(&column).map(Arc::as_ref)
     }
 
@@ -360,7 +363,7 @@ impl LightWorld {
         stack: impl Iterator<Item = (i32, SkyColumnSection<'a>)>,
         local_x: u8,
         local_z: u8,
-        surface: Option<&ColumnSurface>,
+        surface: Option<&ColumnHeights>,
     ) -> i32 {
         let surface = surface.map_or(i32::MAX, |surface| {
             surface.get(local_x as usize, local_z as usize)

@@ -17,7 +17,7 @@ use mcrs_minecraft_worldgen_structure::piece::{MineshaftKind, MineshaftPiece};
 use mcrs_minecraft_worldgen_template_place::{GeneratedEntity, block_mask, chest_minecart, state};
 use mcrs_voxel::{BlockPos, BoundingBox, ColumnPos};
 
-use crate::canvas::{PieceCanvas, replaceable_by_structures};
+use crate::canvas::{AirPolicy, Containment, PieceCanvas, replaceable_by_structures};
 use mcrs_minecraft_block_key::block_keys::Block;
 
 const MAX_PILLAR_HEIGHT: i32 = 20;
@@ -155,7 +155,7 @@ pub fn paint_mineshaft<W: WorldGenVolume>(
 
 fn in_invalid_location<W: WorldGenVolume>(
     b: &MineshaftBlocks,
-    region: &W,
+    region: &mut W,
     bounds: PieceBox,
     clip: BoundingBox,
 ) -> bool {
@@ -167,7 +167,10 @@ fn in_invalid_location<W: WorldGenVolume>(
     {
         return true;
     }
-    let liquid = |x, y, z| region.holds(&region.world().any_fluid, BlockPos::new(x, y, z));
+    let mut liquid = |x, y, z| {
+        let state = region.get(BlockPos::new(x, y, z));
+        region.world().any_fluid.contains(state.0 as usize)
+    };
     for x in min.x..=max.x {
         for z in min.z..=max.z {
             if liquid(x, min.y, z) || liquid(x, max.y, z) {
@@ -198,11 +201,14 @@ fn air<W: WorldGenVolume>(
     min: [i32; 3],
     max: [i32; 3],
 ) {
-    c.generate_box(min, max, &b.cave_air, &b.cave_air, false);
+    c.generate_box(min, max, &b.cave_air, &b.cave_air, AirPolicy::Place);
 }
 
-fn sturdy_up<W: WorldGenVolume>(c: &PieceCanvas<'_, W>, pos: BlockPos) -> bool {
-    c.volume.holds(&c.volume.world().sturdy_up, pos)
+fn sturdy_up<W: WorldGenVolume>(c: &mut PieceCanvas<'_, W>, pos: BlockPos) -> bool {
+    {
+        let state = c.volume.get(pos);
+        c.volume.world().sturdy_up.contains(state.0 as usize)
+    }
 }
 
 fn set_planks<W: WorldGenVolume>(
@@ -241,7 +247,7 @@ fn room<W: WorldGenVolume>(
         [min.x, min.y + 4, min.z],
         [max.x, max.y, max.z],
         &b.cave_air,
-        false,
+        AirPolicy::Place,
     );
 }
 
@@ -298,7 +304,13 @@ fn crossing<W: WorldGenVolume>(b: &MineshaftBlocks, c: &mut PieceCanvas<'_, W>, 
         (max.x - 1, max.z - 1),
     ] {
         if !c.is_air(x, max.y + 1, z) {
-            c.generate_box([x, min.y, z], [x, max.y, z], &b.planks, &b.cave_air, false);
+            c.generate_box(
+                [x, min.y, z],
+                [x, max.y, z],
+                &b.planks,
+                &b.cave_air,
+                AirPolicy::Place,
+            );
         }
     }
     for x in min.x..=max.x {
@@ -330,8 +342,8 @@ fn corridor<W: WorldGenVolume>(
         [2, 2, length],
         &b.cave_air,
         &b.cave_air,
-        false,
-        false,
+        AirPolicy::Place,
+        Containment::Free,
     );
     if spider_corridor {
         c.generate_maybe_box(
@@ -341,8 +353,8 @@ fn corridor<W: WorldGenVolume>(
             [2, 1, length],
             &b.cobweb,
             &b.cave_air,
-            false,
-            true,
+            AirPolicy::Place,
+            Containment::Inside,
         );
     }
     let mut placed_spider = false;
@@ -405,13 +417,43 @@ fn place_support<W: WorldGenVolume>(
     if (0..=2).any(|x| c.is_air(x, 3, z)) {
         return;
     }
-    c.generate_box([0, 0, z], [0, 1, z], &b.fence_west, &b.cave_air, false);
-    c.generate_box([2, 0, z], [2, 1, z], &b.fence_east, &b.cave_air, false);
+    c.generate_box(
+        [0, 0, z],
+        [0, 1, z],
+        &b.fence_west,
+        &b.cave_air,
+        AirPolicy::Place,
+    );
+    c.generate_box(
+        [2, 0, z],
+        [2, 1, z],
+        &b.fence_east,
+        &b.cave_air,
+        AirPolicy::Place,
+    );
     if rng.next_i32_bound(4) == 0 {
-        c.generate_box([0, 2, z], [0, 2, z], &b.planks, &b.cave_air, false);
-        c.generate_box([2, 2, z], [2, 2, z], &b.planks, &b.cave_air, false);
+        c.generate_box(
+            [0, 2, z],
+            [0, 2, z],
+            &b.planks,
+            &b.cave_air,
+            AirPolicy::Place,
+        );
+        c.generate_box(
+            [2, 2, z],
+            [2, 2, z],
+            &b.planks,
+            &b.cave_air,
+            AirPolicy::Place,
+        );
     } else {
-        c.generate_box([0, 2, z], [2, 2, z], &b.planks, &b.cave_air, false);
+        c.generate_box(
+            [0, 2, z],
+            [2, 2, z],
+            &b.planks,
+            &b.cave_air,
+            AirPolicy::Place,
+        );
         c.maybe_generate_block(rng, 0.05, 1, 2, z - 1, &b.torch_south);
         c.maybe_generate_block(rng, 0.05, 1, 2, z + 1, &b.torch_north);
     }
@@ -432,7 +474,7 @@ fn maybe_cobweb<W: WorldGenVolume>(
 }
 
 fn sturdy_neighbours<W: WorldGenVolume>(
-    c: &PieceCanvas<'_, W>,
+    c: &mut PieceCanvas<'_, W>,
     x: i32,
     y: i32,
     z: i32,
@@ -467,7 +509,7 @@ fn create_minecart<W: WorldGenVolume>(
 ) {
     let pos = c.world_pos(x, y, z);
     let below = BlockPos::from(*pos - IVec3::Y);
-    let volume = &*c.volume;
+    let volume = &mut *c.volume;
     if !c.clip.is_inside(pos) || !volume.is_air(pos) || volume.is_air(below) {
         return;
     }
@@ -487,7 +529,8 @@ fn create_minecart<W: WorldGenVolume>(
 fn double_support<W: WorldGenVolume>(b: &MineshaftBlocks, c: &mut PieceCanvas<'_, W>, z: i32) {
     let planks = c.volume.world().block_of(b.planks.unoriented());
     for x in [0, 2] {
-        if c.volume.world().block_of(c.get(x, -1, z)) == planks {
+        let below = c.get(x, -1, z);
+        if c.volume.world().block_of(below) == planks {
             pillar_down_or_chain_up(b, c, x, -1, z);
         }
     }
@@ -516,8 +559,14 @@ fn pillar_down_or_chain_up<W: WorldGenVolume>(
         if check_below {
             let probe = at(world_y - distance);
             let empty = volume.holds(&b.replaceable_by_structures, probe)
-                && !volume.holds(&volume.world().lava_states, probe);
-            if !empty && volume.holds(&volume.world().sturdy_up, probe) {
+                && !{
+                    let state = volume.get(probe);
+                    volume.world().lava_states.contains(state.0 as usize)
+                };
+            if !empty && {
+                let state = volume.get(probe);
+                volume.world().sturdy_up.contains(state.0 as usize)
+            } {
                 for fill_y in world_y - distance + 1..world_y {
                     volume.set(at(fill_y), b.wood);
                 }

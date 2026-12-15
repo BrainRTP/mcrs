@@ -1,3 +1,5 @@
+use std::num::NonZero;
+
 use bevy::prelude::*;
 use bevy::render::render_resource::*;
 use bevy::render::renderer::RenderDevice;
@@ -20,6 +22,8 @@ pub struct AtlasSlot {
 const FIRST_CAPACITY: u32 = 64;
 
 const ROW_ALIGNMENT: u32 = 256;
+
+const TEXEL_BYTES: NonZero<u32> = NonZero::new(4).unwrap();
 
 fn atlas_texture(index: usize, size: u32, capacity: u32, device: &RenderDevice) -> Texture {
     device.create_texture(&TextureDescriptor {
@@ -61,7 +65,8 @@ pub(crate) fn atlas_staging(bytes: u64, device: &RenderDevice) -> Buffer {
 }
 
 fn pitch(width: u32) -> u32 {
-    (width * 4).div_ceil(ROW_ALIGNMENT) * ROW_ALIGNMENT
+    let bytes = width * 4;
+    (bytes / ROW_ALIGNMENT + u32::from(!bytes.is_multiple_of(ROW_ALIGNMENT))) * ROW_ALIGNMENT
 }
 
 fn staged_bytes(size: u32, levels: usize, layers: u32) -> u64 {
@@ -82,16 +87,23 @@ pub(crate) struct AtlasWriter<'a> {
 }
 
 impl AtlasWriter<'_> {
-    pub fn apply(&mut self, index: usize, slot: &mut AtlasSlot, update: &AtlasUpdate) -> bool {
+    pub fn apply(
+        &mut self,
+        index: usize,
+        slot: &mut AtlasSlot,
+        update: &AtlasUpdate,
+    ) -> Result<bool, TooManyLayers> {
         let needed = update.layers;
         let mut rebound = false;
         if slot.size != update.size || needed > slot.capacity {
             let limit = self.device.limits().max_texture_array_layers;
-            assert!(
-                needed <= limit,
-                "{needed} sprites are {0}x{0}, but this device binds at most {limit} array layers",
-                update.size,
-            );
+            if needed > limit {
+                return Err(TooManyLayers {
+                    needed,
+                    size: update.size,
+                    limit,
+                });
+            }
             let capacity = needed.max(FIRST_CAPACITY).next_power_of_two().min(limit);
             let texture = atlas_texture(index, update.size, capacity, self.device);
             if slot.size == update.size {
@@ -115,7 +127,7 @@ impl AtlasWriter<'_> {
             );
         }
         slot.layers = update.layers;
-        rebound
+        Ok(rebound)
     }
 
     fn carry(&mut self, slot: &AtlasSlot, texture: &Texture) {
@@ -153,11 +165,13 @@ impl AtlasWriter<'_> {
             *self.staging = atlas_staging((self.used + bytes).next_power_of_two(), self.device);
             self.used = 0;
         }
-        for (level, data) in mips.iter().enumerate() {
-            let side = (slot.size >> level).max(1);
-            let row = (side * 4) as usize;
-            let pitch = pitch(side);
-            let image = pitch as usize * side as usize;
+        let sides =
+            std::iter::successors(NonZero::new(slot.size), |side| NonZero::new(side.get() / 2));
+        for (level, (data, side)) in mips.iter().zip(sides).enumerate() {
+            let side_texels = side.get() as usize;
+            let row = side_texels * 4;
+            let pitch = pitch(side.get());
+            let image = pitch as usize * side_texels;
             let Some(size) = BufferSize::new(image as u64 * u64::from(layers)) else {
                 return;
             };
@@ -165,12 +179,18 @@ impl AtlasWriter<'_> {
             let mut view = self
                 .belt
                 .write_buffer(self.encoder, self.staging, offset, size);
-            let layer_rows = data.chunks_exact(row * side as usize).take(layers as usize);
-            for (layer, src) in layer_rows.enumerate() {
-                for (y, src) in src.chunks_exact(row).enumerate() {
-                    let at = layer * image + y * pitch as usize;
-                    view.slice(at..at + row).copy_from_slice(src);
-                }
+            let whole_layers = (data.len() / (row * side_texels)).min(layers as usize);
+            let rows = data
+                .as_chunks::<4>()
+                .0
+                .chunks(side_texels)
+                .filter(|texels| texels.len() == side_texels)
+                .take(whole_layers * side_texels);
+            for (index, texels) in rows.enumerate() {
+                let (layer, y) = (index / side_texels, index % side_texels);
+                let at = layer * image + y * pitch as usize;
+                view.slice(at..at + row)
+                    .copy_from_slice(texels.as_flattened());
             }
             drop(view);
             self.encoder.copy_buffer_to_texture(
@@ -179,7 +199,7 @@ impl AtlasWriter<'_> {
                     layout: TexelCopyBufferLayout {
                         offset,
                         bytes_per_row: Some(pitch),
-                        rows_per_image: Some(side),
+                        rows_per_image: Some(side.get()),
                     },
                 },
                 TexelCopyTextureInfo {
@@ -193,8 +213,8 @@ impl AtlasWriter<'_> {
                     aspect: TextureAspect::All,
                 },
                 Extent3d {
-                    width: side,
-                    height: side,
+                    width: side.get(),
+                    height: side.get(),
                     depth_or_array_layers: layers,
                 },
             );
@@ -248,31 +268,73 @@ pub(crate) fn create_tints([width, height]: [u32; 2], device: &RenderDevice) -> 
     (texture, sampler)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooManyLayers {
+    pub needed: u32,
+    pub size: u32,
+    pub limit: u32,
+}
+
+impl std::fmt::Display for TooManyLayers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} sprites are {size}x{size}, but this device binds at most {} array layers",
+            self.needed,
+            self.limit,
+            size = self.size
+        )
+    }
+}
+
+impl std::error::Error for TooManyLayers {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShortTints {
+    pub len: usize,
+    pub layer: u32,
+}
+
+impl std::fmt::Display for ShortTints {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} bytes of tints hold no whole layer of {} bytes",
+            self.len, self.layer
+        )
+    }
+}
+
+impl std::error::Error for ShortTints {}
+
 pub fn stage_tint_square(
     tints: &Texture,
     origin: [u32; 2],
-    size: u32,
+    size: NonZero<u32>,
     data: &[u8],
     staged: &mut Staged,
-) {
-    let row = (size * 4) as usize;
+) -> Result<(), ShortTints> {
+    let row = size.saturating_mul(TEXEL_BYTES);
+    let layer_len = row.saturating_mul(size);
+    let size = size.get();
     let pitch = pitch(size);
     let image = pitch as usize * size as usize;
-    let layers = data
-        .chunks_exact(row * size as usize)
-        .take(TINT_LAYERS as usize);
-    let count = layers.len();
+    let count = (data.len() / layer_len.get() as usize).min(TINT_LAYERS as usize);
+    let layers = data.chunks(layer_len.get() as usize).take(count);
     let Some(bytes) = BufferSize::new((image * count) as u64) else {
-        return;
+        return Err(ShortTints {
+            len: data.len(),
+            layer: layer_len.get(),
+        });
     };
     let (buffer, offset) = staged.texels.place(bytes.get(), staged.device);
     let mut view = staged
         .belt
         .write_buffer(staged.encoder, buffer, offset, bytes);
     for (layer, src) in layers.enumerate() {
-        for (y, src) in src.chunks_exact(row).enumerate() {
+        for (y, src) in src.chunks(row.get() as usize).enumerate() {
             let at = layer * image + y * pitch as usize;
-            view.slice(at..at + row).copy_from_slice(src);
+            view.slice(at..at + row.get() as usize).copy_from_slice(src);
         }
     }
     drop(view);
@@ -301,4 +363,5 @@ pub fn stage_tint_square(
             depth_or_array_layers: count as u32,
         },
     );
+    Ok(())
 }

@@ -22,10 +22,9 @@ impl PlayerRoster {
         let Some(rows) = self.0.get_mut(&from) else {
             return;
         };
-        let Some(at) = rows.iter().position(|row| row.session == session) else {
+        let Some(row) = rows.extract_if(.., |row| row.session == session).next() else {
             return;
         };
-        let row = rows.remove(at);
         self.0.entry(to).or_default().push(row);
     }
 

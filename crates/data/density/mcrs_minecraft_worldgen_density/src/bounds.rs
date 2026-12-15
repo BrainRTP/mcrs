@@ -1,9 +1,9 @@
 use crate::density_node::{BinaryOp, Node, NodeId, RoundKind, UnaryOp};
 use crate::gradient::GradientParams;
 use glam::IVec3;
+use mcrs_minecraft_core::Axis;
 use mcrs_minecraft_noise::interval::Interval;
 use mcrs_minecraft_noise::jmath::mul_add;
-use mcrs_minecraft_noise::sample_grid::Axis;
 use mcrs_minecraft_numeric::max_f32;
 use mcrs_minecraft_worldgen_density_function::Tiling;
 
@@ -286,14 +286,7 @@ mod tests {
     use super::*;
 
     fn gradient(tiling: Tiling) -> GradientParams {
-        GradientParams {
-            axis: Axis::Y,
-            tiling,
-            from: -64.0,
-            to: 320.0,
-            from_value: -64.0,
-            to_value: 320.0,
-        }
+        GradientParams::new(Axis::Y, tiling, -64.0, 320.0, -64.0, 320.0).unwrap()
     }
 
     fn over(g: &GradientParams, lo: i32, hi: i32) -> Interval {

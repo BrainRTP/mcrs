@@ -7,36 +7,37 @@ use mcrs_minecraft_core::VERSION;
 use mcrs_minecraft_key_exchange::StreamKeyPair;
 use mcrs_minecraft_login_rsa::{EncryptedKeyExchange, server_hash};
 use mcrs_minecraft_login_x25519::{KeySet, LoginParameters, PublicKey, X25519KeyPair};
-use mcrs_minecraft_protocol::handshake::Intent;
-use mcrs_minecraft_protocol::packets::common::Brand;
-use mcrs_minecraft_protocol::packets::common::serverbound::{
-    ClientInformation, KeepAlive, ModList, Payload, PropertyMap,
+use mcrs_minecraft_protocol::client_information::ClientInformation;
+use mcrs_minecraft_protocol::client_information::{
+    ChatMode, DisplayedSkinParts, MainArm, ParticleStatus,
 };
-use mcrs_minecraft_protocol::packets::configuration::clientbound::{
+use mcrs_minecraft_protocol::common::Brand;
+use mcrs_minecraft_protocol::common::{KeepAlive, ModList, PropertyMap, ServerboundPayload};
+use mcrs_minecraft_protocol::configuration::KnownPack;
+use mcrs_minecraft_protocol::configuration::{
     ClientboundFinishConfiguration, ClientboundKeepAlive, ClientboundRegistryData,
     ClientboundSelectKnownPacks, ClientboundUpdateTags,
 };
-use mcrs_minecraft_protocol::packets::configuration::serverbound::{
+use mcrs_minecraft_protocol::configuration::{
     ServerboundClientInformation, ServerboundCustomPayload, ServerboundFinishConfiguration,
     ServerboundKeepAlive, ServerboundSelectKnownPacks,
 };
-use mcrs_minecraft_protocol::packets::intent::serverbound::ServerboundHandshake;
-use mcrs_minecraft_protocol::packets::login::clientbound::{
+use mcrs_minecraft_protocol::handshake::Intent;
+use mcrs_minecraft_protocol::handshake::ServerboundHandshake;
+use mcrs_minecraft_protocol::login::{
     ClientboundApplyOptions, ClientboundKey, ClientboundLoginDisconnect, ClientboundLoginFinished,
     LoginCompression, OptionFlags,
 };
-use mcrs_minecraft_protocol::packets::login::serverbound::{
+use mcrs_minecraft_protocol::login::{
     ServerboundHello, ServerboundKey, ServerboundLoginAcknowledged, ServerboundOptionsApplied,
 };
-use mcrs_minecraft_protocol::packets::login_26_3;
-use mcrs_minecraft_protocol::resource_pack::KnownPack;
-use mcrs_minecraft_protocol::setting::{ChatMode, DisplayedSkinParts, MainArm, ParticleStatus};
+use mcrs_minecraft_protocol::login_26_3;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{Bounded, CompressionThreshold, Packet, VarInt, WritePacket};
 use mcrs_minecraft_protocol::{KeyForm, LoginVersion, SwitchMode};
+use mcrs_minecraft_session::JoinFailure;
 #[cfg(not(target_family = "wasm"))]
-use mcrs_minecraft_session::SessionCall;
-use mcrs_minecraft_session::{DEFAULT_JOIN_URL, JoinFailure, JoinRequest};
+use mcrs_minecraft_session::{DEFAULT_JOIN_URL, JoinRequest, SessionCall};
 #[cfg(target_family = "wasm")]
 use mcrs_minecraft_session::{NotCompleted, classify_join};
 use mcrs_minecraft_text::Text;
@@ -91,7 +92,6 @@ fn session_join_call(session: &SessionCall, request: &JoinRequest<'_>) -> Result
 #[derive(Clone, Debug)]
 pub struct OnlineLogin {
     pub access_token: Option<AccessToken>,
-    pub join_url: String,
     #[cfg(not(target_family = "wasm"))]
     pub session: SessionCall,
     #[cfg(not(target_family = "wasm"))]
@@ -103,7 +103,6 @@ impl Default for OnlineLogin {
     fn default() -> Self {
         Self {
             access_token: None,
-            join_url: DEFAULT_JOIN_URL.to_owned(),
             #[cfg(not(target_family = "wasm"))]
             session: SessionCall::new(),
             #[cfg(not(target_family = "wasm"))]
@@ -156,7 +155,16 @@ pub async fn configure<S: ByteStream>(mut io: PacketIo<S>, join: Join) -> anyhow
     let mut collected = Configuration::default();
     let configuration = loop {
         let (id, body) = io.recv_frame().await?;
-        let finished = collected.read(id, &body, join.holds_vanilla_pack, &mut io)?;
+        let finished = collected.read(
+            id,
+            &body,
+            if join.holds_vanilla_pack {
+                VanillaPack::Held
+            } else {
+                VanillaPack::Absent
+            },
+            &mut io,
+        )?;
         io.flush().await?;
         if let Some(configuration) = finished {
             break configuration;
@@ -230,8 +238,7 @@ async fn log_in<S: ByteStream>(
         } else if id == ClientboundLoginFinished::ID {
             let (profile, options) = match switch_mode {
                 SwitchMode::Immediate => (
-                    decode_body::<login_26_3::clientbound::ClientboundLoginFinished>(&body)?
-                        .profile,
+                    decode_body::<login_26_3::ClientboundLoginFinished>(&body)?.profile,
                     OptionFlags::new(),
                 ),
                 SwitchMode::Acknowledged => {
@@ -258,7 +265,7 @@ async fn rsa_key_exchange<S: ByteStream>(
     join: &Join,
     body: &[u8],
 ) -> anyhow::Result<()> {
-    let hello = decode_body::<login_26_3::clientbound::ClientboundHello>(body)?;
+    let hello = decode_body::<login_26_3::ClientboundHello>(body)?;
     let challenge: [u8; 4] = hello.verify_token.try_into().map_err(|_| {
         anyhow!(
             "the challenge has {} bytes, not 4",
@@ -275,7 +282,7 @@ async fn rsa_key_exchange<S: ByteStream>(
         let hash = server_hash(hello.server_id.0, &secret, hello.public_key)?;
         join_session_server(join, &hash).await?;
     }
-    io.send_packet(&login_26_3::serverbound::ServerboundKey {
+    io.send_packet(&login_26_3::ServerboundKey {
         shared_secret: &encrypted.secret,
         verify_token: &encrypted.challenge,
     })
@@ -348,7 +355,6 @@ async fn run_join_call(
 ) -> Result<(), JoinFailure> {
     let call = join.online.join_call;
     let session = join.online.session.clone();
-    let url = join.online.join_url.clone();
     let access_token = token.0.clone();
     let server_hash = server_hash.to_owned();
     let profile_id = join.profile_id;
@@ -356,7 +362,7 @@ async fn run_join_call(
         call(
             &session,
             &JoinRequest {
-                url: &url,
+                url: DEFAULT_JOIN_URL,
                 client_version: VERSION.id,
                 access_token: &access_token,
                 profile_id,
@@ -378,15 +384,17 @@ async fn run_join_call(
 }
 
 pub(crate) fn write_first_configuration_packets(out: &mut impl WritePacket, view_distance: u8) {
-    out.write_packet(&ServerboundCustomPayload::from(Payload::Brand(Brand {
-        brand: identity::BRAND,
-    })));
-    out.write_packet(&ServerboundCustomPayload::from(Payload::ModList(ModList(
-        vec![(
+    out.write_packet(&ServerboundCustomPayload::from(ServerboundPayload::Brand(
+        Brand {
+            brand: identity::BRAND,
+        },
+    )));
+    out.write_packet(&ServerboundCustomPayload::from(
+        ServerboundPayload::ModList(ModList(vec![(
             identity::MOD_ENTRY,
             PropertyMap(vec![(identity::COMMIT_PROPERTY, identity::COMMIT_HASH)]),
-        )],
-    ))));
+        )])),
+    ));
     out.write_packet(&ServerboundClientInformation(client_information(
         view_distance,
     )));
@@ -407,6 +415,12 @@ pub fn client_information(view_distance: u8) -> ClientInformation<'static> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VanillaPack {
+    Held,
+    Absent,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "bevy", derive(bevy_ecs::component::Component))]
 pub struct Configuration {
@@ -420,7 +434,7 @@ impl Configuration {
         &mut self,
         id: i32,
         body: &Bytes,
-        holds_vanilla_pack: bool,
+        vanilla_pack: VanillaPack,
         out: &mut impl WritePacket,
     ) -> anyhow::Result<Option<Configuration>> {
         if id == ClientboundSelectKnownPacks::ID {
@@ -430,11 +444,12 @@ impl Configuration {
                 id: "core",
                 version: VERSION.id,
             };
-            let known_packs = if holds_vanilla_pack && offer.known_packs.contains(&vanilla) {
-                vec![vanilla]
-            } else {
-                Vec::new()
-            };
+            let known_packs =
+                if vanilla_pack == VanillaPack::Held && offer.known_packs.contains(&vanilla) {
+                    vec![vanilla]
+                } else {
+                    Vec::new()
+                };
             self.vanilla_known = !known_packs.is_empty();
             out.write_packet_fallible(&ServerboundSelectKnownPacks { known_packs })?;
         } else if id == ClientboundRegistryData::ID {
@@ -459,9 +474,9 @@ impl Configuration {
 mod tests {
     use super::*;
     use mcrs_minecraft_protocol::decode::PacketDecoder;
-    use mcrs_minecraft_protocol::packets::login::serverbound::ServerboundLoginAcknowledged;
-    use mcrs_minecraft_protocol::packets::status::clientbound::StatusResponse;
-    use mcrs_minecraft_protocol::profile::GameProfile;
+    use mcrs_minecraft_protocol::login::GameProfile;
+    use mcrs_minecraft_protocol::login::ServerboundLoginAcknowledged;
+    use mcrs_minecraft_protocol::status::StatusResponse;
     use mcrs_minecraft_protocol::{Decode, Encode, PacketEncoder};
     use std::borrow::Cow;
     use std::time::Duration;
@@ -519,12 +534,15 @@ mod tests {
             ]
         );
 
-        let Payload::Brand(brand) = Payload::decode(&mut &frames[0].body[..]).unwrap() else {
+        let ServerboundPayload::Brand(brand) =
+            ServerboundPayload::decode(&mut &frames[0].body[..]).unwrap()
+        else {
             panic!("the first payload is not a brand");
         };
         assert_eq!(brand.brand, identity::BRAND);
 
-        let Payload::ModList(ModList(entries)) = Payload::decode(&mut &frames[1].body[..]).unwrap()
+        let ServerboundPayload::ModList(ModList(entries)) =
+            ServerboundPayload::decode(&mut &frames[1].body[..]).unwrap()
         else {
             panic!("the second payload is not a mod list");
         };

@@ -1,13 +1,13 @@
 # mcrs_minecraft_protocol
 
-A protocol library for _Minecraft: Java Edition_. Use this to build clients, servers, proxies, or something novel!
+A protocol library for _Minecraft: Java Edition_.
 
-`mcrs_minecraft_protocol` defines the framing of Minecraft's network packets, the process for encoding and decoding them, and the [packets](packets) that carry no game data: handshake, status, login, configuration, and the play packets that keep the connection alive or change its state. The play packets with game data are in `mcrs_minecraft_protocol_game`. To encode and decode packets, use the [`PacketEncoder`] and [`PacketDecoder`] types.
+`mcrs_minecraft_protocol` defines the framing of Minecraft's network packets, the process for encoding and decoding them, and the packets that carry no game data: handshake, status, login, configuration, and the play packets that keep the connection alive or change its state. The play packets with game data are in `mcrs_minecraft_protocol_game`. To encode and decode packets, use the [`PacketEncoder`] and [`PacketDecoder`] types.
 
 The `Encode` and `Decode` traits, the variable-length integers and the codecs for primitives come from `mcrs_minecraft_wire`, and this crate re-exports them. Each vocabulary crate implements the traits for its own types, so a crate that needs only the codec does not depend on this crate.
 
 ```rust
-use mcrs_minecraft_protocol::packets::login::clientbound::LoginCompression;
+use mcrs_minecraft_protocol::login::LoginCompression;
 use mcrs_minecraft_protocol::{Decode, Packet, PacketDecoder, PacketEncoder, VarInt};
 
 let mut encoder = PacketEncoder::new();
@@ -16,15 +16,12 @@ let packet = LoginCompression {
     threshold: VarInt(256),
 };
 
-// Encode our packet struct into a frame.
 encoder.append_packet(&packet).unwrap();
 
-// Take our encoded frame(s) out of the encoder.
 let bytes = encoder.take();
 
 let mut decoder = PacketDecoder::new();
 
-// Put them in the decoder.
 decoder.queue_bytes(bytes);
 
 // Get the next packet "frame" from the decoder. A frame holds the packet's id and the
@@ -32,7 +29,6 @@ decoder.queue_bytes(bytes);
 let frame = decoder.try_next_packet().unwrap().unwrap();
 assert_eq!(frame.id, LoginCompression::ID);
 
-// Decode the body into the packet struct we started from.
 let decoded = LoginCompression::decode(&mut &frame.body[..]).unwrap();
 assert_eq!(decoded.threshold, packet.threshold);
 ```

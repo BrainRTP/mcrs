@@ -6,9 +6,9 @@ use mcrs_minecraft_core::VERSION;
 use mcrs_minecraft_network::RawConnection;
 use mcrs_minecraft_network::join::{Join, Joined, join};
 use mcrs_minecraft_network::packet_io::PacketIo;
-use mcrs_minecraft_protocol::packets::common::serverbound::{KeepAlive, Pong};
-use mcrs_minecraft_protocol::packets::game::clientbound::ClientboundKeepAlive;
-use mcrs_minecraft_protocol::packets::game::serverbound::ServerboundKeepAlive;
+use mcrs_minecraft_protocol::common::{KeepAlive, Pong};
+use mcrs_minecraft_protocol::game::ClientboundKeepAlive;
+use mcrs_minecraft_protocol::game::ServerboundKeepAlive;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{Decode, Packet, WritePacket};
 use mcrs_minecraft_protocol_clientbound::clientbound::{
@@ -19,18 +19,21 @@ use mcrs_minecraft_protocol_serverbound::serverbound::{
     ServerboundPlayerLoaded, ServerboundPong,
 };
 
-pub const TICK: Duration = Duration::from_millis(50);
-pub const VIEW_DISTANCE: u8 = 10;
-pub const DESIRED_CHUNKS_PER_TICK: f32 = 64.0;
+pub(crate) const TICK: Duration = Duration::from_millis(50);
+pub(crate) const VIEW_DISTANCE: u8 = 10;
+pub(crate) const DESIRED_CHUNKS_PER_TICK: f32 = 64.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Upkeep {
+pub(crate) enum Upkeep {
     Handled,
     Teleported(DVec3),
     Other,
 }
 
-pub async fn connect(address: SocketAddr, username: String) -> anyhow::Result<RawConnection> {
+pub(crate) async fn connect(
+    address: SocketAddr,
+    username: String,
+) -> anyhow::Result<RawConnection> {
     let io = PacketIo::connect(address).await?;
     let Joined { connection, .. } = join(
         io,
@@ -50,7 +53,7 @@ pub async fn connect(address: SocketAddr, username: String) -> anyhow::Result<Ra
     Ok(connection)
 }
 
-pub fn answer_upkeep(
+pub(crate) fn answer_upkeep(
     connection: &mut RawConnection,
     id: i32,
     body: &mut &[u8],
@@ -81,7 +84,7 @@ pub fn answer_upkeep(
     Ok(Upkeep::Handled)
 }
 
-pub fn announce_loaded(connection: &mut RawConnection) {
+pub(crate) fn announce_loaded(connection: &mut RawConnection) {
     connection.write_packet(&ServerboundPlayerLoaded);
     connection.write_packet(&ServerboundPlayerAbilities { flying: true });
 }

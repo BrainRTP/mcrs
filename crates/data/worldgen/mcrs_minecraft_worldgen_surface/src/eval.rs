@@ -1,5 +1,5 @@
 use crate::compile::{MaterialProgram, SurfaceNoise, Tri};
-use crate::condition::{CompiledCondition, CondId, Condition, NoiseId, Scope};
+use crate::condition::{CompiledCondition, CondId, Condition, NoiseDims, NoiseId, Scope};
 use crate::noise_band::NoiseBand;
 use crate::op::{Op, VeinId};
 use crate::residual::{Fill, GradientFill, Residual, Segment};
@@ -50,6 +50,7 @@ pub struct MaterialScratch {
     column: ColumnScratch,
     band_answers: Vec<BandOutcome>,
     band_pieces: Vec<(i32, i32, SettledState)>,
+    settled: Vec<(i32, i32, SettledState)>,
     band_pending: Vec<Pending>,
     band_ys: Vec<f64>,
     band_values: Vec<f32>,
@@ -395,18 +396,22 @@ where
         ceiling: i32,
         depth_above: i32,
         water_level: i32,
-        out: &mut Vec<(i32, i32, SettledState)>,
     ) {
+        let mut out = std::mem::take(&mut self.scratch.settled);
         out.clear();
         self.scratch.gradients.clear();
         self.close_window();
-        if self.scratch.bypass_shortcuts {
-            return;
+        if !self.scratch.bypass_shortcuts {
+            if top - bottom >= SHORT_RUN {
+                self.settle_run(top, bottom, ceiling, depth_above, water_level, &mut out);
+            }
+            self.open_window(top, bottom, &out);
         }
-        if top - bottom >= SHORT_RUN {
-            self.settle_run(top, bottom, ceiling, depth_above, water_level, out);
-        }
-        self.open_window(top, bottom, out);
+        self.scratch.settled = out;
+    }
+
+    pub fn settled(&self) -> &[(i32, i32, SettledState)] {
+        &self.scratch.settled
     }
 
     fn close_window(&mut self) {
@@ -465,8 +470,11 @@ where
                 break;
             };
             let cell_of = |y: i32| {
-                (y - min_y)
-                    .div_euclid(layout.grid.cell().y)
+                layout
+                    .grid
+                    .step()
+                    .y
+                    .floor_div(y - min_y)
                     .clamp(0, layout.grid.size().y - 1)
             };
             cells_known &= (top - min_y) / layout.grid.cell().y < layout.grid.size().y;
@@ -743,7 +751,7 @@ where
             if self.memoise
                 && !self.chunkwide
                 && let Some(band) = self.program.noise_band(guard)
-                && band.is_3d
+                && band.dims == NoiseDims::Volumetric
                 && self.settle_band(band, piece, out)
             {
                 return;
@@ -1101,7 +1109,7 @@ where
                     if self.memoise
                         && let Some(band) = program.noise_band(pc)
                     {
-                        let value = self.noise(band.noise, band.is_3d);
+                        let value = self.noise(band.noise, band.dims);
                         pc = band.thresholds.select(value);
                     } else if self.test(condition) {
                         pc += 1;
@@ -1150,7 +1158,10 @@ where
     }
 
     fn compute_surface_depth(&mut self) -> i32 {
-        let noise = self.noise(self.program.surface_noise(SurfaceNoise::Surface), false);
+        let noise = self.noise(
+            self.program.surface_noise(SurfaceNoise::Surface),
+            NoiseDims::Planar,
+        );
         let mut random = self
             .program
             .noise_random_at(IVec3::new(self.block_x, 0, self.block_z));
@@ -1164,7 +1175,7 @@ where
         self.surface_secondary_stamp = self.gen_xz;
         self.surface_secondary = self.noise(
             self.program.surface_noise(SurfaceNoise::SurfaceSecondary),
-            false,
+            NoiseDims::Planar,
         );
         self.surface_secondary
     }
@@ -1178,8 +1189,11 @@ where
         self.biome
     }
 
-    pub(crate) fn noise(&mut self, noise: NoiseId, is_3d: bool) -> f64 {
-        let stamp = if is_3d { self.gen_y } else { self.gen_xz };
+    pub(crate) fn noise(&mut self, noise: NoiseId, dims: NoiseDims) -> f64 {
+        let stamp = match dims {
+            NoiseDims::Volumetric => self.gen_y,
+            NoiseDims::Planar => self.gen_xz,
+        };
         if self.memoise
             && let Some(&(held, value)) = self.scratch.noises.get(noise as usize)
             && held == stamp
@@ -1189,8 +1203,11 @@ where
         let Some(sampler) = self.program.noise(self.router, noise) else {
             return 0.0;
         };
-        let y = if is_3d { f64::from(self.block_y) } else { 0.0 };
-        let value = match self.windowed_noise(noise, is_3d) {
+        let y = match dims {
+            NoiseDims::Volumetric => f64::from(self.block_y),
+            NoiseDims::Planar => 0.0,
+        };
+        let value = match self.windowed_noise(noise, dims) {
             Some(value) => value,
             None => f64::from(sampler.get(f64::from(self.block_x), y, f64::from(self.block_z))),
         };
@@ -1200,8 +1217,11 @@ where
         value
     }
 
-    fn windowed_noise(&mut self, noise: NoiseId, is_3d: bool) -> Option<f64> {
-        if !is_3d || !self.memoise || !(self.window_lo..=self.window_hi).contains(&self.block_y) {
+    fn windowed_noise(&mut self, noise: NoiseId, dims: NoiseDims) -> Option<f64> {
+        if dims == NoiseDims::Planar
+            || !self.memoise
+            || !(self.window_lo..=self.window_hi).contains(&self.block_y)
+        {
             return None;
         }
         let stride = self.veins.size().y as usize;
@@ -1301,7 +1321,7 @@ where
         let cell_min = min + IVec3::new(cx, cy, cz) * layout.grid.cell();
         let cell_max = cell_min + layout.grid.cell() - 1;
 
-        let lattice = SampleGrid::new(layout.grid.size() + IVec3::ONE, min, layout.grid.cell());
+        let lattice = SampleGrid::new(layout.grid.size() + IVec3::ONE, min, layout.grid.step());
         self.pin_vein_lattice(vein, bounds, lattice);
         if self.vein_row_closed(layout, bounds, &lattice, cy) {
             if let Some(cell) = self.scratch.vein_cells.get_mut(slot) {
@@ -1514,9 +1534,9 @@ where
                 noise,
                 min,
                 max,
-                is_3d,
+                dims,
             } => {
-                let value = self.noise(noise, is_3d);
+                let value = self.noise(noise, dims);
                 value >= min.0 && value <= max.0
             }
             Condition::VerticalGradient {
@@ -1595,7 +1615,7 @@ where
     pub fn bandlands_at(&mut self, y: i32) -> Option<VoxelId> {
         let noise = self.noise(
             self.program.surface_noise(SurfaceNoise::ClayBandsOffset),
-            false,
+            NoiseDims::Planar,
         );
         let offset = ((noise as f32 * 4.0) + 0.5).floor() as i32;
         self.program.clay_band(y + offset)
@@ -1664,7 +1684,7 @@ fn plan_veins(
         scratch.vein_strip.push(at);
         let Some(grid) = program.vein_grid(index) else {
             scratch.vein_layout.push(VeinCells {
-                grid: VeinGrid::column(router.noise.height),
+                grid: program.vein_column(),
                 at,
                 rows_at: scratch.vein_rows.len(),
                 open_rows: OpenRows { first: 0, last: 0 },
@@ -1742,6 +1762,7 @@ mod tests {
         MaterialCondition, MaterialConditionHolder, MaterialRule, MaterialRuleHolder,
     };
     use mcrs_minecraft_block_predicate::block_state::BlockState;
+    use mcrs_minecraft_noise::sample_grid::GridStep;
     use mcrs_minecraft_resource::ResourceLocationBuf;
     use mcrs_minecraft_value_provider::VerticalAnchor;
     use mcrs_minecraft_worldgen_density_router::RouterBuild;
@@ -1809,8 +1830,8 @@ mod tests {
             &[0],
         );
         eval.begin_strip(0, 0, 0, 0);
-        let mut settled = Vec::new();
-        eval.settled_runs(20, 10, 20, 1, NO_WATER, &mut settled);
+        eval.settled_runs(20, 10, 20, 1, NO_WATER);
+        let settled = eval.settled().to_vec();
 
         let mut covered = 0;
         for &(lo, hi, state) in &settled {
@@ -1865,7 +1886,7 @@ mod tests {
                 let grid = SampleGrid::new(
                     IVec3::new(8, height, 8),
                     IVec3::new(block_x, min_y, block_z),
-                    IVec3::new(2, 1, 2),
+                    GridStep::of(IVec3::new(2, 1, 2)).unwrap(),
                 );
                 density.clear();
                 density.resize(grid.len(), 0.0);

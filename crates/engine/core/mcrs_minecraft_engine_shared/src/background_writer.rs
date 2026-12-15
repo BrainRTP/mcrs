@@ -55,12 +55,45 @@ impl<J: WriteJob> BackgroundWriter<J> {
         self.pending.is_none() && self.writing.is_none()
     }
 
+    pub fn detach(self) {
+        let Self { pending, writing } = self;
+        let Some(pool) = IoTaskPool::try_get() else {
+            if let Some(task) = writing {
+                task.detach();
+            }
+            if let Some(job) = pending {
+                job.run();
+            }
+            return;
+        };
+        if pending.is_none() {
+            if let Some(task) = writing {
+                task.detach();
+            }
+            return;
+        }
+        pool.spawn(async move {
+            if let Some(task) = writing {
+                task.await;
+            }
+            if let Some(job) = pending {
+                job.run();
+            }
+        })
+        .detach();
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn running(task: Task<J::Output>) -> Self {
         Self {
             pending: None,
             writing: Some(task),
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_pending(&self) -> bool {
+        self.pending.is_some()
     }
 
     fn start(&mut self, mut sink: impl FnMut(J::Output)) {

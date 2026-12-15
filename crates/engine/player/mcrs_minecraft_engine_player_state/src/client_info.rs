@@ -2,10 +2,10 @@ use alloc::string::{String, ToString};
 use bevy_app::{App, Plugin};
 use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::prelude::{Commands, Component, Entity, On, Query};
-use mcrs_minecraft_network::event::Received;
-use mcrs_minecraft_protocol::packets::common::serverbound::ClientInformation;
-use mcrs_minecraft_protocol::packets::configuration::serverbound::ServerboundClientInformation as ConfigurationPacket;
-use mcrs_minecraft_protocol::setting::ChatMode;
+use mcrs_minecraft_engine_packet_events::Received;
+use mcrs_minecraft_protocol::client_information::ChatMode;
+use mcrs_minecraft_protocol::client_information::ClientInformation;
+use mcrs_minecraft_protocol::configuration::ServerboundClientInformation as ConfigurationPacket;
 use mcrs_minecraft_protocol_serverbound::serverbound::ServerboundClientInformation as GamePacket;
 
 pub struct ClientInfoPlugin;

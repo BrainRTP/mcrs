@@ -1,24 +1,31 @@
 use crate::crate_dirs::CrateDirs;
+use crate::error::KeysError;
 
-pub const KEYS_CRATE: &str = "mcrs_minecraft_keys";
+pub(crate) const KEYS_CRATE: &str = "mcrs_minecraft_keys";
 
 pub const CATALOG_CRATE: &str = "mcrs_minecraft_registry_catalog";
 
-pub const REGISTRY_KEYS: &str = "registry_keys";
+pub(crate) const REGISTRY_KEYS: &str = "registry_keys";
 
-pub struct Target {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CrateKind {
+    Plain,
+    Key,
+}
+
+pub(crate) struct Target {
     pub krate: String,
-    pub key_crate: bool,
+    pub kind: CrateKind,
     pub definitions: String,
     pub modules: Vec<String>,
     pub statics: Vec<(u16, String)>,
 }
 
 impl Target {
-    pub fn new(krate: &str, key_crate: bool) -> Self {
+    pub fn new(krate: &str, kind: CrateKind) -> Self {
         Target {
             krate: krate.to_owned(),
-            key_crate,
+            kind,
             definitions: String::new(),
             modules: Vec::new(),
             statics: Vec::new(),
@@ -37,7 +44,7 @@ impl Target {
         }
     }
 
-    pub fn source(&self, module: &str, dirs: &CrateDirs) -> Result<String, String> {
+    pub fn source(&self, module: &str, dirs: &CrateDirs) -> Result<String, KeysError> {
         dirs.source(&self.krate, module)
     }
 
@@ -54,7 +61,7 @@ impl Target {
     }
 }
 
-pub fn registry_file(target: &Target) -> String {
+pub(crate) fn registry_file(target: &Target) -> String {
     format!(
         "use mcrs_minecraft_resource::{{ResourceLocation, rl}};\n\
          \n\
@@ -63,7 +70,7 @@ pub fn registry_file(target: &Target) -> String {
     )
 }
 
-pub fn registry_keys_file(target: &Target) -> String {
+pub(crate) fn registry_keys_file(target: &Target) -> String {
     let mut out = String::new();
     let mut statics = target.statics.clone();
     statics.sort_by_key(|&(protocol_id, _)| protocol_id);
@@ -99,10 +106,10 @@ fn module_lines(modules: &[String]) -> String {
     out
 }
 
-pub fn lib_file(modules: &[String]) -> String {
+pub(crate) fn lib_file(modules: &[String]) -> String {
     format!("{}\npub use registry::*;\n", module_lines(modules))
 }
 
-pub fn key_crate_lib_file(modules: &[String]) -> String {
+pub(crate) fn key_crate_lib_file(modules: &[String]) -> String {
     module_lines(modules)
 }

@@ -1,6 +1,9 @@
+use mcrs_minecraft_noise::sample_grid::GridStep;
+use mcrs_minecraft_numeric::Divisor;
 use mcrs_minecraft_resource::ResourceLocationBuf;
 use mcrs_voxel::{BlockPos, BoundingBox, ColumnPos};
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -8,8 +11,8 @@ use glam::IVec3;
 use mcrs_minecraft_biome::biome_climate::{BiomeClimate, RAIN_TEMPERATURE, temperature};
 use mcrs_minecraft_biome::climate::TargetPoint;
 use mcrs_minecraft_biome::source::BiomeSource;
-use mcrs_minecraft_block_predicate::predicate::HeightmapName;
 use mcrs_minecraft_chunk::VoxelId;
+use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_noise::sample_grid::SampleGrid;
 use mcrs_minecraft_random::legacy::LegacyRandom;
 use mcrs_minecraft_value_provider::HeightContext;
@@ -21,11 +24,12 @@ use mcrs_minecraft_worldgen_density_router::NoiseRouter;
 use mcrs_minecraft_worldgen_density_router::NoiseTerrain;
 use mcrs_minecraft_worldgen_feature::placer::{BiomeMask, WorldStates};
 use mcrs_minecraft_worldgen_feature::template::Projection;
+use mcrs_minecraft_worldgen_structure::TerrainAdaptation;
+use mcrs_minecraft_worldgen_structure::placement::FrozenPlacement;
 use mcrs_minecraft_worldgen_structure::placement::{
-    SpreadPlacement, excluded_in_range, fixed_biome_window, frequency_gate, ring_starts,
-    scan_biome_window, select_with_removal,
+    excluded_in_range, fixed_biome_window, frequency_gate, ring_starts, scan_biome_window,
+    select_with_removal,
 };
-use mcrs_minecraft_worldgen_structure::{StructurePlacement, TerrainAdaptation};
 use rayon::prelude::*;
 
 use crate::base_height::{base_column, base_height, extent, heightmap_kind};
@@ -36,11 +40,12 @@ use crate::probe_lattice::ProbeLattice;
 use mcrs_minecraft_biome::DecorationStep;
 use mcrs_minecraft_heightmap::HeightmapKinds;
 use mcrs_minecraft_heightmap::HeightmapPredicates;
+use mcrs_minecraft_structure_piece::piece::Junction;
 use mcrs_minecraft_worldgen_structure::frozen::{
     DimensionStructureTables, FrozenSet, FrozenStructure, FrozenStructures, SetId, StructureId,
 };
 use mcrs_minecraft_worldgen_structure::locate::{LocatePlacement, MAX_SEARCH_RADIUS, locate};
-use mcrs_minecraft_worldgen_structure::piece::{Junction, Piece, Start};
+use mcrs_minecraft_worldgen_structure::piece::{Piece, Start};
 use mcrs_minecraft_worldgen_structure::piece_nbt::PieceContext;
 use mcrs_minecraft_worldgen_structure::plan::{layout, site};
 use mcrs_minecraft_worldgen_structure::site::{BaseColumn, Context, Site, SiteWorld};
@@ -70,6 +75,7 @@ impl BiomeLookup {
 }
 
 pub const MAX_STRUCTURE_DISTANCE: i32 = 8;
+const QUART_STEP: GridStep = GridStep::splat(Divisor::positive(4).unwrap());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct StartTile {
@@ -81,11 +87,12 @@ const _: () = assert!(StartTile::SIDE == 2 * MAX_STRUCTURE_DISTANCE);
 
 impl StartTile {
     pub const SIDE: i32 = 16;
+    const SIDE_STEP: Divisor<NonZeroU32> = Divisor::positive(Self::SIDE).unwrap();
 
     pub fn containing(chunk: ColumnPos) -> StartTile {
         StartTile {
-            x: chunk.x.div_euclid(Self::SIDE),
-            z: chunk.z.div_euclid(Self::SIDE),
+            x: Self::SIDE_STEP.floor_div(chunk.x),
+            z: Self::SIDE_STEP.floor_div(chunk.z),
         }
     }
 
@@ -174,7 +181,7 @@ pub fn origin_needs_spawn(
         .live
         .iter()
         .filter_map(|(set, _)| frozen_set(&tables.frozen, *set))
-        .find(|set| matches!(set.placement, StructurePlacement::DimensionOrigin {}));
+        .find(|set| matches!(set.placement, FrozenPlacement::DimensionOrigin));
     match origin {
         Some(set) => Err(OriginNeedsSpawn {
             set: set.id.clone(),
@@ -248,23 +255,23 @@ impl StructureIndex {
         let excluding = frozen_set.exclusion.map(|(other, _)| other);
         let excluded = |test| excluding.is_some_and(|other| self.gate(other, test));
         match &frozen_set.placement {
-            StructurePlacement::RandomSpread { .. } => SpreadPlacement::of(&frozen_set.placement)
-                .is_some_and(|spread| spread.is_structure_chunk(self.inputs.seed, pos, excluded)),
-            StructurePlacement::ConcentricRings { spreading, .. } => {
+            FrozenPlacement::RandomSpread { spread, .. } => {
+                spread.is_structure_chunk(self.inputs.seed, pos, excluded)
+            }
+            FrozenPlacement::ConcentricRings {
+                salt,
+                frequency,
+                reduction,
+                ..
+            } => {
                 self.rings(set)
                     .is_some_and(|positions| positions.contains(&pos))
-                    && frequency_gate(
-                        self.inputs.seed,
-                        spreading.salt.0,
-                        spreading.frequency.0 as f32,
-                        spreading.frequency_reduction_method,
-                        pos,
-                    )
+                    && frequency_gate(self.inputs.seed, *salt, *frequency, *reduction, pos)
                     && !frozen_set
                         .exclusion
                         .is_some_and(|(_, range)| excluded_in_range(range, pos, excluded))
             }
-            StructurePlacement::DimensionOrigin {} => pos == ColumnPos::new(0, 0),
+            FrozenPlacement::DimensionOrigin => pos == ColumnPos::new(0, 0),
         }
     }
 
@@ -331,38 +338,23 @@ impl StructureIndex {
             };
             let placement = &frozen_set.placement;
             match placement {
-                StructurePlacement::RandomSpread { .. } => match SpreadPlacement::of(placement) {
-                    Some(spread) if spread.spacing > 0 => {
-                        for grid_x in
-                            min.x.div_euclid(spread.spacing)..=max.x.div_euclid(spread.spacing)
-                        {
-                            for grid_z in
-                                min.z.div_euclid(spread.spacing)..=max.z.div_euclid(spread.spacing)
-                            {
-                                candidates.push(spread.potential_chunk(
-                                    self.inputs.seed,
-                                    ColumnPos::new(
-                                        grid_x * spread.spacing,
-                                        grid_z * spread.spacing,
-                                    ),
-                                ));
-                            }
+                FrozenPlacement::RandomSpread { spread, .. } => {
+                    let step = spread.spacing;
+                    for grid_x in step.floor_div(min.x)..=step.floor_div(max.x) {
+                        for grid_z in step.floor_div(min.z)..=step.floor_div(max.z) {
+                            candidates.push(spread.potential_chunk(
+                                self.inputs.seed,
+                                ColumnPos::new(grid_x * step.get(), grid_z * step.get()),
+                            ));
                         }
                     }
-                    _ => {
-                        for x in min.x..=max.x {
-                            for z in min.z..=max.z {
-                                candidates.push(ColumnPos::new(x, z));
-                            }
-                        }
-                    }
-                },
-                StructurePlacement::ConcentricRings { .. } => {
+                }
+                FrozenPlacement::ConcentricRings { .. } => {
                     if let Some(positions) = self.rings(*set) {
                         candidates.extend_from_slice(positions);
                     }
                 }
-                StructurePlacement::DimensionOrigin {} => {
+                FrozenPlacement::DimensionOrigin => {
                     candidates.push(ColumnPos::new(0, 0));
                 }
             }
@@ -659,7 +651,7 @@ fn ring_sets(
         .iter()
         .filter_map(|(set, _)| {
             let frozen_set = frozen_set(frozen, *set)?;
-            let StructurePlacement::ConcentricRings {
+            let FrozenPlacement::ConcentricRings {
                 distance,
                 spread,
                 count,
@@ -692,7 +684,7 @@ fn ring_sets(
                     }
                     BiomeLookup::None => None,
                 };
-            let positions = ring_starts(seed, distance.0, spread.0, count.0)
+            let positions = ring_starts(seed, *distance, *spread, *count)
                 .into_par_iter()
                 .map_init(Workspace::new, |ws, (initial, mut fork)| {
                     find(ws, initial, &mut fork).unwrap_or(initial)
@@ -716,7 +708,7 @@ fn plane_admits(
     let volume = SampleGrid::new(
         IVec3::new(side, 1, side),
         IVec3::new(quart_x * 4, 0, quart_z * 4),
-        IVec3::splat(4),
+        QUART_STEP,
     );
     let mut values = vec![0.0f32; CLIMATE_ROOTS.len() * cells];
     router.fill_climate(ws, &volume, &mut values);
@@ -731,12 +723,10 @@ fn plane_admits(
 }
 
 fn target_points(values: &[f32], cells: usize) -> impl Iterator<Item = TargetPoint> + '_ {
-    let mut rows = values.chunks_exact(cells.max(1));
-    let mut row = || rows.next().unwrap_or_default();
+    let row = |root: usize| values.iter().skip(root * cells).take(cells);
     let (temperature, humidity, continentalness, erosion, depth, weirdness) =
-        (row(), row(), row(), row(), row(), row());
+        (row(0), row(1), row(2), row(3), row(4), row(5));
     temperature
-        .iter()
         .zip(humidity)
         .zip(continentalness)
         .zip(erosion)
@@ -814,7 +804,7 @@ impl SiteWorld for View<'_> {
         let volume = SampleGrid::new(
             IVec3::new(1, cells as i32, 1),
             IVec3::new((x >> 2) * 4, min_quart_y * 4, (z >> 2) * 4),
-            IVec3::splat(4),
+            QUART_STEP,
         );
         let mut values = vec![0.0f32; CLIMATE_ROOTS.len() * cells];
         self.index
@@ -853,7 +843,7 @@ impl SiteWorld for View<'_> {
         };
         let size = hi - lo + IVec3::ONE;
         let cells = (size.x * size.y * size.z) as usize;
-        let volume = SampleGrid::new(size, lo * 4, IVec3::splat(4));
+        let volume = SampleGrid::new(size, lo * 4, QUART_STEP);
         let mut values = vec![0.0f32; CLIMATE_ROOTS.len() * cells];
         self.index
             .inputs

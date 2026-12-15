@@ -10,7 +10,7 @@ use mcrs_minecraft_engine_column_lifecycle::OwnedColumns;
 use mcrs_minecraft_engine_dimension::{Dimension, InDimension};
 use mcrs_minecraft_engine_section::{
     ColumnIndex, EntityTicking, RandomTickIndex, SectionIndex, SectionStage, SectionStageChanged,
-    SectionStages, spawn_block_entities,
+    SectionStages, Ticking, spawn_block_entities,
 };
 use mcrs_voxel::{ColumnPos, SectionPos};
 use rustc_hash::FxHashMap;
@@ -253,6 +253,14 @@ struct Landing<'a> {
     from: ReadFrom,
 }
 
+fn ticking(random_ticked: bool) -> Ticking {
+    if random_ticked {
+        Ticking::RandomTicked
+    } else {
+        Ticking::Static
+    }
+}
+
 fn land_column(
     mut landing: Landing<'_>,
     stored: StoredColumn,
@@ -287,8 +295,8 @@ fn land_column(
         let Ok((&pos, random_ticked)) = positions.get(section) else {
             continue;
         };
-        let y = pos.y;
-        let content = y
+        let content = pos
+            .y
             .checked_sub(min_section_y)
             .and_then(|index| usize::try_from(index).ok())
             .and_then(|index| contents.get_mut(index))
@@ -298,9 +306,10 @@ fn land_column(
             continue;
         };
         let random_ticks = landing.random_ticks.as_deref_mut();
+        let ticking = ticking(random_ticked);
         if !landing
             .index
-            .land(pos, section, content.blocks, random_ticks, random_ticked)
+            .land(pos, section, content.blocks, random_ticks, ticking)
         {
             stages.set(section, SectionStage::Loading);
             continue;
@@ -311,7 +320,7 @@ fn land_column(
             entity.try_insert(TakenFromStore);
         }
         stages.set(section, SectionStage::Loaded);
-        landed_rows.push(y);
+        landed_rows.push(pos.y);
     }
     let block_entities = block_entities
         .into_iter()
@@ -380,7 +389,7 @@ pub(crate) mod tests {
         StoredColumn::new(
             mcrs_minecraft_chunk_key::chunk_status_keys::ChunkStatus::Full,
             0,
-            mcrs_minecraft_heightmap::ColumnHeightmapSet::new(0, 0),
+            mcrs_minecraft_heightmap::ColumnHeightmapSet::new(16, 0).unwrap(),
         )
     }
 
@@ -389,7 +398,7 @@ pub(crate) mod tests {
         use crate::column_snapshot::ColumnSnapshots;
         use mcrs_minecraft_anvil::{ChunkStructures, RetroGen};
         use mcrs_minecraft_chunk::ChunkBlocks;
-        use mcrs_minecraft_chunk::palette::BiomePalette;
+        use mcrs_minecraft_chunk::voxel_palette::BiomePalette;
         use mcrs_minecraft_engine_dimension::DimensionTypeConfig;
         use mcrs_minecraft_engine_section::{SectionStates, reconcile_columns};
         use mcrs_voxel::BlockStateId;
@@ -466,7 +475,7 @@ pub(crate) mod tests {
         assert_eq!(world.query::<&ColumnStructures>().iter(&world).count(), 1);
         assert_eq!(world.query::<&ColumnRecord>().iter(&world).count(), 1);
         let entity = world.get::<ColumnIndex>(dim).unwrap()[&column].entity;
-        let maps = mcrs_minecraft_heightmap::ColumnHeightmapSet::new(0, 0);
+        let maps = mcrs_minecraft_heightmap::ColumnHeightmapSet::new(16, 0).unwrap();
         world
             .entity_mut(entity)
             .insert((maps.surface, maps.solid, maps.motion, maps.no_leaves));

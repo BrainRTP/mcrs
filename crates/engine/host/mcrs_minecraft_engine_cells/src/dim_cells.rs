@@ -13,7 +13,8 @@ use bevy_platform::cell::SyncCell;
 use bevy_tasks::AsyncComputeTaskPool;
 use bevy_tasks::block_on;
 use bevy_tasks::futures::check_ready;
-use mcrs_engine_cell::{BoxPartition, CellId, CellIndex, Cells, Placement, Tick};
+use mcrs_engine_cell::{BoxPartition, CellId, CellIndex, Cells, Tick};
+use mcrs_engine_link::Placement;
 use mcrs_engine_store::{
     BatchRecord, DiskRead, DiskStore, EncodeEnd, Encoding, ForceOutcome, MemoryDisk,
     RecordDecision, RecordSize, VersionedChunk,
@@ -45,8 +46,8 @@ use mcrs_minecraft_engine_columns::{
     ColumnStoreInput, ColumnStoreMail, ColumnStoreOutput, GenerationAnswer, GenerationAsk,
     SaveRequest,
 };
+use mcrs_minecraft_engine_dimension::RunningDimensions;
 use mcrs_minecraft_engine_dimension::{EntityIdRange, GameRules};
-use mcrs_minecraft_engine_dimensions::RunningDimensions;
 use mcrs_minecraft_engine_player_flow::PersistedSnapshotExt;
 use mcrs_minecraft_engine_player_flow::PlayerTransfer;
 use mcrs_minecraft_engine_shared::{OpList, Weather};
@@ -1424,7 +1425,11 @@ mod tests {
     }
 
     fn column(inhabited_time: i64) -> StoredColumn {
-        let mut column = StoredColumn::new(ChunkStatus::Full, 0, ColumnHeightmapSet::new(0, 0));
+        let mut column = StoredColumn::new(
+            ChunkStatus::Full,
+            0,
+            ColumnHeightmapSet::new(16, 0).unwrap(),
+        );
         column.inhabited_time = inhabited_time;
         column
     }

@@ -6,16 +6,27 @@ use mcrs_minecraft_item_shape::NameLookup;
 use mcrs_minecraft_item_shape::TypedWrite;
 use mcrs_minecraft_item_shape::shapes::SHAPES;
 use mcrs_minecraft_item_shape_codec::SavedSeed;
+use mcrs_minecraft_numeric::{OnEqual, SortKey, SortedVec};
 
 use crate::PatchEntry;
 use crate::Prototype;
 use crate::SavedError;
 use crate::UndecodedWireValue;
-use crate::patch_key::PatchKey;
+use crate::patch_entry::PatchKey;
 
 #[derive(Clone, Debug, Default, PartialEq, Hash)]
 #[cfg_attr(feature = "bevy", derive(bevy_ecs::component::Component))]
-pub struct Patch(Vec<PatchEntry>);
+pub struct Patch(SortedVec<PatchEntry, ByPatchKey>);
+
+struct ByPatchKey;
+
+impl<'a> SortKey<'a, PatchEntry> for ByPatchKey {
+    type Key = PatchKey<'a>;
+
+    fn key(entry: &'a PatchEntry) -> PatchKey<'a> {
+        entry.key()
+    }
+}
 
 impl Deref for Patch {
     type Target = [PatchEntry];
@@ -36,22 +47,16 @@ impl<'a> IntoIterator for &'a Patch {
 
 impl Patch {
     pub fn put_entry(&mut self, entry: PatchEntry) -> bool {
-        match self
+        let unchanged = self
             .0
             .binary_search_by(|present| present.key().cmp(&entry.key()))
-        {
-            Ok(index) => match self.0.get_mut(index) {
-                Some(present) if *present != entry => {
-                    *present = entry;
-                    true
-                }
-                _ => false,
-            },
-            Err(index) => {
-                self.0.insert(index, entry);
-                true
-            }
+            .ok()
+            .and_then(|index| self.0.get(index))
+            .is_some_and(|present| *present == entry);
+        if !unchanged {
+            self.0.insert(entry, OnEqual::Replace);
         }
+        !unchanged
     }
 
     pub fn set_typed<'a, T: TypedWrite<'a>, L: NameLookup>(

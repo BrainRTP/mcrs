@@ -1,14 +1,14 @@
 use mcrs_minecraft_block_predicate::provider::Holder;
 use mcrs_minecraft_codec::Bounded;
+use mcrs_minecraft_codec::Either;
 use mcrs_minecraft_registries::dispatch;
 use mcrs_minecraft_resource::ResourceLocationBuf;
-use mcrs_minecraft_worldgen_density_function::Either;
 use serde::{Deserialize, Serialize};
 
 use crate::proto::{PlacedFeature, ProcessorList, WrappedProcessors};
 use crate::template::Projection;
 
-pub use mcrs_minecraft_structure_piece::piece::LiquidSettings;
+use mcrs_minecraft_structure_piece::piece::LiquidSettings;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -5,7 +5,7 @@ use bevy_ecs::system::{Query, SystemParam};
 use mcrs_minecraft_engine_bridge::{Departing, SessionConnection};
 use mcrs_minecraft_engine_session::{Place, Session, SessionPlacement};
 use mcrs_minecraft_engine_shared::GameProfile;
-use mcrs_minecraft_network::{ConnectionState, ServerSideConnection};
+use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::uuid;
 use mcrs_minecraft_text::Text;
 
@@ -31,12 +31,6 @@ pub fn client_protocol(state: ConnectionState, login: Option<&LoginState>) -> Co
             ConnectionState::Configuration
         }
         state => state,
-    }
-}
-
-pub fn disconnect(con: &mut ServerSideConnection, state: ConnectionState, reason: Text) {
-    if let Err(error) = con.disconnect(state, reason) {
-        tracing::warn!("a disconnect could not be encoded: {error:#}");
     }
 }
 

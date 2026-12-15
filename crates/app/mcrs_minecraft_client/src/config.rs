@@ -10,6 +10,8 @@ use crate::options;
 use bevy::app::App;
 use bevy::ecs::resource::Resource;
 use bevy::math::UVec2;
+#[cfg(not(target_family = "wasm"))]
+use mcrs_minecraft_client_connection::ClientAccount;
 #[cfg(all(feature = "dev", not(target_family = "wasm")))]
 use mcrs_minecraft_client_dev::Guard;
 #[cfg(feature = "dev")]
@@ -23,8 +25,6 @@ use mcrs_minecraft_gui_session::StartOptions;
 use mcrs_minecraft_menu_key::menu_keys::MenuType;
 #[cfg(feature = "dev")]
 use mcrs_minecraft_mesh_format::DrawKind;
-#[cfg(not(target_family = "wasm"))]
-use mcrs_minecraft_network::client::ClientAccount;
 #[cfg(not(target_family = "wasm"))]
 use mcrs_minecraft_network::join::AccessToken;
 #[cfg(not(target_family = "wasm"))]
@@ -155,9 +155,9 @@ impl Knobs {
                 format_args!("expected a render distance from 2 to {MAX_VIEW_DISTANCE} columns"),
             )
             .or(options.view_distance);
-        options.vsync = self.flag("VSYNC", options.vsync);
+        options.vsync = self.flag("VSYNC").unwrap_or(options.vsync);
         options.fullscreen =
-            self.flag("FULLSCREEN", options.fullscreen) && self.resolution().is_none();
+            self.flag("FULLSCREEN").unwrap_or(options.fullscreen) && self.resolution().is_none();
         options
     }
 
@@ -238,7 +238,7 @@ impl Knobs {
         let Some(spec) = self.knob("ARENA") else {
             return default;
         };
-        if let [quads, models, faces] = numbers::<usize>(spec)[..] {
+        if let [quads, models, faces] = numbers(spec)[..] {
             (quads.max(1), models.max(1), faces.max(1))
         } else {
             eprintln!("MCRS_ARENA needs three sizes in megabytes: quads,models,faces");
@@ -246,15 +246,14 @@ impl Knobs {
         }
     }
 
-    pub(crate) fn flag(&self, name: &str, default: bool) -> bool {
-        match self.knob(name).map(str::trim) {
-            Some("0" | "false" | "off" | "no") => false,
-            Some("1" | "true" | "on" | "yes") => true,
-            Some(other) => {
+    pub(crate) fn flag(&self, name: &str) -> Option<bool> {
+        match self.knob(name).map(str::trim)? {
+            "0" | "false" | "off" | "no" => Some(false),
+            "1" | "true" | "on" | "yes" => Some(true),
+            other => {
                 eprintln!("MCRS_{name}={other} takes 0 or 1");
-                default
+                None
             }
-            None => default,
         }
     }
 
@@ -264,7 +263,7 @@ impl Knobs {
 
     #[cfg(all(feature = "singleplayer", not(target_family = "wasm")))]
     pub fn open_to_lan(&self) -> bool {
-        self.flag("OPEN_TO_LAN", false)
+        self.flag("OPEN_TO_LAN") == Some(true)
     }
 
     #[cfg(all(feature = "singleplayer", not(target_family = "wasm")))]
@@ -300,34 +299,39 @@ impl Knobs {
     }
 
     pub fn chunk_map(&self) -> bool {
-        self.flag("CHUNK_MAP", false)
+        self.flag("CHUNK_MAP") == Some(true)
     }
 
     pub fn light_levels(&self) -> bool {
-        self.flag("LIGHT_LEVELS", false)
+        self.flag("LIGHT_LEVELS") == Some(true)
     }
 
     pub fn async_threads(&self) -> usize {
-        self.knob("ASYNC")
-            .and_then(|spec| spec.trim().parse().ok())
-            .unwrap_or_else(async_compute_threads)
+        self.parsed_or("ASYNC", async_compute_threads())
     }
 
     pub fn mesh_per_frame(&self) -> usize {
-        self.knob("MESH")
-            .and_then(|spec| spec.trim().parse().ok())
-            .unwrap_or(MESH_PER_FRAME)
+        self.parsed_or("MESH", MESH_PER_FRAME)
     }
 
     pub fn mesh_in_flight(&self) -> usize {
-        self.knob("MESH_FLIGHT")
-            .and_then(|spec| spec.trim().parse().ok())
-            .unwrap_or(MESH_IN_FLIGHT)
+        self.parsed_or("MESH_FLIGHT", MESH_IN_FLIGHT)
     }
 
     pub fn stats_interval(&self) -> Option<f32> {
-        self.knob("STATS")
-            .map(|spec| spec.trim().parse().unwrap_or(1.0))
+        self.seconds("STATS").map(|interval| interval.as_secs_f32())
+    }
+
+    fn seconds(&self, name: &str) -> Option<std::time::Duration> {
+        let spec = self.knob(name)?;
+        match spec
+            .trim()
+            .parse()
+            .map(std::time::Duration::try_from_secs_f32)
+        {
+            Ok(Ok(interval)) => Some(interval),
+            _ => reject(name, spec, "takes seconds, a number not below 0"),
+        }
     }
 
     pub fn capture_path(&self) -> Option<std::path::PathBuf> {
@@ -378,11 +382,11 @@ impl Knobs {
     }
 
     pub fn occlusion(&self) -> bool {
-        self.flag("OCCLUSION", true)
+        self.flag("OCCLUSION") != Some(false)
     }
 
     pub fn cave(&self) -> bool {
-        self.flag("CAVE", true)
+        self.flag("CAVE") != Some(false)
     }
 
     pub(crate) fn parsed<T: std::str::FromStr>(
@@ -393,6 +397,12 @@ impl Knobs {
     ) -> Option<T> {
         let spec = self.knob(name)?;
         accepts(spec, check).or_else(|| reject(name, spec, expected))
+    }
+
+    fn parsed_or(&self, name: &str, default: usize) -> usize {
+        self.knob(name)
+            .and_then(|spec| spec.trim().parse().ok())
+            .unwrap_or(default)
     }
 
     pub(crate) fn pair<T: std::str::FromStr>(
@@ -517,7 +527,7 @@ impl Knobs {
 impl Knobs {
     pub fn dev(&self) -> DevKnobs {
         DevKnobs {
-            play_at_start: self.flag("PLAY", false),
+            play_at_start: self.flag("PLAY") == Some(true),
             raster_fraction: self.raster_fraction(),
             draw_mask: self.draw_mask(),
             sky_draws_only: self.sky_draws_only(),
@@ -528,14 +538,12 @@ impl Knobs {
             #[cfg(not(target_family = "wasm"))]
             chunk_guard: guard(self.knob("CHUNK_GUARD")),
             #[cfg(not(target_family = "wasm"))]
-            hot_clocks: self.flag("HOT", false),
+            hot_clocks: self.flag("HOT") == Some(true),
             #[cfg(not(target_family = "wasm"))]
             monitor_primary: self.knob("MONITOR").map(str::trim) == Some("primary"),
-            census_interval: self
-                .knob("CENSUS")
-                .map(|spec| spec.trim().parse().unwrap_or(1.0)),
+            census_interval: self.seconds("CENSUS"),
             #[cfg(feature = "telemetry-tracy")]
-            tracy_preview: self.flag("TRACY_PREVIEW", false),
+            tracy_preview: self.flag("TRACY_PREVIEW") == Some(true),
             upload_budget: self.upload_budget(),
         }
     }
@@ -615,7 +623,7 @@ fn guard(value: Option<&str>) -> Option<Guard> {
     }
 }
 
-pub(crate) fn numbers<T: std::str::FromStr>(spec: &str) -> Vec<T> {
+pub(crate) fn numbers(spec: &str) -> Vec<usize> {
     spec.split(',')
         .filter_map(|n| n.trim().parse().ok())
         .collect()
@@ -655,7 +663,7 @@ pub struct TerrainLimits {
     pub arena_scale: usize,
     pub groups: usize,
     pub sections: usize,
-    pub tint_span: u32,
+    pub tint_span: std::num::NonZero<u32>,
 }
 
 #[cfg(test)]

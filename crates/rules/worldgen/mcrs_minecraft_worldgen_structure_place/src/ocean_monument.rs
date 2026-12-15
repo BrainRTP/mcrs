@@ -12,6 +12,12 @@ use mcrs_minecraft_worldgen_template_place::{block_mask, elder_guardian, state};
 use crate::canvas::{PieceCanvas, replaceable_by_structures};
 use mcrs_minecraft_block_key::block_keys::Block;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WingFlip {
+    Straight,
+    Flipped,
+}
+
 #[derive(Clone, Debug)]
 pub struct OceanMonumentBlocks {
     pub gray: Oriented,
@@ -94,8 +100,9 @@ impl<W: WorldGenVolume> Room<'_, '_, W> {
 
     fn water_box(&mut self, min: [i32; 3], max: [i32; 3]) {
         let sea_level = self.c.volume.extent().sea_level;
-        let [x0, y0, z0] = min;
-        let [x1, y1, z1] = max;
+        let Some(([x0, y0, z0], [x1, y1, z1])) = self.c.clipped_box(min, max) else {
+            return;
+        };
         for y in y0..=y1 {
             for x in x0..=x1 {
                 for z in z0..=z1 {
@@ -114,8 +121,9 @@ impl<W: WorldGenVolume> Room<'_, '_, W> {
     }
 
     fn box_on_fill_only(&mut self, min: [i32; 3], max: [i32; 3], target: &Oriented) {
-        let [x0, y0, z0] = min;
-        let [x1, y1, z1] = max;
+        let Some(([x0, y0, z0], [x1, y1, z1])) = self.c.clipped_box(min, max) else {
+            return;
+        };
         for y in y0..=y1 {
             for x in x0..=x1 {
                 for z in z0..=z1 {
@@ -229,8 +237,8 @@ fn building<W: WorldGenVolume>(r: &mut Room<'_, '_, W>) {
     let (gray, light, black, lamp) = (r.b.gray, r.b.light, r.b.black, r.b.lamp);
     let water_height = r.c.volume.extent().sea_level.max(64) - r.c.bounds.min.y;
     r.water_box([0, 0, 0], [58, water_height, 58]);
-    wing(r, false, 0);
-    wing(r, true, 33);
+    wing(r, WingFlip::Straight, 0);
+    wing(r, WingFlip::Flipped, 33);
     if r.chunk_intersects(22, 5, 35, 17) {
         r.water_box([25, 0, 0], [32, 8, 20]);
         for i in 0..4 {
@@ -368,7 +376,7 @@ fn building<W: WorldGenVolume>(r: &mut Room<'_, '_, W>) {
     }
 }
 
-fn wing<W: WorldGenVolume>(r: &mut Room<'_, '_, W>, flipped: bool, xoff: i32) {
+fn wing<W: WorldGenVolume>(r: &mut Room<'_, '_, W>, flip: WingFlip, xoff: i32) {
     if !r.chunk_intersects(xoff, 0, xoff + 23, 20) {
         return;
     }
@@ -406,6 +414,7 @@ fn wing<W: WorldGenVolume>(r: &mut Room<'_, '_, W>, flipped: bool, xoff: i32) {
     r.place(&light, xoff + 12, 9, 12);
     r.place(&light, xoff + 12, 9, 15);
     r.place(&light, xoff + 12, 9, 18);
+    let flipped = flip == WingFlip::Flipped;
     let left = xoff + if flipped { 19 } else { 5 };
     let right = xoff + if flipped { 5 } else { 19 };
     for z in (5..=20).rev().step_by(3) {

@@ -9,7 +9,7 @@ use mcrs_minecraft_item_stack_hash::HashScratch;
 use mcrs_minecraft_nbt_serde::tag_deserializer::TagDeserializer;
 use serde::Deserialize;
 
-use crate::common::unhex;
+use crate::common::ensure;
 use crate::plain_golden::hash_of;
 use crate::plain_golden::json_of;
 use crate::plain_golden::read_json;
@@ -24,6 +24,7 @@ use crate::shaped::names;
 use crate::shaped::network_nbt;
 use crate::shaped::saved_value;
 use crate::shaped::shaped_stack;
+use mcrs_minecraft_fixtures::unhex;
 
 const RECORD_KINDS: [(&str, &str); 25] = [
     ("use_effects", "use_effects"),
@@ -278,10 +279,6 @@ fn recorded_case(case: &NestedCase) -> Recorded {
         hash: case.hash,
         wire: case.wire.clone(),
     }
-}
-
-fn ensure(holds: bool, failure: impl FnOnce() -> String) -> Result<(), String> {
-    if holds { Ok(()) } else { Err(failure()) }
 }
 
 fn check(row: &Recorded, scratch: &mut HashScratch) -> Result<(), String> {

@@ -1,12 +1,14 @@
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::native::{
-    FIRST_BACKOFF, WORKERS, candidates, download, download_dir, home, locate, read_counting,
+    Download, FIRST_BACKOFF, candidates, download_dir, home, locate, read_counting,
 };
-use crate::{Directory, Progress, RELEASE, Release, VanillaDataError, verify};
+use crate::schedule::WORKERS;
+use crate::{Directory, Progress, RELEASE, Release, VanillaDataError, lock, verify};
 
 const DATA: &str = "data/minecraft/";
 const VERSION: &str = "version.json";
@@ -72,17 +74,13 @@ fn jar_bytes(jar: &ClientJar, progress: &Progress) -> Result<Vec<u8>, VanillaDat
                 Ok(bytes)
             } else {
                 let dir = download_dir()?;
-                let (_, remainder) = download(
-                    &RELEASE,
-                    &dir,
-                    WORKERS,
-                    FIRST_BACKOFF,
-                    progress,
-                    |_| false,
-                    drop,
-                )?;
-                if let Some(remainder) = remainder {
-                    remainder.finish();
+                let mut download =
+                    Download::into_dir(&RELEASE, dir.clone(), WORKERS, FIRST_BACKOFF, |_| false);
+                while !download.is_finished() {
+                    let stepped = download.step()?;
+                    progress.done.store(stepped.done, Ordering::Relaxed);
+                    progress.total.store(stepped.total, Ordering::Relaxed);
+                    *lock(&progress.status) = stepped.status;
                 }
                 verified(&dir.join(format!("{}.jar", RELEASE.id)), progress)
             }
@@ -134,8 +132,11 @@ fn unpacked(
     let staging = parent.join(format!(".{}", release.jar.sha1));
     let published =
         write_data(&bytes, &staging).and_then(|()| fs::rename(&staging, &dir).map_err(io(&dir)));
-    if published.is_err() {
-        let _ = fs::remove_dir_all(&staging);
+    if published.is_err()
+        && let Err(error) = fs::remove_dir_all(&staging)
+        && error.kind() != ErrorKind::NotFound
+    {
+        tracing::warn!(path = %staging.display(), %error, "cannot remove the staging directory");
     }
     drop(lock);
     published.map(|()| dir)
@@ -296,9 +297,7 @@ mod tests {
             br#"{"id":"sample"}"#
         );
         let again = unpacked(&cache, &release, &progress, || {
-            Err(VanillaDataError::MalformedJar(
-                "read the jar again".to_owned(),
-            ))
+            Err(VanillaDataError::MalformedJar(crate::JarError::NoEndRecord))
         });
         assert_eq!(again.unwrap(), dir);
         let mut held: Vec<_> = fs::read_dir(cache.join("vanilla"))

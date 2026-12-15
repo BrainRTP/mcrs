@@ -1,5 +1,3 @@
-use std::ops::DerefMut;
-
 use crate::sign_text_layout::{SignQuad, span_quads};
 use bevy::math::{DMat4, DQuat, DVec3, Rect, Vec2, Vec3};
 use bevy::prelude::*;
@@ -13,8 +11,14 @@ use mcrs_minecraft_font::text_spans;
 use mcrs_minecraft_render::name_tag::{NameTagVertex, NameTags, SOLID_UV};
 
 use crate::glyph_page::{GlyphPage, TextAssets, ensure_loaded, linear};
-use crate::name_tag_visibility::NameTagVisibility;
 use crate::player_skins::ProfileSkins;
+
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NameTagVisibility {
+    #[default]
+    Shown,
+    Hidden,
+}
 
 pub const SCALE: f32 = 0.025;
 pub const MAX_DISTANCE_SQUARED: f64 = 64.0 * 64.0;
@@ -200,11 +204,7 @@ fn holds(tags: &NameTags, through: &[NameTagVertex], world: &[NameTagVertex]) ->
         )
 }
 
-fn publish<T: DerefMut<Target = NameTags>>(
-    tags: &mut T,
-    through: &[NameTagVertex],
-    world: &[NameTagVertex],
-) {
+fn publish(tags: &mut NameTags, through: &[NameTagVertex], world: &[NameTagVertex]) {
     if holds(tags, through, world) {
         return;
     }

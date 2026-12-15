@@ -2,6 +2,7 @@ use mcrs_minecraft_resource::ResourceLocationBuf;
 use serde::{Deserialize, Serialize};
 
 use mcrs_minecraft_block_predicate::block_state::BlockState;
+use mcrs_minecraft_core::CaveSurface;
 use mcrs_minecraft_noise::proto::HashableF64;
 use mcrs_minecraft_registries::{KeySet, dispatch};
 use mcrs_minecraft_value_provider::VerticalAnchor;
@@ -105,12 +106,7 @@ pub enum MaterialCondition {
     },
 }
 
-#[derive(Hash, Eq, PartialEq, Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CaveSurface {
-    Ceiling,
-    Floor,
-}
+mcrs_minecraft_registries::resolve_as_is!(MaterialRuleHolder, MaterialConditionHolder);
 
 #[cfg(test)]
 mod tests {

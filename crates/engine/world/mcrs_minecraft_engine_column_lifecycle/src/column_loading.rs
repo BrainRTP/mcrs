@@ -7,8 +7,9 @@ use mcrs_voxel::{ColumnPos, SectionPos};
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use crate::coverage::Coverage;
-use crate::loading_rings::LOADING_RINGS;
 use crate::pending_spawn::PendingSpawn;
+
+pub const LOADING_RINGS: i32 = 2;
 
 #[derive(Component, Debug)]
 pub struct ColumnLoading {
@@ -85,11 +86,6 @@ impl ColumnLoading {
         );
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_ticket(&self, column: ColumnPos) -> bool {
-        self.tickets.contains(column)
-    }
-
     pub fn is_column_loaded(&self, column: ColumnPos) -> bool {
         self.covered.contains(column)
     }
@@ -138,14 +134,19 @@ impl ColumnLoading {
                 .iter()
                 .map(|&pos| PendingSpawn::nearest(pos, centers)),
         );
-        if limit < taken.len() {
-            taken.select_nth_unstable_by_key(limit, PendingSpawn::distance_sq);
-            taken.truncate(limit);
-        }
         taken.sort_unstable_by_key(PendingSpawn::distance_sq);
+        taken.truncate(limit);
         for pending in taken.iter() {
             self.pending_spawn.swap_remove(&pending.pos());
         }
+    }
+
+    pub(crate) fn has_release_work(&self) -> bool {
+        !self.cooling.is_empty() || !self.pending_release.is_empty()
+    }
+
+    pub(crate) fn pending_releases(&self) -> usize {
+        self.pending_release.len()
     }
 
     pub fn cool_and_release(&mut self, mut keep: impl FnMut(SectionPos) -> bool) {

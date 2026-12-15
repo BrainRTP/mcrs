@@ -1,3 +1,4 @@
+use mcrs_minecraft_numeric::{Itself, OnEqual, SortKey, SortValue, SortedVec};
 use mcrs_minecraft_random_tick::{
     PRECIPITATION_TILE, RandomHit, RandomPick, RandomTickTable, SectionStreams, TickingSectionMut,
     draw_random_picks,
@@ -5,14 +6,14 @@ use mcrs_minecraft_random_tick::{
 use mcrs_minecraft_volume::SectionBlocksMut;
 use mcrs_voxel::SectionPos;
 
-use crate::indexed_section::IndexedSection;
+use crate::indexed_section::{IndexedSection, SectionTicks};
 
 const COLUMNS: usize = (PRECIPITATION_TILE * PRECIPITATION_TILE) as usize;
 
 #[derive(Debug, Default)]
 pub(crate) struct BlockTile {
-    sections: Vec<IndexedSection>,
-    listed: Vec<u16>,
+    sections: SortedVec<IndexedSection, TileOrder>,
+    listed: SortedVec<u16, Itself>,
     columns: [u16; COLUMNS + 1],
     random_ticked_columns: u16,
 }
@@ -30,8 +31,30 @@ fn is_listed(sections: &[IndexedSection], slot: u16) -> bool {
 }
 
 fn column_in_tile(pos: SectionPos) -> usize {
-    (pos.x.rem_euclid(PRECIPITATION_TILE) * PRECIPITATION_TILE
-        + pos.z.rem_euclid(PRECIPITATION_TILE)) as usize
+    ((pos.x & (PRECIPITATION_TILE - 1)) * PRECIPITATION_TILE + (pos.z & (PRECIPITATION_TILE - 1)))
+        as usize
+}
+
+fn section_order(pos: SectionPos) -> (usize, i32) {
+    (column_in_tile(pos), pos.y)
+}
+
+struct TileOrder;
+
+impl SortKey<'_, IndexedSection> for TileOrder {
+    type Key = (usize, i32);
+
+    fn key(section: &IndexedSection) -> (usize, i32) {
+        section_order(section.pos)
+    }
+}
+
+impl SortValue<IndexedSection> for TileOrder {
+    type Value = SectionTicks;
+
+    fn value_mut(section: &mut IndexedSection) -> &mut SectionTicks {
+        &mut section.ticks
+    }
 }
 
 impl BlockTile {
@@ -72,7 +95,7 @@ impl BlockTile {
         self.random_ticked_columns = self
             .sections
             .iter()
-            .filter(|section| section.random_ticked)
+            .filter(|section| section.ticks.random_ticked)
             .fold(0, |mask, section| mask | 1 << column_in_tile(section.pos));
     }
 
@@ -109,26 +132,16 @@ impl BlockTile {
         let Ok(slot) = u16::try_from(slot) else {
             return;
         };
-        if let Err(at) = self.listed.binary_search(&slot) {
-            self.listed.insert(at, slot);
-        }
+        self.listed.insert(slot, OnEqual::Keep);
     }
 
     pub(crate) fn upsert(&mut self, section: IndexedSection) {
-        match self.slot(section.pos) {
-            Ok(slot) => {
-                if let Some(held) = self.sections.get_mut(slot) {
-                    *held = section;
-                }
-            }
-            Err(slot) => self.sections.insert(slot, section),
-        }
+        self.sections.insert(section, OnEqual::Replace);
         self.relist();
     }
 
     pub(crate) fn remove(&mut self, pos: SectionPos) {
-        if let Ok(slot) = self.slot(pos) {
-            self.sections.remove(slot);
+        if self.sections.remove(&section_order(pos)).is_some() {
             self.relist();
         }
     }
@@ -137,11 +150,11 @@ impl BlockTile {
         let Ok(slot) = self.slot(pos) else {
             return;
         };
-        let Some(section) = self.sections.get_mut(slot) else {
+        let Some(ticks) = self.sections.value_mut(slot) else {
             return;
         };
-        section.random_ticked = random_ticked;
-        if section.is_listed() {
+        ticks.random_ticked = random_ticked;
+        if ticks.is_listed() {
             self.list(slot);
         }
         self.mark_random_ticked_columns();
@@ -152,7 +165,7 @@ impl BlockTile {
         self.slot(pos)
             .ok()
             .and_then(|slot| self.sections.get(slot))
-            .map_or(&[], |section| section.ticking.as_slice())
+            .map_or(&[], |section| &section.ticks.ticking)
     }
 
     pub(crate) fn section_mut<'a, S: SectionBlocksMut>(
@@ -167,12 +180,12 @@ impl BlockTile {
         if self
             .sections
             .get(slot)
-            .is_some_and(|section| section.random_ticked)
+            .is_some_and(|section| section.ticks.random_ticked)
         {
             self.list(slot);
         }
-        match self.sections.get_mut(slot) {
-            Some(section) => TickingSectionMut::new(blocks, &mut section.ticking, table),
+        match self.sections.value_mut(slot) {
+            Some(ticks) => TickingSectionMut::new(blocks, &mut ticks.ticking, table),
             None => TickingSectionMut::untracked(blocks),
         }
     }
@@ -185,7 +198,8 @@ impl BlockTile {
     }
 
     pub(crate) fn drawn_slots(&self, drawn: &mut Vec<u16>) -> Listing {
-        drawn.clone_from(&self.listed);
+        drawn.clear();
+        drawn.extend_from_slice(&self.listed);
         drawn.retain(|&slot| is_listed(&self.sections, slot));
         if drawn.len() < self.listed.len() {
             Listing::Stale
@@ -205,14 +219,14 @@ impl BlockTile {
         if let Some(section) = self.sections.get(usize::from(slot))
             && owned & 1 << column_in_tile(section.pos) != 0
         {
-            let ticking = section.ticking.as_slice().len();
+            let ticking = section.ticks.ticking.len();
             draw_random_picks(section.pos, ticking, speed, streams, picks);
         }
     }
 
     pub(crate) fn extend_hits(&self, slot: u16, pick: RandomPick, hits: &mut Vec<RandomHit>) {
         if let Some(section) = self.sections.get(usize::from(slot)) {
-            hits.extend(RandomHit::of(section.pos, section.ticking.as_slice(), pick));
+            hits.extend(RandomHit::of(section.pos, &section.ticks.ticking, pick));
         }
     }
 }

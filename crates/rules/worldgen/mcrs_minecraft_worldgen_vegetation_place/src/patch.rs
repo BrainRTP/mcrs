@@ -1,9 +1,9 @@
 use glam::IVec3;
+use mcrs_minecraft_core::CaveSurface;
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
 use mcrs_minecraft_value_provider::IntProvider;
 use mcrs_minecraft_worldgen_feature::placer::{StateMask, WorldGenVolume};
-use mcrs_minecraft_worldgen_surface::proto::CaveSurface;
 use mcrs_voxel::BlockPos;
 
 use std::sync::Arc;
@@ -11,6 +11,12 @@ use std::sync::Arc;
 use mcrs_minecraft_worldgen_tree_place::decorator::java_set_order;
 use mcrs_minecraft_worldgen_tree_place::provider::StateProvider;
 use mcrs_minecraft_worldgen_tree_place::tables::BlockTables;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatchWater {
+    Dry,
+    Waterlogged,
+}
 
 #[derive(Clone, Debug)]
 pub struct CompiledVegetationPatch {
@@ -23,7 +29,7 @@ pub struct CompiledVegetationPatch {
     pub vegetation_chance: f32,
     pub xz_radius: IntProvider,
     pub extra_edge_column_chance: f32,
-    pub waterlogged: bool,
+    pub water: PatchWater,
     pub tables: Arc<BlockTables>,
 }
 
@@ -95,7 +101,10 @@ where
             }
 
             let below = pos + inwards;
-            if !volume.is_air(pos) || !volume.holds(&volume.world().sturdy_up, below) {
+            if !volume.is_air(pos) || {
+                let support = volume.get(below);
+                !volume.world().sturdy_up.contains(support.0 as usize)
+            } {
                 continue;
             }
             let mut depth = config.depth.sample(rng);
@@ -111,7 +120,7 @@ where
     }
 
     let surface = java_set_order(&found);
-    if !config.waterlogged {
+    if config.water == PatchWater::Dry {
         return surface;
     }
     let waterlogging = &config.tables.waterlogging;
@@ -161,10 +170,11 @@ const EXPOSED_SIDES: [IVec3; 5] = [
     IVec3::new(0, -1, 0),
 ];
 
-fn exposed<W: WorldGenVolume>(volume: &W, pos: BlockPos) -> bool {
-    EXPOSED_SIDES
-        .iter()
-        .any(|side| !volume.holds(&volume.world().sturdy_up, pos + *side))
+fn exposed<W: WorldGenVolume>(volume: &mut W, pos: BlockPos) -> bool {
+    EXPOSED_SIDES.iter().any(|side| {
+        let state = volume.get(pos + *side);
+        !volume.world().sturdy_up.contains(state.0 as usize)
+    })
 }
 
 fn grow<W>(
@@ -177,7 +187,7 @@ fn grow<W>(
     W: WorldGenVolume,
 {
     let outwards = -inwards(config.surface);
-    if !config.waterlogged {
+    if config.water == PatchWater::Dry {
         place_vegetation(volume, rng, position + outwards);
         return;
     }
@@ -224,7 +234,7 @@ mod tests {
             vegetation_chance: 0.8,
             xz_radius: IntProvider::uniform(2, 3),
             extra_edge_column_chance: 0.0,
-            waterlogged: false,
+            water: PatchWater::Dry,
             tables: Arc::new(BlockTables::default()),
         }
     }
@@ -397,7 +407,7 @@ mod tests {
         config.ground_state = StateProvider::Simple(DRY);
         config.replaceable = mask_of([STONE]);
         config.depth = IntProvider::Constant(2);
-        config.waterlogged = true;
+        config.water = PatchWater::Waterlogged;
         config.tables = Arc::new(BlockTables {
             waterlogging: Waterlogging {
                 water: WATER,

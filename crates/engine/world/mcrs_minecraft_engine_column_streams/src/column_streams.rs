@@ -32,6 +32,7 @@ use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundLightUpdate;
 use mcrs_minecraft_registries::CurrentRegistries;
 use mcrs_voxel::{ColumnPos, SectionPos};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::num::NonZeroUsize;
 use tracing::warn;
 
 use crate::column_packet::{DirectBits, StoredLight, encode_stored_column};
@@ -327,7 +328,7 @@ fn light_change(column: ColumnPos, light_data: LightData<'static>) -> ColumnChan
         reason = "allocates only for a column that is ready in this tick: the section data buffer, the block entity, heightmap and light vectors and the packet buffer of the column encoder, and the encoded packet moves into the outbound column message"
     )
 )]
-#[cfg_attr(mcrs_lint, mcrs::alloc_sites(23))]
+#[cfg_attr(mcrs_lint, mcrs::alloc_sites(19))]
 pub(crate) fn land_viewed_columns(
     mut store: ResMut<ColumnStoreLink>,
     dims: Single<(&mut ColumnStreams, &ColumnLoading, Has<HasSkyLight>)>,
@@ -598,6 +599,8 @@ pub(crate) struct ReadyColumn {
     packet: Option<Bytes>,
 }
 
+const CHUNKS_PER_THREAD: NonZeroUsize = NonZeroUsize::new(4).unwrap();
+
 fn encode_ready(
     ready: &mut Vec<ReadyColumn>,
     direct_bits: DirectBits,
@@ -610,11 +613,15 @@ fn encode_ready(
         }
     };
     let pool = ComputeTaskPool::try_get();
-    let threads = pool.map_or(1, |pool| pool.thread_num()).max(1);
     let mut columns = ready.as_mut_slice();
-    match pool.filter(|_| columns.len() > 1 && threads > 1) {
-        Some(pool) => {
-            let chunk = columns.len().div_ceil(threads * 4).max(1);
+    let parallel = pool
+        .and_then(|pool| NonZeroUsize::new(pool.thread_num()).map(|threads| (pool, threads)))
+        .filter(|(_, threads)| columns.len() > 1 && threads.get() > 1);
+    match parallel {
+        Some((pool, threads)) => {
+            let per_thread = columns.len() / threads + usize::from(columns.len() % threads != 0);
+            let chunk =
+                per_thread / CHUNKS_PER_THREAD + usize::from(per_thread % CHUNKS_PER_THREAD != 0);
             columns.par_chunk_map_mut(pool, chunk, encode_all);
         }
         None => encode_all(0, columns),
@@ -641,7 +648,7 @@ fn encode_ready(
         reason = "allocates only for a column that is ready in this tick: the section data buffer, the block entity, heightmap and light vectors and the packet buffer of the column encoder, and the encoded packet moves into the outbound column message"
     )
 )]
-#[cfg_attr(mcrs_lint, mcrs::alloc_sites(26))]
+#[cfg_attr(mcrs_lint, mcrs::alloc_sites(22))]
 fn publish_ready_columns(
     mut dims: Query<(&ColumnIndex, &mut ColumnStreams, Has<HasSkyLight>)>,
     snapshots: ColumnSnapshots,
@@ -796,13 +803,7 @@ mod tests {
 
     fn spawn_waiting_dimension(app: &mut App, waiting: ColumnPos, column: Entity) -> Entity {
         let mut index = ColumnIndex::default();
-        index.insert(
-            waiting,
-            ColumnSlot {
-                entity: column,
-                section_count: 0,
-            },
-        );
+        index.insert(waiting, ColumnSlot { entity: column });
         let mut loading = ColumnLoading::bounded(0..=0);
         loading.add_ticket(ColumnPos::new(0, 0));
         let mut streams = ColumnStreams::default();
@@ -841,7 +842,10 @@ mod tests {
             .generate_through_world();
         let column = app
             .world_mut()
-            .spawn((ColumnSections::new(0, 0), ColumnHeightmapSet::new(16, 0)))
+            .spawn((
+                ColumnSections::new(0, 0),
+                ColumnHeightmapSet::new(16, 0).unwrap(),
+            ))
             .id();
         let dim = spawn_waiting_dimension(&mut app, waiting, column);
         app.add_systems(

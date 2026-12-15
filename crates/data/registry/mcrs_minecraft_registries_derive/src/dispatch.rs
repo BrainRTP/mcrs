@@ -2,7 +2,7 @@ use proc_macro2::TokenStream as Tokens;
 use quote::quote;
 use syn::{Data, DeriveInput, Error, Ident, LitStr, Path, Result, WherePredicate, parse_quote};
 
-use crate::{has_serde_bound, is_refs, serde_bound};
+use crate::{has_serde_bound, insert_attr, is_refs, serde_bound};
 
 struct Args {
     registry: Path,
@@ -98,7 +98,7 @@ pub(crate) fn dispatch(
         .generics
         .type_params()
         .any(|param| param.bounds.iter().any(is_refs));
-    derive_body_codec(&mut input, named);
+    derive_body_codec(&mut input, named)?;
 
     let Args {
         registry,
@@ -208,17 +208,19 @@ fn serialize(
     }
 }
 
-fn derive_body_codec(input: &mut DeriveInput, named: bool) {
-    if named && !has_serde_bound(&input.attrs) {
+fn derive_body_codec(input: &mut DeriveInput, named: bool) -> Result<()> {
+    if named && !has_serde_bound(&input.attrs)? {
         let params: Vec<&Ident> = input.generics.type_params().map(|p| &p.ident).collect();
         let bound = serde_bound(&input.data, &params);
         input.attrs.push(bound);
     }
-    input.attrs.insert(
+    insert_attr(
+        &mut input.attrs,
         0,
         parse_quote!(#[derive(::serde::Serialize, ::serde::Deserialize)]),
     );
     input.attrs.push(parse_quote!(#[serde(remote = "Self")]));
+    Ok(())
 }
 
 fn pick(args: &Args, variants: &[(Ident, Target)]) -> Tokens {

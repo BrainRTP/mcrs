@@ -1,4 +1,4 @@
-use mcrs_minecraft_block::definition::schema::BlockProperty;
+use mcrs_minecraft_block::block_schema::BlockProperty;
 use mcrs_minecraft_block::definition::{BlockDefinitions, BlockEntry, BlockStateFlags};
 use mcrs_minecraft_command_argument::ResourceOrTag;
 use mcrs_minecraft_dimension_environment::dimension_type::DimensionTypeFile;
@@ -110,10 +110,7 @@ impl<'a> RegistryLookup<'a> {
     }
 
     pub fn block(&self, block: ResourceLocation<'_>) -> Option<&'a BlockEntry> {
-        self.blocks?
-            .blocks()
-            .iter()
-            .find(|entry| block == entry.identifier.as_str())
+        self.blocks?.block(&block.to_string())
     }
 
     pub fn block_properties(&self, block: ResourceLocation<'_>) -> Option<&'a [BlockProperty]> {

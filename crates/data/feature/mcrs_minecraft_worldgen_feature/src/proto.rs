@@ -15,15 +15,15 @@ use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_block_predicate::block_state::BlockState;
 use mcrs_minecraft_block_predicate::fluid_state::FluidState;
 use mcrs_minecraft_block_predicate::predicate::BlockPredicate;
-use mcrs_minecraft_block_predicate::predicate::HeightmapName;
 use mcrs_minecraft_block_predicate::provider::{BlockStateProvider, UnitFloat};
+use mcrs_minecraft_codec::Either;
 use mcrs_minecraft_codec::{Bounded, NonEmpty, NonNegativeInt, default_true, is_default, is_true};
 use mcrs_minecraft_core::Axis;
+use mcrs_minecraft_core::CaveSurface;
 use mcrs_minecraft_core::Direction;
+use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_core::Rotation;
 use mcrs_minecraft_value_provider::{BoundedIntProvider, FloatProvider, IntProvider, Weighted};
-use mcrs_minecraft_worldgen_density_function::Either;
-use mcrs_minecraft_worldgen_surface::proto::CaveSurface;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlacedFeatureSet {
@@ -663,7 +663,7 @@ pub struct VegetationPatchConfig {
 pub struct TemplateEntry {
     pub id: ResourceLocationBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rotations: Option<Vec<Rotation>>,
+    pub rotations: Option<NonEmpty<Rotation>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -863,5 +863,33 @@ mod tests {
         assert_eq!(round_trips::<Feature>("feature"), 262);
         assert_eq!(round_trips::<PlacedFeature>("placed_feature"), 300);
         assert_eq!(round_trips::<ProcessorList>("processor_list"), 40);
+    }
+
+    #[test]
+    fn a_template_or_fossil_list_without_entries_fails_at_load() {
+        let template = |rotations: &str| {
+            format!(
+                r#"{{"type":"minecraft:template","templates":[{{"weight":1,"data":{{"id":"minecraft:fossil/spine_1","rotations":{rotations}}}}}]}}"#
+            )
+        };
+        let fossil = |structures: &str| {
+            format!(
+                r#"{{"type":"minecraft:fossil","fossil_structures":{structures},"overlay_structures":{structures},"fossil_processors":"minecraft:fossil_rot","overlay_processors":"minecraft:fossil_coal","max_empty_corners_allowed":4}}"#
+            )
+        };
+        let cases = [
+            (template(r#"["none"]"#), template("[]")),
+            (fossil(r#"["minecraft:fossil/spine_1"]"#), fossil("[]")),
+        ];
+        for (filled, empty) in cases {
+            serde_json::from_str::<Feature>(&filled).expect("the filled list loads");
+            let error = serde_json::from_str::<Feature>(&empty)
+                .expect_err("an empty list is rejected")
+                .to_string();
+            assert!(
+                error.contains("List must have contents"),
+                "{empty}: {error}"
+            );
+        }
     }
 }

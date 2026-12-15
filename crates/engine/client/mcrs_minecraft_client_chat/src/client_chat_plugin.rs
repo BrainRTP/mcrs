@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use mcrs_minecraft_chat_client::{ChatScreen, History};
-use mcrs_minecraft_network::client::{ClientNetworkSystems, ConnectionEnded};
+use mcrs_minecraft_client_connection::{ClientNetworkSystems, ConnectionEnded};
 
 use crate::chat::{
     Chat, ChatMessage, CommandTree, OnlinePlayers, clear_session_chat, log_messages,
@@ -20,8 +20,12 @@ impl Plugin for ClientChatPlugin {
     fn build(&self, app: &mut App) {
         let mut chat = Chat::default();
         if let Some(path) = &self.command_history {
-            if let Ok(file) = std::fs::read_to_string(path) {
-                chat.history = History::from_command_file(&file);
+            match std::fs::read_to_string(path) {
+                Ok(file) => chat.history = History::from_command_file(&file),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    warn!(path = %path.display(), "cannot read the command history: {error}");
+                }
             }
             app.insert_resource(CommandHistoryFile::new(path.clone()));
         }

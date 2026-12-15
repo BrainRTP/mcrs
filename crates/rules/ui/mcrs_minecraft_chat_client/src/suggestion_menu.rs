@@ -1,5 +1,5 @@
 use crate::entries::{Entries, Tooltip};
-use crate::tab_direction::TabDirection;
+use crate::key::TabDirection;
 
 pub const LIST_ROWS: usize = 10;
 
@@ -69,8 +69,8 @@ impl SuggestionMenu {
         let count = self.entries.len();
         let Some(selected) = isize::try_from(count)
             .ok()
-            .filter(|&count| count > 0)
-            .map(|count| index.rem_euclid(count).unsigned_abs())
+            .and_then(|count| index.checked_rem_euclid(count))
+            .map(isize::unsigned_abs)
         else {
             return;
         };

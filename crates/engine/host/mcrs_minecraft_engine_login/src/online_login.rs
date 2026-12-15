@@ -14,21 +14,18 @@ use bevy_ecs::system::{Commands, Res, ResMut, SystemParam};
 use bevy_tasks::futures::check_ready;
 use bevy_tasks::{AsyncComputeTaskPool, Task};
 use mcrs_engine_link::{Link, Placement};
+use mcrs_minecraft_engine_connection::ServerSideConnection;
+use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_engine_shared::GameProfile;
 use mcrs_minecraft_key_exchange::{
     EstablishedKeys, RSA_SERVER_ID, RotatingKeyPair, RsaExchange, StreamKeyPair, X25519_SERVER_ID,
     X25519Exchange, X25519LoginError,
 };
 use mcrs_minecraft_login_rsa::{EncryptedKeyExchange, RsaLoginError, RsaServerKey};
-use mcrs_minecraft_network::event::Received;
-use mcrs_minecraft_network::{ConnectionState, ServerSideConnection};
-use mcrs_minecraft_protocol::packets::login::clientbound::{
-    ClientboundApplyOptions, ClientboundKey, OptionFlags,
-};
-use mcrs_minecraft_protocol::packets::login::serverbound::{
-    ServerboundKey, ServerboundOptionsApplied,
-};
-use mcrs_minecraft_protocol::packets::login_26_3;
+use mcrs_minecraft_protocol::ConnectionState;
+use mcrs_minecraft_protocol::login::{ClientboundApplyOptions, ClientboundKey, OptionFlags};
+use mcrs_minecraft_protocol::login::{ServerboundKey, ServerboundOptionsApplied};
+use mcrs_minecraft_protocol::login_26_3;
 use mcrs_minecraft_protocol::{Bounded, KeyForm, Packet, SwitchMode, WritePacket};
 use mcrs_minecraft_session::{HasJoinedClass, SessionCall};
 
@@ -38,7 +35,6 @@ use crate::admission_request::request_admission;
 use crate::has_joined_stage::{HasJoinedAnswer, HasJoinedInput, HasJoinedJob, HasJoinedStage};
 use crate::login_clock::ServerTicks;
 use crate::login_settings::LoginSettings;
-use crate::session_state::disconnect;
 use crate::singleplayer_profile::{SingleplayerProfile, hello_profile};
 
 #[derive(Debug)]
@@ -148,7 +144,7 @@ pub(crate) fn refuse_login(
     con: &mut ServerSideConnection,
     reason: Text,
 ) {
-    disconnect(con, ConnectionState::Login, reason);
+    con.kick(ConnectionState::Login, reason);
     commands.entity(connection).remove::<ServerSideConnection>();
 }
 
@@ -202,14 +198,13 @@ impl OnlineStart<'_> {
                 };
                 let exchange = RsaExchange::begin(&mut rng);
                 let data = exchange.key_data();
-                con.write_packet(&login_26_3::clientbound::ClientboundHello {
+                con.write_packet(&login_26_3::ClientboundHello {
                     server_id: Bounded(RSA_SERVER_ID),
                     public_key: rsa.public_der(),
                     verify_token: &data.challenge,
                     authenticate: true,
                 });
-                con.raw
-                    .hold_inbound_after(login_26_3::serverbound::ServerboundKey::ID);
+                con.raw.hold_inbound_after(login_26_3::ServerboundKey::ID);
                 KeyExchange::Rsa(exchange)
             }
         };
@@ -291,7 +286,7 @@ pub(crate) fn handle_key_packet(
 }
 
 pub(crate) fn handle_key_packet_26_3(
-    event: On<Received<login_26_3::serverbound::ServerboundKey<'static>>>,
+    event: On<Received<login_26_3::ServerboundKey<'static>>>,
     mut logins: Query<(&mut ServerSideConnection, Option<&mut AwaitingKey>)>,
     keys: Option<Res<OnlineKeys>>,
     mut commands: Commands,
@@ -504,7 +499,7 @@ pub(crate) fn handle_options_applied(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -519,6 +514,16 @@ mod tests {
 
     static RUNNING: AtomicUsize = AtomicUsize::new(0);
     static HIGHEST: AtomicUsize = AtomicUsize::new(0);
+    static ENTERED: AtomicUsize = AtomicUsize::new(0);
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    static CANCELLED_STARTED: AtomicBool = AtomicBool::new(false);
+
+    fn wait_until(condition: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !condition() && Instant::now() < deadline {
+            thread::yield_now();
+        }
+    }
 
     fn verified() -> HasJoinedClass {
         HasJoinedClass::Verified(VerifiedProfile {
@@ -530,13 +535,19 @@ mod tests {
     fn slow_verified(_session: &SessionCall, _request: &HasJoinedRequest<'_>) -> HasJoinedClass {
         let now = RUNNING.fetch_add(1, Ordering::SeqCst) + 1;
         HIGHEST.fetch_max(now, Ordering::SeqCst);
-        thread::sleep(Duration::from_millis(40));
+        ENTERED.fetch_add(1, Ordering::SeqCst);
+        wait_until(|| ENTERED.load(Ordering::SeqCst) >= 2);
         RUNNING.fetch_sub(1, Ordering::SeqCst);
         verified()
     }
 
-    fn slow_unrecorded(_session: &SessionCall, _request: &HasJoinedRequest<'_>) -> HasJoinedClass {
-        thread::sleep(Duration::from_millis(40));
+    fn held_until_open(_session: &SessionCall, _request: &HasJoinedRequest<'_>) -> HasJoinedClass {
+        wait_until(|| OPEN.load(Ordering::SeqCst));
+        verified()
+    }
+
+    fn cancelled_start(_session: &SessionCall, _request: &HasJoinedRequest<'_>) -> HasJoinedClass {
+        CANCELLED_STARTED.store(true, Ordering::SeqCst);
         verified()
     }
 
@@ -583,14 +594,20 @@ mod tests {
         let mut link = HasJoinedLink::new(1, SessionCall::new());
         let running = Entity::from_raw_u32(1).unwrap();
         let cancelled = Entity::from_raw_u32(2).unwrap();
+        let sentinel = Entity::from_raw_u32(3).unwrap();
         link.0
-            .send(HasJoinedInput::Start(job(running, slow_unrecorded)));
+            .send(HasJoinedInput::Start(job(running, held_until_open)));
         link.0
-            .send(HasJoinedInput::Start(job(cancelled, slow_unrecorded)));
+            .send(HasJoinedInput::Start(job(cancelled, cancelled_start)));
         link.0.send(HasJoinedInput::Cancel(cancelled));
-        assert_eq!(wait_for_answers(&mut link, 1), 1);
-        thread::sleep(Duration::from_millis(150));
-        assert_eq!(link.0.outputs().count(), 0);
+        link.0
+            .send(HasJoinedInput::Start(job(sentinel, instant_verified)));
+        OPEN.store(true, Ordering::SeqCst);
+        assert_eq!(wait_for_answers(&mut link, 2), 2);
+        assert!(
+            !CANCELLED_STARTED.load(Ordering::SeqCst),
+            "the cancelled job was waiting behind the running one and must be skipped"
+        );
     }
 
     #[test]

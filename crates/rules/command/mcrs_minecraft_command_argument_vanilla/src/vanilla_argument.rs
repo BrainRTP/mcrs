@@ -1,11 +1,10 @@
-use crate::block::{BlockPredicateArgument, BlockStateArgument};
+use crate::block::{BlockLookup, BlockPredicateArgument, BlockStateArgument};
 use crate::entity::EntityArgument;
 use crate::error::{ArgumentError, CommandSyntaxError};
 use crate::loot_argument::LootArgument;
 use crate::nbt_compound_argument::NbtCompoundArgument;
 use crate::nbt_path_argument::NbtPathArgument;
 use crate::suggested_argument::SuggestedArgument;
-use crate::vanilla_lookup::VanillaLookup;
 use core::fmt;
 use mcrs_command::{ArgumentSet, ContextView};
 use mcrs_command_graph::{Contains, Graph};
@@ -15,13 +14,12 @@ use mcrs_command_reader::{
 };
 use mcrs_command_syntax::{SuggestionBuilder, SyntaxError};
 use mcrs_minecraft_block_key::registry_keys::BLOCK;
-use mcrs_minecraft_command::{LootKind, PermissionCheck, Source, WireArgument};
-use mcrs_minecraft_command_argument::PlayerNameArgument;
+use mcrs_minecraft_command::{Lookup, LootKind, PermissionCheck, Source, WireArgument};
 use mcrs_minecraft_command_argument::{
-    DimensionArgument, EntityAnchorArgument, GameModeArgument, HeightmapArgument, ResourceArgument,
-    ResourceLocationArgument, ResourceOrTagArgument,
+    DimensionArgument, EntityAnchorArgument, GameModeArgument, HeightmapArgument,
+    PlayerNameArgument, ResourceArgument, ResourceLocationArgument, ResourceOrTagArgument,
+    TimeArgument, TimeLookup, TimeMarkerArgument, TimelineArgument,
 };
-use mcrs_minecraft_command_argument::{TimeArgument, TimeMarkerArgument, TimelineArgument};
 use mcrs_minecraft_command_coordinate::{
     BlockPosArgument, ColumnPosArgument, RotationArgument, SwizzleArgument, Vec2Argument,
     Vec3Argument,
@@ -35,44 +33,14 @@ use std::borrow::Cow;
 
 pub type VanillaGraph<H> = Graph<VanillaArgument, PermissionCheck, H>;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-pub enum VanillaArgument {
-    Bool(BoolArgument),
-    Integer(IntegerArgument),
-    Long(LongArgument),
-    Float(FloatArgument),
-    Double(DoubleArgument),
-    String(StringArgument),
-    Entity(EntityArgument),
-    Vec2(Vec2Argument),
-    SuggestedFloat(SuggestedArgument<FloatArgument>),
-    SuggestedTime(SuggestedArgument<TimeArgument>),
-    Vec3(Vec3Argument),
-    Rotation(RotationArgument),
-    ResourceLocationBuf(ResourceLocationArgument),
-    EntityAnchor(EntityAnchorArgument),
-    Dimension(DimensionArgument),
-    GameMode(GameModeArgument),
-    ResourceOrTag(ResourceOrTagArgument),
-    BlockPos(BlockPosArgument),
-    ColumnPos(ColumnPosArgument),
-    BlockState(BlockStateArgument),
-    Swizzle(SwizzleArgument),
-    Heightmap(HeightmapArgument),
-    BlockPredicate(BlockPredicateArgument),
-    Time(TimeArgument),
-    Resource(ResourceArgument),
-    TimeMarker(TimeMarkerArgument),
-    Timeline(TimelineArgument),
-    PlayerName(PlayerNameArgument),
-    NbtCompound(NbtCompoundArgument),
-    NbtPath(NbtPathArgument),
-    Loot(LootArgument),
-}
-
-macro_rules! variant_conversions {
+macro_rules! vanilla_arguments {
     ($($variant:ident($ty:ty))+) => {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        #[non_exhaustive]
+        pub enum VanillaArgument {
+            $($variant($ty),)+
+        }
+
         $(
             impl From<$ty> for VanillaArgument {
                 fn from(argument: $ty) -> Self {
@@ -89,10 +57,23 @@ macro_rules! variant_conversions {
                 }
             }
         )+
+
+        impl VanillaArgument {
+            fn check_input<L: VanillaLookup>(
+                &self,
+                input: &str,
+                start: usize,
+                source: &Source<'_, L>,
+            ) -> Result<usize, CommandSyntaxError> {
+                match self {
+                    $(VanillaArgument::$variant(argument) => check(argument, input, start, source),)+
+                }
+            }
+        }
     };
 }
 
-variant_conversions! {
+vanilla_arguments! {
     Bool(BoolArgument)
     Integer(IntegerArgument)
     Long(LongArgument)
@@ -152,39 +133,7 @@ impl<L: VanillaLookup> ArgumentSet<Source<'_, L>> for VanillaArgument {
         start: usize,
         source: &Source<'_, L>,
     ) -> Result<usize, CommandSyntaxError> {
-        match self {
-            VanillaArgument::Bool(argument) => check(argument, input, start, source),
-            VanillaArgument::Integer(argument) => check(argument, input, start, source),
-            VanillaArgument::Long(argument) => check(argument, input, start, source),
-            VanillaArgument::Float(argument) => check(argument, input, start, source),
-            VanillaArgument::Double(argument) => check(argument, input, start, source),
-            VanillaArgument::String(argument) => check(argument, input, start, source),
-            VanillaArgument::Entity(argument) => check(argument, input, start, source),
-            VanillaArgument::Vec2(argument) => check(argument, input, start, source),
-            VanillaArgument::SuggestedFloat(argument) => check(argument, input, start, source),
-            VanillaArgument::SuggestedTime(argument) => check(argument, input, start, source),
-            VanillaArgument::Vec3(argument) => check(argument, input, start, source),
-            VanillaArgument::Rotation(argument) => check(argument, input, start, source),
-            VanillaArgument::ResourceLocationBuf(argument) => check(argument, input, start, source),
-            VanillaArgument::EntityAnchor(argument) => check(argument, input, start, source),
-            VanillaArgument::Dimension(argument) => check(argument, input, start, source),
-            VanillaArgument::GameMode(argument) => check(argument, input, start, source),
-            VanillaArgument::ResourceOrTag(argument) => check(argument, input, start, source),
-            VanillaArgument::BlockPos(argument) => check(argument, input, start, source),
-            VanillaArgument::ColumnPos(argument) => check(argument, input, start, source),
-            VanillaArgument::BlockState(argument) => check(argument, input, start, source),
-            VanillaArgument::Swizzle(argument) => check(argument, input, start, source),
-            VanillaArgument::Heightmap(argument) => check(argument, input, start, source),
-            VanillaArgument::BlockPredicate(argument) => check(argument, input, start, source),
-            VanillaArgument::Time(argument) => check(argument, input, start, source),
-            VanillaArgument::Resource(argument) => check(argument, input, start, source),
-            VanillaArgument::TimeMarker(argument) => check(argument, input, start, source),
-            VanillaArgument::Timeline(argument) => check(argument, input, start, source),
-            VanillaArgument::PlayerName(argument) => check(argument, input, start, source),
-            VanillaArgument::NbtCompound(argument) => check(argument, input, start, source),
-            VanillaArgument::NbtPath(argument) => check(argument, input, start, source),
-            VanillaArgument::Loot(argument) => check(argument, input, start, source),
-        }
+        self.check_input(input, start, source)
     }
 
     fn suggest<'t>(
@@ -266,6 +215,13 @@ impl fmt::Display for UnknownParser {
 
 impl core::error::Error for UnknownParser {}
 
+pub(crate) fn parser_key(id: VarInt) -> Option<ResourceLocation<'static>> {
+    usize::try_from(id.0)
+        .ok()
+        .and_then(|index| parser::ENTRIES.get(index))
+        .copied()
+}
+
 fn parser_id(key: ResourceLocation<'static>) -> Result<VarInt, UnknownParser> {
     parser::ENTRIES
         .iter()
@@ -293,10 +249,7 @@ impl VanillaArgument {
         parser: &ArgumentParser<'_>,
         registry: impl Fn(ResourceLocation<'_>) -> Option<ResourceLocation<'static>>,
     ) -> Option<Self> {
-        let key = usize::try_from(parser.id.0)
-            .ok()
-            .and_then(|index| parser::ENTRIES.get(index))
-            .copied()?;
+        let key = parser_key(parser.id)?;
         let argument = match (key, &parser.properties) {
             (key, ParserProperties::None) if key == parser::BOOL => BoolArgument.into(),
             (key, ParserProperties::Integer(range)) if key == parser::INTEGER => {
@@ -487,6 +440,10 @@ impl WireArgument for VanillaArgument {
         })
     }
 }
+
+pub trait VanillaLookup: Lookup + BlockLookup + TimeLookup {}
+
+impl<T: Lookup + BlockLookup + TimeLookup> VanillaLookup for T {}
 
 #[cfg(test)]
 mod tests {

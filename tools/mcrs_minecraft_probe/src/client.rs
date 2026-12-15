@@ -3,32 +3,31 @@ use crate::pose::Pose;
 use anyhow::Context;
 use mcrs_minecraft_container_click::Clicked;
 use mcrs_minecraft_core::{Direction, VERSION};
-use mcrs_minecraft_network::join::Configuration;
+use mcrs_minecraft_network::join::{Configuration, VanillaPack};
 use mcrs_minecraft_network::packet_io::PacketIo;
 use mcrs_minecraft_probe_trace::{
     AnimateObserved, CapturedSwing, Click, CommandTree, ConnectionState, EntityEvent, EntityNames,
-    MenuPacket, Observe, PacketKind, PredictedStack, SoundPlayed, SwingObserved,
+    MenuPacket, Observe, PacketKind, PredictedStack, SoundPlayed, SwingObserved, decode,
 };
-use mcrs_minecraft_protocol::handshake::Intent;
-use mcrs_minecraft_protocol::packets::common::serverbound::{ClientInformation, KeepAlive};
-use mcrs_minecraft_protocol::packets::configuration::clientbound::ClientboundDisconnect as ConfigurationDisconnect;
-use mcrs_minecraft_protocol::packets::configuration::serverbound::{
+use mcrs_minecraft_protocol::client_information::ClientInformation;
+use mcrs_minecraft_protocol::client_information::{
+    ChatMode, DisplayedSkinParts, MainArm, ParticleStatus,
+};
+use mcrs_minecraft_protocol::common::KeepAlive;
+use mcrs_minecraft_protocol::configuration::ClientboundDisconnect as ConfigurationDisconnect;
+use mcrs_minecraft_protocol::configuration::{
     ServerboundClientInformation as ConfigClientInformation, ServerboundFinishConfiguration,
 };
-use mcrs_minecraft_protocol::packets::game::clientbound::{
-    ClientboundDisconnect, ClientboundKeepAlive,
-};
-use mcrs_minecraft_protocol::packets::game::serverbound::ServerboundKeepAlive;
-use mcrs_minecraft_protocol::packets::intent::serverbound::ServerboundHandshake;
-use mcrs_minecraft_protocol::packets::login::clientbound::{
+use mcrs_minecraft_protocol::game::ServerboundKeepAlive;
+use mcrs_minecraft_protocol::game::{ClientboundDisconnect, ClientboundKeepAlive};
+use mcrs_minecraft_protocol::handshake::Intent;
+use mcrs_minecraft_protocol::handshake::ServerboundHandshake;
+use mcrs_minecraft_protocol::login::ServerboundHello;
+use mcrs_minecraft_protocol::login::{
     ClientboundLoginDisconnect, ClientboundLoginFinished, LoginCompression, OptionFlags,
 };
-use mcrs_minecraft_protocol::packets::login::serverbound::ServerboundHello;
-use mcrs_minecraft_protocol::setting::{ChatMode, DisplayedSkinParts, MainArm, ParticleStatus};
 use mcrs_minecraft_protocol::uuid::Uuid;
-use mcrs_minecraft_protocol::{
-    Bounded, CompressionThreshold, Decode, Encode, Packet, VarInt, WritePacket,
-};
+use mcrs_minecraft_protocol::{Bounded, CompressionThreshold, Encode, Packet, VarInt, WritePacket};
 use mcrs_minecraft_protocol::{LoginVersion, SwitchMode};
 use mcrs_minecraft_protocol_clientbound::clientbound::{
     ClientboundAddEntity, ClientboundBlockChangedAck, ClientboundBlockUpdate,
@@ -223,7 +222,10 @@ pub(crate) async fn log_in(address: SocketAddr, name: &str) -> anyhow::Result<Lo
                 Some(packet.reason)
             }
             ConnectionState::Configuration => {
-                if configuration.read(id, &body, true, &mut io)?.is_some() {
+                if configuration
+                    .read(id, &body, VanillaPack::Held, &mut io)?
+                    .is_some()
+                {
                     io.write_packet_fallible(&ServerboundFinishConfiguration)?;
                     state = ConnectionState::Play;
                 }
@@ -352,11 +354,11 @@ pub(crate) async fn session(
             }
             queued = orders.recv() => {
                 let Some(queued) = queued else {
-                    let _ = time::timeout(CLOSE_LIMIT, io.close()).await;
+                    close(&client, io).await;
                     break Signal::Closed;
                 };
                 if matches!(queued.order, Order::Leave) {
-                    let _ = time::timeout(CLOSE_LIMIT, io.close()).await;
+                    close(&client, io).await;
                     if let Some(done) = queued.written {
                         let _ = done.send(Ok(()));
                     }
@@ -459,6 +461,14 @@ async fn dispatch_queued(
             }
             ControlFlow::Break(failure(client, &error))
         }
+    }
+}
+
+async fn close(client: &str, io: Box<PacketIo<TcpStream>>) {
+    match time::timeout(CLOSE_LIMIT, io.close()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => eprintln!("{client}: closing the connection failed: {error}"),
+        Err(elapsed) => eprintln!("{client}: closing the connection took too long: {elapsed}"),
     }
 }
 
@@ -876,10 +886,6 @@ fn packet_order_kind(id: i32) -> Option<PacketKind> {
     } else {
         None
     }
-}
-
-fn decode<'a, P: Decode<'a>>(mut body: &'a [u8]) -> anyhow::Result<P> {
-    Ok(P::decode(&mut body)?)
 }
 
 fn is_close(error: &anyhow::Error) -> bool {

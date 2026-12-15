@@ -1,6 +1,6 @@
 [package]
 name = "mcrs_minecraft_client_terrain"
-description = "The terrain stream of a Minecraft client: the block catalog, the section loader and its arena, the mesh queue, the biome tints, the cave culling and the title panorama"
+description = "The terrain stream of a Minecraft client"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -21,7 +21,6 @@ mcrs_minecraft_block_model.workspace = true
 mcrs_minecraft_client_column_cache.workspace = true
 mcrs_minecraft_client_column.workspace = true
 mcrs_minecraft_codec.workspace = true
-mcrs_minecraft_dimension.workspace = true
 mcrs_minecraft_dimension_environment = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_engine_column_lifecycle.workspace = true
 mcrs_minecraft_font = { workspace = true, features = ["bevy"] }
@@ -51,12 +50,15 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_render",
     "bevy_image",
 ] }
+mcrs_minecraft_core.workspace = true
+mcrs_minecraft_protocol.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLCaptureManager", "MTLDevice"] }
 
 [dev-dependencies]
 mcrs_minecraft_chunk = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_client_connection.workspace = true
 mcrs_minecraft_network = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_registry_fixtures.workspace = true
 mcrs_minecraft_registry_receive.workspace = true

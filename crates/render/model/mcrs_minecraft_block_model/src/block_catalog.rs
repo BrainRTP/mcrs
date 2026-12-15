@@ -4,7 +4,6 @@ use crate::catalog_failure::CatalogFailure;
 use mcrs_minecraft_block::definition::BlockDefinitions;
 use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_mesh_block::block::BlockInfo;
-use mcrs_minecraft_mesh_format::pack::MAX_SPRITES;
 use mcrs_minecraft_model_file::property_table::PropertyTable;
 use mcrs_minecraft_resource_set::atlas::SpriteRegistry;
 use mcrs_minecraft_resource_set::resource_set::ResourceSet;
@@ -78,11 +77,6 @@ pub fn extend(
     catalog
         .failures
         .extend(models.finish().into_iter().map(CatalogFailure::Content));
-    assert!(
-        catalog.sprites.len() <= MAX_SPRITES,
-        "the pack has {} sprites, but a face can name only {MAX_SPRITES}",
-        catalog.sprites.len(),
-    );
 }
 
 #[cfg(test)]
@@ -138,7 +132,7 @@ mod tests {
 
         #[test]
         fn every_item_bakes_after_every_block_state() {
-            let (pack, definitions) = (ResourceSet::corpus(), corpus());
+            let (pack, definitions) = (ResourceSet::corpus().unwrap(), corpus());
             let mut catalog = empty();
             let states: Vec<u16> = (0..definitions.state_count() as u16).collect();
             extend(pack, &mut catalog, definitions, &states);

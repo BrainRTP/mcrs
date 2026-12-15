@@ -8,13 +8,13 @@ use bevy_ecs::schedule::common_conditions::resource_exists;
 use bevy_ecs::system::{Commands, Local, Query, ResMut};
 use mcrs_minecraft_engine_bridge::Departing;
 use mcrs_minecraft_engine_cells::DimCells;
+use mcrs_minecraft_engine_connection::ServerSideConnection;
 use mcrs_minecraft_engine_host::{WorldStateSources, WorldStateWriter};
-use mcrs_minecraft_network::ServerSideConnection;
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_text::Text;
 use tokio::sync::oneshot;
 
-use crate::session_state::{LoginState, client_protocol, disconnect};
+use crate::session_state::{LoginState, client_protocol};
 
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShutdownRequest;
@@ -117,8 +117,7 @@ pub(crate) fn shutdown_system(
     }
     if matches!(*phase, ShutdownPhase::Draining) {
         for (entity, mut side_connection, &connection_state, login) in connections.iter_mut() {
-            disconnect(
-                &mut side_connection,
+            side_connection.kick(
                 client_protocol(connection_state, login),
                 Text::translate("multiplayer.disconnect.server_shutdown", Vec::new()),
             );
@@ -217,11 +216,9 @@ mod tests {
         app.add_plugins(ShutdownPlugin);
         app.insert_resource(mcrs_minecraft_engine_dimension::WorldSave(dir.clone()));
         app.world_mut().write_message(ShutdownRequest);
-        for _ in 0..200 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.should_exit().is_none() && std::time::Instant::now() < deadline {
             app.update();
-            if app.should_exit().is_some() {
-                break;
-            }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(app.should_exit(), Some(AppExit::error()));

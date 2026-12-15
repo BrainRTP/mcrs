@@ -1,6 +1,13 @@
 use crate::font_glyph::{Glyph, GlyphImage, ImageSource};
-use crate::inflated_file::InflatedFile;
 use crate::unihex_error::UnihexError;
+use core::num::NonZero;
+use mcrs_minecraft_wire::Hex;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InflatedFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
 
 pub const CELL: usize = 16;
 pub const CELL_BYTES: usize = CELL * CELL * 4;
@@ -158,23 +165,19 @@ fn read_lines(
         if !(4..=6).contains(&code_point.len()) || !is_upper_hex(code_point) {
             return Err(bad_code_point());
         }
-        let code_point = u32::from_str_radix(code_point, 16)
-            .ok()
+        let code_point = Hex::parse_u32(code_point)
             .filter(|&value| value <= 0x10_FFFF)
             .ok_or_else(bad_code_point)?;
-        let columns = match data.len() {
-            32 => 8,
-            64 => 16,
-            96 => 24,
-            128 => 32,
-            other => {
-                return Err(UnihexError::DigitCount {
-                    file: file.to_owned(),
-                    line: number,
-                    digits: other,
-                });
-            }
+        let Some(bytes) =
+            NonZero::new(data.len() / 32).filter(|_| matches!(data.len(), 32 | 64 | 96 | 128))
+        else {
+            return Err(UnihexError::DigitCount {
+                file: file.to_owned(),
+                line: number,
+                digits: data.len(),
+            });
         };
+        let columns = bytes.get() as u32 * 8;
         if !is_upper_hex(data) {
             return Err(UnihexError::BadDigit {
                 file: file.to_owned(),
@@ -189,7 +192,7 @@ fn read_lines(
                 .iter()
                 .map(|[high, low]| (nibble(*high) << 4) | nibble(*low)),
         );
-        let (left, right) = bounds(rows.get(offset..).unwrap_or_default(), columns);
+        let (left, right) = bounds(rows.get(offset..).unwrap_or_default(), bytes);
         entries.push(Entry {
             code_point,
             offset,
@@ -214,14 +217,14 @@ fn nibble(digit: u8) -> u8 {
     }
 }
 
-fn bounds(rows: &[u8], columns: u32) -> (i32, i32) {
-    let bytes = (columns / 8) as usize;
+fn bounds(rows: &[u8], bytes: NonZero<usize>) -> (i32, i32) {
+    let columns = bytes.get() as u32 * 8;
     let any = rows
-        .chunks_exact(bytes)
-        .take(CELL)
+        .chunks(bytes.get())
+        .take((rows.len() / bytes).min(CELL))
         .flat_map(|row| row.iter().enumerate())
         .fold(0u32, |any, (at, byte)| {
-            any | (u32::from(*byte) << (8 * (bytes - 1 - at)))
+            any | (u32::from(*byte) << (8 * (bytes.get() - 1 - at)))
         });
     if any == 0 {
         return (0, columns as i32);

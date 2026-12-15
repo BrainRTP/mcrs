@@ -1,8 +1,8 @@
 use crate::abilities;
 use bevy::prelude::*;
 use mcrs_minecraft_client_session::{JoinedGame, Player};
-use mcrs_minecraft_game_mode::{PlayerGameMode, PreviousGameMode};
-use mcrs_minecraft_network::event::Received;
+use mcrs_minecraft_engine_packet_events::Received;
+use mcrs_minecraft_game_mode::{Abilities, PlayerGameMode, PreviousGameMode};
 use mcrs_minecraft_protocol_clientbound::clientbound::{
     ClientboundEntityEvent, ClientboundGameEvent, ClientboundLogin, ClientboundRespawn,
 };
@@ -32,8 +32,6 @@ impl Plugin for GameModePlugin {
         app.add_observer(on_respawn);
         app.add_observer(on_game_event);
         app.add_observer(on_entity_event);
-        app.add_observer(abilities::on_login);
-        app.add_observer(abilities::on_respawn);
         app.add_observer(abilities::on_game_event);
         app.add_observer(abilities::on_player_abilities);
     }
@@ -65,6 +63,7 @@ fn spawned(info: &PlayerSpawnInfo, player: Query<Entity, With<Player>>, mut comm
             PlayerGameMode(info.game_mode),
             PreviousGameMode(info.prev_game_mode.0),
             PermissionLevel::default(),
+            Abilities::new(info.game_mode),
         ));
     }
 }
@@ -102,9 +101,9 @@ fn on_entity_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mcrs_minecraft_engine_packet_events::PacketDispatcher;
     use mcrs_minecraft_game_mode::{GameMode, OptGameMode};
-    use mcrs_minecraft_network::ConnectionState;
-    use mcrs_minecraft_network::metrics::PacketDispatcher;
+    use mcrs_minecraft_protocol::ConnectionState;
     use mcrs_minecraft_protocol::{Encode, Packet, VarInt};
     use mcrs_minecraft_resource_id::Id;
 

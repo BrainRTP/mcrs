@@ -48,11 +48,11 @@ use mcrs_minecraft_item_table::StackWithTable;
 use mcrs_minecraft_player_holders::PlayerHolders;
 use mcrs_minecraft_protocol_serverbound::serverbound::ServerboundSetCreativeModeSlot;
 
-use crate::click_purpose::ClickPurpose;
-use crate::click_source::ClickSource;
+use crate::click_request_id::ClickPurpose;
+use crate::click_request_id::ClickSource;
 use crate::creative_drop_counter::CreativeDropCounter;
 use crate::outbox::Outbox;
-use crate::outgoing::Outgoing;
+use crate::outbox::Outgoing;
 
 const ENTRIES: u16 = 46;
 const HOTBAR: core::ops::Range<u16> = 36..45;
@@ -118,9 +118,9 @@ pub(crate) fn predict_creative(world: &mut World, viewer: Entity, creative: Crea
         {
             counter.add_drops(scratch.drops.len());
         }
-        world
-            .run_system_cached_with(send_creative, &mut *scratch)
-            .ok();
+        if let Err(error) = world.run_system_cached_with(send_creative, &mut *scratch) {
+            tracing::warn!(%error, "the client sends no creative stack");
+        }
     });
 }
 

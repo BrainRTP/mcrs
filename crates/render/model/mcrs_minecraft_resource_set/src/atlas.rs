@@ -3,6 +3,7 @@ use crate::resource_set::ResourceSet;
 use crate::sprite_atlas::SpriteAtlas;
 use crate::sprite_error::SpriteError;
 use bevy::prelude::*;
+use core::num::NonZero;
 use mcrs_minecraft_mesh_format::pack::{MAX_SPRITE_ARRAYS, MAX_SPRITES};
 use mcrs_minecraft_mesh_format::pass::Pass;
 use mcrs_minecraft_resource::ResourceLocation;
@@ -348,7 +349,9 @@ impl SpriteRegistry {
                 height: frame_height,
             });
         }
-        let side = frame_width;
+        let Some(side) = NonZero::new(frame_width as usize) else {
+            return Err(SpriteError::EmptyFrame { path });
+        };
 
         let sequence = match &animation {
             Some(animation) => animation.unroll(id, image_size),
@@ -362,18 +365,20 @@ impl SpriteRegistry {
         } else {
             &sequence.frames
         };
-        let mut pixels = Vec::with_capacity(frames.len() * (side * side * 4) as usize);
+        let mut pixels =
+            Vec::with_capacity(frames.len() * (frame_width * frame_width * 4) as usize);
         for &frame in frames {
-            let cut =
-                cut(&data, image_size.0, side, frame).ok_or_else(|| SpriteError::NoFrame {
+            let cut = cut(&data, image_size.0, frame_width, frame).ok_or_else(|| {
+                SpriteError::NoFrame {
                     path: path.clone(),
                     frame,
-                })?;
+                }
+            })?;
             pixels.extend_from_slice(&cut);
         }
         let opacity = opacity_of(&pixels);
 
-        let index = self.array_with_room(id, side, frames.len())?;
+        let index = self.array_with_room(id, frame_width, frames.len())?;
         let array = self
             .arrays
             .get_mut(index)
@@ -385,12 +390,12 @@ impl SpriteRegistry {
         array
             .layers
             .extend(std::iter::repeat_n(opacity, frames.len()));
-        if array.size == side {
+        if array.size == frame_width {
             array.pixels.extend_from_slice(&pixels);
         } else {
             array
                 .pixels
-                .extend(scale_up(&pixels, side, array.size / side));
+                .extend(scale_up(&pixels, side, array.size / frame_width));
         }
         let animation = (!sequence.frames.is_empty()).then(|| {
             self.animations.push(Animation {
@@ -431,25 +436,34 @@ fn entity_square(id: &str, source: Source) -> Source {
     if !entity || source.animation.is_some() || source.width == source.height {
         return source;
     }
-    let side = source.width.max(source.height);
+    let Some(width) = NonZero::new(source.width as usize) else {
+        return source;
+    };
+    let side = NonZero::new(source.height as usize).map_or(width, |height| width.max(height));
+    let Ok(extent) = u32::try_from(side.get()) else {
+        return source;
+    };
     Source {
-        data: pad_square(&source.data, source.width, source.height),
-        width: side,
-        height: side,
+        data: pad_square(&source.data, width, side),
+        width: extent,
+        height: extent,
         animation: None,
     }
 }
 
-fn pad_square(data: &[u8], width: u32, height: u32) -> Vec<u8> {
-    let side = width.max(height) as usize;
-    let row = width as usize * 4;
-    let mut out = vec![0; side * side * 4];
-    for (target, line) in out.chunks_exact_mut(side * 4).zip(data.chunks_exact(row)) {
-        if let Some(start) = target.get_mut(..row) {
-            start.copy_from_slice(line);
+fn pad_square(data: &[u8], width: NonZero<usize>, side: NonZero<usize>) -> Vec<u8> {
+    let mut out = vec![[0u8; 4]; side.get() * side.get()];
+    let rows = data
+        .as_chunks::<4>()
+        .0
+        .chunks(width.get())
+        .filter(|texels| texels.len() == width.get());
+    for (target, row) in out.chunks_mut(side.get()).zip(rows) {
+        for (texel, source) in target.iter_mut().zip(row) {
+            *texel = *source;
         }
     }
-    out
+    out.into_iter().flatten().collect()
 }
 
 #[derive(Deserialize)]
@@ -615,17 +629,20 @@ fn opacity_of(pixels: &[u8]) -> Opacity {
     }
 }
 
-fn scale_up(pixels: &[u8], side: u32, factor: u32) -> impl Iterator<Item = u8> + '_ {
-    let (side, factor) = (side as usize, factor as usize);
-    pixels.chunks_exact(side * 4).flat_map(move |row| {
-        let wide = row
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(move |texel| std::iter::repeat_n(texel, factor))
-            .flatten();
-        std::iter::repeat_n(wide, factor).flatten().copied()
-    })
+fn scale_up(pixels: &[u8], side: NonZero<usize>, factor: u32) -> impl Iterator<Item = u8> + '_ {
+    let factor = factor as usize;
+    pixels
+        .as_chunks::<4>()
+        .0
+        .chunks(side.get())
+        .filter(move |texels| texels.len() == side.get())
+        .flat_map(move |texels| {
+            let wide = texels
+                .iter()
+                .flat_map(move |texel| std::iter::repeat_n(texel, factor))
+                .flatten();
+            std::iter::repeat_n(wide, factor).flatten().copied()
+        })
 }
 
 impl SpriteArray {
@@ -648,12 +665,25 @@ impl SpriteArray {
     }
 }
 
-fn mip_levels(pixels: &[u8], opacities: &[Opacity], mut size: usize) -> Vec<Vec<u8>> {
-    if size == 0 {
+const TEXEL_BYTES: NonZero<usize> = NonZero::new(4).unwrap();
+
+fn layer_bytes(side: NonZero<usize>) -> Option<NonZero<usize>> {
+    side.checked_mul(side)?.checked_mul(TEXEL_BYTES)
+}
+
+fn mip_levels(pixels: &[u8], opacities: &[Opacity], size: usize) -> Vec<Vec<u8>> {
+    let Some(mut side) = NonZero::new(size) else {
         return Vec::new();
-    }
+    };
+    let Some(mut layer) = layer_bytes(side) else {
+        return Vec::new();
+    };
     let layers = opacities.len();
-    let first_layers = pixels.chunks_exact(size * size * 4).zip(opacities);
+    let size = side.get();
+    let first_layers = pixels
+        .chunks(layer.get())
+        .filter(|chunk| chunk.len() == layer.get())
+        .zip(opacities);
     let targets: Vec<Option<f32>> = first_layers
         .clone()
         .map(|(layer, &opacity)| {
@@ -663,14 +693,16 @@ fn mip_levels(pixels: &[u8], opacities: &[Opacity], mut size: usize) -> Vec<Vec<
 
     let first: Vec<u8> = first_layers.flat_map(|(layer, _)| layer).copied().collect();
     let mut levels = vec![first];
-    while size > 1 {
-        let half = size / 2;
+    while let Some((half_side, half_layer)) = NonZero::new(side.get() / 2)
+        .and_then(|half_side| Some((half_side, layer_bytes(half_side)?)))
+    {
+        let (size, half) = (side.get(), half_side.get());
         let Some(previous) = levels.last() else {
             break;
         };
-        let mut level = vec![0u8; half * half * 4 * layers];
-        let sources = previous.chunks_exact(size * size * 4);
-        let targets_by_layer = level.chunks_exact_mut(half * half * 4).zip(&targets);
+        let mut level = vec![0u8; half_layer.get() * layers];
+        let sources = previous.chunks(layer.get());
+        let targets_by_layer = level.chunks_mut(half_layer.get()).zip(&targets);
         for (src, (dst, target)) in sources.zip(targets_by_layer) {
             for (index, texel) in dst.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let (x, y) = (index % half, index / half);
@@ -681,7 +713,8 @@ fn mip_levels(pixels: &[u8], opacities: &[Opacity], mut size: usize) -> Vec<Vec<
             }
         }
         levels.push(level);
-        size = half;
+        side = half_side;
+        layer = half_layer;
     }
     levels
 }
@@ -808,7 +841,9 @@ mod tests {
     #[test]
     fn scaling_up_repeats_every_texel_on_both_axes() {
         let pixels: Vec<u8> = (0..4u8).flat_map(|texel| [texel; 4]).collect();
-        let scaled: Vec<u8> = scale_up(&pixels, 2, 2).step_by(4).collect();
+        let scaled: Vec<u8> = scale_up(&pixels, NonZero::new(2).unwrap(), 2)
+            .step_by(4)
+            .collect();
         assert_eq!(scaled, [0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3]);
     }
 
@@ -868,7 +903,7 @@ mod tests {
             "minecraft:block/dirt",
             "minecraft:block/oak_leaves",
         ] {
-            registry.intern(ResourceSet::corpus(), id).unwrap();
+            registry.intern(ResourceSet::corpus().unwrap(), id).unwrap();
         }
         let array = &registry.arrays[0];
         let whole = array.mips(0);
@@ -884,13 +919,13 @@ mod tests {
     fn sprites_of_different_sizes_land_in_different_arrays() {
         let mut registry = SpriteRegistry::default();
         let small = registry
-            .intern(ResourceSet::corpus(), "minecraft:block/stone")
+            .intern(ResourceSet::corpus().unwrap(), "minecraft:block/stone")
             .unwrap();
         let large = registry
-            .intern(ResourceSet::corpus(), "minecraft:block/water_flow")
+            .intern(ResourceSet::corpus().unwrap(), "minecraft:block/water_flow")
             .unwrap();
         let also_small = registry
-            .intern(ResourceSet::corpus(), "minecraft:block/dirt")
+            .intern(ResourceSet::corpus().unwrap(), "minecraft:block/dirt")
             .unwrap();
         assert_eq!(
             (small, large, also_small),
@@ -937,7 +972,7 @@ mod tests {
     fn a_sequence_that_revisits_a_frame_lays_it_down_twice() {
         let mut registry = SpriteRegistry::default();
         registry
-            .intern(ResourceSet::corpus(), "minecraft:block/lava_still")
+            .intern(ResourceSet::corpus().unwrap(), "minecraft:block/lava_still")
             .unwrap();
         let array = &registry.arrays[0];
         assert_eq!(array.layers(), 38);
@@ -948,12 +983,13 @@ mod tests {
     fn a_sequence_starting_part_way_through_the_image_starts_there() {
         let mut registry = SpriteRegistry::default();
         registry
-            .intern(ResourceSet::corpus(), "minecraft:block/fire_0")
+            .intern(ResourceSet::corpus().unwrap(), "minecraft:block/fire_0")
             .unwrap();
         let array = &registry.arrays[0];
         assert_eq!(array.layers(), 32);
         let stride = (array.size * array.size * 4) as usize;
         let image = ResourceSet::corpus()
+            .unwrap()
             .read(&pack_path(
                 ResourceLocation::read("minecraft:block/fire_0").unwrap(),
                 "textures",
@@ -967,6 +1003,7 @@ mod tests {
 
     fn source_frames(id: &str) -> Vec<Vec<u8>> {
         let bytes = ResourceSet::corpus()
+            .unwrap()
             .read(&pack_path(
                 ResourceLocation::read(id).unwrap(),
                 "textures",
@@ -986,16 +1023,16 @@ mod tests {
     fn an_animation_names_its_own_layers_whatever_order_the_interning_took() {
         let mut registry = SpriteRegistry::default();
         let stone = registry
-            .intern(ResourceSet::corpus(), "minecraft:block/stone")
+            .intern(ResourceSet::corpus().unwrap(), "minecraft:block/stone")
             .unwrap();
         let kelp = registry
-            .intern(ResourceSet::corpus(), "minecraft:block/kelp")
+            .intern(ResourceSet::corpus().unwrap(), "minecraft:block/kelp")
             .unwrap();
         let dirt = registry
-            .intern(ResourceSet::corpus(), "minecraft:block/dirt")
+            .intern(ResourceSet::corpus().unwrap(), "minecraft:block/dirt")
             .unwrap();
         let seagrass = registry
-            .intern(ResourceSet::corpus(), "minecraft:block/seagrass")
+            .intern(ResourceSet::corpus().unwrap(), "minecraft:block/seagrass")
             .unwrap();
 
         let array = &registry.arrays[0];
@@ -1065,10 +1102,10 @@ mod tests {
     fn a_sprite_is_interned_once() {
         let mut registry = SpriteRegistry::default();
         let first = registry
-            .intern(ResourceSet::corpus(), "minecraft:block/stone")
+            .intern(ResourceSet::corpus().unwrap(), "minecraft:block/stone")
             .unwrap();
         let again = registry
-            .intern(ResourceSet::corpus(), "minecraft:block/stone")
+            .intern(ResourceSet::corpus().unwrap(), "minecraft:block/stone")
             .unwrap();
         assert_eq!(first, again);
         assert_eq!(registry.len(), 1);
@@ -1083,7 +1120,7 @@ mod tests {
     }
 
     fn every_atlas_parses_and_the_item_trims_permute_into_sprites() {
-        let pack = ResourceSet::corpus();
+        let pack = ResourceSet::corpus().unwrap();
         let mut permuted = 0;
         for (id, bytes) in pack.entries("atlases", "json") {
             let sources: AtlasSources =
@@ -1118,7 +1155,7 @@ mod tests {
     }
 
     fn sprites_interned_before_the_atlas_lists_load_take_their_atlas() {
-        let pack = ResourceSet::corpus();
+        let pack = ResourceSet::corpus().unwrap();
         let mut registry = SpriteRegistry::default();
         let cases = [
             ("minecraft:item/stick", SpriteAtlas::Item),
@@ -1137,7 +1174,7 @@ mod tests {
     fn the_missing_sprite_is_a_generated_checker() {
         let mut registry = SpriteRegistry::default();
         let sprite = registry
-            .intern(ResourceSet::corpus(), MISSING_SPRITE)
+            .intern(ResourceSet::corpus().unwrap(), MISSING_SPRITE)
             .unwrap();
         let pixels = registry.frames(sprite)[0];
         assert_eq!(pixels.len(), 16 * 16 * 4);

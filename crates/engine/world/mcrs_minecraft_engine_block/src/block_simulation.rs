@@ -1,4 +1,5 @@
 use std::mem;
+use std::num::NonZeroUsize;
 
 use bevy_app::{App, FixedPostUpdate, FixedUpdate, Plugin, SubApp};
 use bevy_ecs::entity::Entity;
@@ -21,15 +22,17 @@ use mcrs_minecraft_engine_block_update::{
 };
 use mcrs_minecraft_engine_column_lifecycle as column_lifecycle;
 use mcrs_minecraft_engine_column_lifecycle::{BlockTicking, OwnedColumns};
-use mcrs_minecraft_engine_dimension::{Dimension, GameRules, WorldSeed};
+use mcrs_minecraft_engine_dimension::{Dimension, GameRules};
 use mcrs_minecraft_engine_section::{
     EntityTicking, RandomListing, RandomTickIndex, RandomTickIndexPlugin, SectionIndex, WorldView,
     WorldViewMut,
 };
 use mcrs_minecraft_engine_tick::{GamePause, TickPace, TickSet};
 use mcrs_minecraft_item_stack::ItemStack;
+use mcrs_minecraft_numeric::Divisor;
 use mcrs_minecraft_protocol::VarInt;
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundBlockEvent;
+use mcrs_minecraft_random::WorldSeed;
 use mcrs_minecraft_random_tick::{
     BlockUpdateFlags, Footprints, GameTick, RandomPicks, RandomTickTable, Serial, ShardId, Spread,
     StreamSeed, SubTick,
@@ -624,7 +627,13 @@ fn index_random_ticks<B: BlockBehaviour<WorldKinds> + Send + Sync + 'static>(wor
     let mut ticking = world.query::<Has<EntityTicking>>();
     for section_index in dimensions.iter(world) {
         for (pos, entity, blocks) in section_index.loaded() {
-            let random_ticked = ticking.get(world, entity).unwrap_or(false);
+            let random_ticked = match ticking.get(world, entity) {
+                Ok(ticking) => ticking,
+                Err(error) => {
+                    tracing::warn!(?entity, "indexed section is not an entity: {error}");
+                    false
+                }
+            };
             index.insert(pos, &PalettedSection(&blocks.0.0), random_ticked);
         }
     }
@@ -634,18 +643,22 @@ fn index_random_ticks<B: BlockBehaviour<WorldKinds> + Send + Sync + 'static>(wor
     simulation.footprints = footprints;
 }
 
+const TASKS_PER_THREAD: NonZeroUsize = NonZeroUsize::new(4).unwrap();
+
 #[derive(Clone, Copy, Debug)]
 pub struct PoolSpread<'p>(pub Option<&'p TaskPool>);
 
 impl Spread for PoolSpread<'_> {
     fn spread<T: Send, R: Fn(&mut T) + Sync>(&self, items: &mut [T], run: &R) {
-        let Some(pool) = self
+        let Some((pool, threads)) = self
             .0
-            .filter(|pool| pool.thread_num() > 1 && items.len() > 1)
+            .and_then(|pool| Some((pool, NonZeroUsize::new(pool.thread_num())?)))
+            .filter(|(_, threads)| threads.get() > 1 && items.len() > 1)
         else {
             return Serial.spread(items, run);
         };
-        let chunk = items.len().div_ceil(pool.thread_num() * 4);
+        let per_thread = Divisor::<NonZeroUsize>::new(threads).div_ceil(items.len());
+        let chunk = Divisor::<NonZeroUsize>::new(TASKS_PER_THREAD).div_ceil(per_thread);
         let mut items = items;
         items.par_chunk_map_mut(pool, chunk, |_, chunk| {
             for item in chunk {

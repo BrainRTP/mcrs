@@ -7,35 +7,39 @@ use mcrs_minecraft_engine_access::{
 };
 use mcrs_minecraft_engine_bridge::{DimInputs, DisconnectProtocolPlugin, HostAnchorRef};
 use mcrs_minecraft_engine_channel::ToDim;
+use mcrs_minecraft_engine_connection::ServerSideConnection;
+use mcrs_minecraft_engine_connection::run_event_loop;
 use mcrs_minecraft_engine_edge::forget_departures;
 use mcrs_minecraft_engine_login::LoginState;
 use mcrs_minecraft_engine_login::configuration::on_configuration_ack;
 use mcrs_minecraft_engine_login::login::{LoginPlugin, ProxyForwarding, SingleplayerProfile};
 use mcrs_minecraft_engine_login::{ServerProfile, ShutdownPlugin, ShutdownRequest};
-use mcrs_minecraft_engine_server::ForwardingSecret;
+use mcrs_minecraft_engine_packet_events::PacketDispatcher;
 use mcrs_minecraft_engine_session::{Place, Session, SessionPlacement};
 use mcrs_minecraft_engine_shared::{
     GameProfile, InboundPlayerDespawn, OpList, OpListEntry, OutboundPlayerAttached,
 };
 use mcrs_minecraft_network::OutboundReceiver;
-use mcrs_minecraft_network::event::run_event_loop;
-use mcrs_minecraft_network::metrics::PacketDispatcher;
-use mcrs_minecraft_network::{ConnectionState, ReceivedPacket, ServerSideConnection};
-use mcrs_minecraft_protocol::decode::{PacketDecoder, PacketFrame};
-use mcrs_minecraft_protocol::packets::common::serverbound::ClientInformation;
-use mcrs_minecraft_protocol::packets::configuration;
-use mcrs_minecraft_protocol::packets::configuration::serverbound::{
+use mcrs_minecraft_network::ReceivedPacket;
+use mcrs_minecraft_network_server::ForwardingSecret;
+use mcrs_minecraft_protocol::ConnectionState;
+use mcrs_minecraft_protocol::client_information::ClientInformation;
+use mcrs_minecraft_protocol::client_information::{
+    ChatMode, DisplayedSkinParts, MainArm, ParticleStatus,
+};
+use mcrs_minecraft_protocol::configuration;
+use mcrs_minecraft_protocol::configuration::{
     ServerboundClientInformation, ServerboundFinishConfiguration,
 };
-use mcrs_minecraft_protocol::packets::game::clientbound::ClientboundDisconnect;
-use mcrs_minecraft_protocol::packets::login::clientbound::{
+use mcrs_minecraft_protocol::decode::{PacketDecoder, PacketFrame};
+use mcrs_minecraft_protocol::game::ClientboundDisconnect;
+use mcrs_minecraft_protocol::login::{
     ClientboundLoginDisconnect, ClientboundLoginFinished, CustomQuery, LoginCompression,
     OptionFlags,
 };
-use mcrs_minecraft_protocol::packets::login::serverbound::{
+use mcrs_minecraft_protocol::login::{
     ServerboundCustomQueryAnswer, ServerboundHello, ServerboundLoginAcknowledged,
 };
-use mcrs_minecraft_protocol::setting::{ChatMode, DisplayedSkinParts, MainArm, ParticleStatus};
 use mcrs_minecraft_protocol::uuid::{Uuid, uuid};
 use mcrs_minecraft_protocol::{
     Bounded, CompressionThreshold, Decode, Encode, Packet, RawBytes, VarInt, WritePacket,
@@ -55,7 +59,7 @@ fn server(host: Option<SingleplayerProfile>) -> App {
     let mut app = App::new();
     app.add_plugins(LoginPlugin::offline());
     app.add_plugins(AccessPlugin::default());
-    app.init_resource::<mcrs_minecraft_network::metrics::BridgeTelemetry>();
+    app.init_resource::<mcrs_minecraft_engine_connection::BridgeTelemetry>();
     app.init_resource::<mcrs_minecraft_engine_session::PlayerSessionCounter>();
     app.add_message::<InboundPlayerDespawn>();
     app.add_message::<OutboundPlayerAttached>();
@@ -454,12 +458,8 @@ fn shutdown_after_login_finished_disconnects_in_switched_protocol() {
     let [frame] = &frames[..] else {
         panic!("{frames:?}");
     };
-    assert_eq!(
-        frame.id,
-        configuration::clientbound::ClientboundDisconnect::ID
-    );
-    let packet =
-        configuration::clientbound::ClientboundDisconnect::decode(&mut &frame.body[..]).unwrap();
+    assert_eq!(frame.id, configuration::ClientboundDisconnect::ID);
+    let packet = configuration::ClientboundDisconnect::decode(&mut &frame.body[..]).unwrap();
     assert_eq!(
         packet.reason,
         Text::translate("multiplayer.disconnect.server_shutdown", Vec::new())
@@ -705,32 +705,30 @@ fn refusal(app: &mut App, username: &str) -> serde_json::Value {
 }
 
 #[test]
-fn ban_join_002_a_ban_without_a_reason_refuses_with_the_default_text() {
-    let mut app = server(None);
-    app.insert_resource(bans("ban_join_002_default", &steve_ban("")));
-    assert_eq!(
-        refusal(&mut app, "Steve"),
-        serde_json::json!({
-            "translate": "multiplayer.disconnect.banned.reason",
-            "with": [{"translate": "multiplayer.disconnect.banned.reason.default"}],
-        })
-    );
-}
-
-#[test]
-fn ban_join_002_a_ban_with_a_reason_refuses_with_that_reason() {
-    let mut app = server(None);
-    app.insert_resource(bans(
-        "ban_join_002_reason",
-        &steve_ban(r#", "reason": "griefing the spawn""#),
-    ));
-    assert_eq!(
-        refusal(&mut app, "Steve"),
-        serde_json::json!({
-            "translate": "multiplayer.disconnect.banned.reason",
-            "with": ["griefing the spawn"],
-        })
-    );
+fn ban_join_002_a_ban_refuses_with_its_reason_or_the_default_text() {
+    for (test, fields, reason) in [
+        (
+            "ban_join_002_default",
+            "",
+            serde_json::json!({"translate": "multiplayer.disconnect.banned.reason.default"}),
+        ),
+        (
+            "ban_join_002_reason",
+            r#", "reason": "griefing the spawn""#,
+            serde_json::json!("griefing the spawn"),
+        ),
+    ] {
+        let mut app = server(None);
+        app.insert_resource(bans(test, &steve_ban(fields)));
+        assert_eq!(
+            refusal(&mut app, "Steve"),
+            serde_json::json!({
+                "translate": "multiplayer.disconnect.banned.reason",
+                "with": [reason],
+            }),
+            "{test}"
+        );
+    }
 }
 
 #[test]
@@ -932,6 +930,16 @@ fn ban_cmd_004_a_ban_disconnects_only_that_player_and_the_key_has_no_reason() {
     assert!(guest.received(&mut app).is_empty());
 }
 
+fn configuration_disconnect_reason(frames: &[PacketFrame]) -> Text {
+    let [frame] = frames else {
+        panic!("{frames:?}");
+    };
+    assert_eq!(frame.id, configuration::ClientboundDisconnect::ID);
+    configuration::ClientboundDisconnect::decode(&mut &frame.body[..])
+        .unwrap()
+        .reason
+}
+
 #[test]
 fn ban_cmd_004_a_ban_disconnects_an_operator() {
     let mut app = server(None);
@@ -958,17 +966,10 @@ fn ban_cmd_004_a_player_after_the_login_finished_gets_the_packet_of_configuratio
 
     add_ban(&mut app, STEVE, "Steve", None);
 
-    let frames = client.received(&mut app);
-    let [frame] = &frames[..] else {
-        panic!("{frames:?}");
-    };
     assert_eq!(
-        frame.id,
-        configuration::clientbound::ClientboundDisconnect::ID
+        configuration_disconnect_reason(&client.received(&mut app)),
+        banned()
     );
-    let packet =
-        configuration::clientbound::ClientboundDisconnect::decode(&mut &frame.body[..]).unwrap();
-    assert_eq!(packet.reason, banned());
 }
 
 #[test]
@@ -1060,17 +1061,10 @@ fn wl_enf_002_a_player_after_the_login_finished_gets_the_packet_of_configuration
 
     turn_the_check_on(&mut app);
 
-    let frames = client.received(&mut app);
-    let [frame] = &frames[..] else {
-        panic!("{frames:?}");
-    };
     assert_eq!(
-        frame.id,
-        configuration::clientbound::ClientboundDisconnect::ID
+        configuration_disconnect_reason(&client.received(&mut app)),
+        not_whitelisted()
     );
-    let packet =
-        configuration::clientbound::ClientboundDisconnect::decode(&mut &frame.body[..]).unwrap();
-    assert_eq!(packet.reason, not_whitelisted());
 }
 
 #[test]

@@ -444,16 +444,13 @@ fn nearest(
             player: member.player,
         })
         .collect();
-    let order = |first: &Ranked, second: &Ranked| {
+    ranked.sort_unstable_by(|first, second| {
         first
             .distance
             .total_cmp(&second.distance)
             .then(first.player.cmp(&second.player))
-    };
-    if ranked.len() > limit {
-        ranked.select_nth_unstable_by(limit, order);
-        ranked.truncate(limit);
-    }
+    });
+    ranked.truncate(limit);
     ranked.iter().map(|ranked| ranked.player).collect()
 }
 

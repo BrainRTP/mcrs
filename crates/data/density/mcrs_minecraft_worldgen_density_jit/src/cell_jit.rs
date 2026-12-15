@@ -83,7 +83,7 @@ impl CellJit {
         let min = volume.min_block();
         let geometry = self.geometry;
         let above = min.y - geometry.min_y;
-        let aligned = volume.step_block() == geometry.step()
+        let aligned = volume.step() == geometry.step()
             && size.cmpgt(IVec3::ZERO).all()
             && above >= 0
             && above % geometry.cell_y == 0;
@@ -131,8 +131,10 @@ impl CellJit {
         if let Some(gather) = &self.gather {
             scratch.fill_xz(program, ws, gather, seed)?;
         }
-        let groups = first_row / LANES..(first_row + rows).div_ceil(LANES);
-        for (kernel, out) in self.kernels.iter().zip(out.chunks_exact_mut(count.get())) {
+        let groups = first_row / LANES..(first_row + rows).checked_next_multiple_of(LANES)? / LANES;
+        let mut rest = &mut *out;
+        let rows_by_kernel = core::iter::from_fn(|| rest.split_off_mut(..count.get()));
+        for (kernel, out) in self.kernels.iter().zip(rows_by_kernel) {
             let padded = scratch.run(kernel, groups.clone())?;
             kernel.copy_rows(padded, volume, first_row, out)?;
         }

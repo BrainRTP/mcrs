@@ -8,6 +8,7 @@ use mcrs_minecraft_core::VERSION;
 use mcrs_minecraft_game_rule::{GameRuleDefinition, GameRuleValueType};
 use mcrs_minecraft_game_rule_key::game_rule_keys::GameRule;
 use mcrs_minecraft_nbt_serde::nbt_int_array;
+use mcrs_minecraft_numeric::{OnEqual, SortKey, SortedVec};
 use mcrs_minecraft_registries::{
     Named, Refs, Registries, Resolve, ResolveError, Resolved, registry_value,
 };
@@ -206,7 +207,17 @@ pub struct WeatherData {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct GameRules(Vec<(GameRule, i32)>);
+pub struct GameRules(SortedVec<(GameRule, i32), ByRule>);
+
+struct ByRule;
+
+impl SortKey<'_, (GameRule, i32)> for ByRule {
+    type Key = GameRule;
+
+    fn key(&(rule, _): &(GameRule, i32)) -> GameRule {
+        rule
+    }
+}
 
 impl GameRules {
     #[must_use]
@@ -220,14 +231,7 @@ impl GameRules {
             GameRuleValueType::Bool { .. } => i32::from(value != 0),
             GameRuleValueType::Int { min, max, .. } => value.clamp(min, max),
         };
-        match self.0.binary_search_by_key(&rule, |&(set, _)| set) {
-            Ok(index) => {
-                if let Some(slot) = self.0.get_mut(index) {
-                    slot.1 = value;
-                }
-            }
-            Err(index) => self.0.insert(index, (rule, value)),
-        }
+        self.0.insert((rule, value), OnEqual::Replace);
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (GameRule, i32)> + '_ {
@@ -436,7 +440,7 @@ fn write_saved_data<T: Serialize>(path: &Path, data: T) -> Result<(), SaveError>
                 source,
             }
         })?;
-    crate::write_atomic(path, &bytes).map_err(io)
+    mcrs_atomic_file::write_atomic(path, &bytes).map_err(io)
 }
 
 pub fn write_world_clocks(world: &Path, clocks: &WorldClockStates) -> Result<(), SaveError> {
@@ -520,11 +524,11 @@ pub(crate) fn check_data_version(found: i32, path: &Path) -> Result<(), SaveErro
     })
 }
 
-fn fixed<T: Copy, const N: usize>(
-    values: &[T],
+fn fixed<const N: usize>(
+    values: &[i32],
     field: &'static str,
     path: &Path,
-) -> Result<[T; N], SaveError> {
+) -> Result<[i32; N], SaveError> {
     values.try_into().map_err(|_| SaveError::WrongLength {
         path: path.to_path_buf(),
         field,
@@ -671,7 +675,7 @@ struct SavedDataFile<T> {
     data_version: i32,
 }
 
-fn write_gzip_compound<T: Serialize>(path: &Path, data: T) -> Result<(), SaveError> {
+fn write_gzip_compound(path: &Path, data: LevelDatFile) -> Result<(), SaveError> {
     let bytes =
         mcrs_minecraft_nbt_serde::nbt_compress::to_gzip_bytes_vec(&data).map_err(|source| {
             SaveError::Nbt {
@@ -683,7 +687,7 @@ fn write_gzip_compound<T: Serialize>(path: &Path, data: T) -> Result<(), SaveErr
         path: path.to_path_buf(),
         source,
     };
-    crate::write_atomic(path, &bytes).map_err(io)
+    mcrs_atomic_file::write_atomic(path, &bytes).map_err(io)
 }
 
 pub fn uuid_to_int_array(uuid: Uuid) -> [i32; 4] {
@@ -797,12 +801,12 @@ fn parse_saved_data<T: DeserializeOwned>(bytes: &[u8], path: &Path) -> Result<T,
 
 fn uuid_from_int_array(ints: &[i32], path: &Path) -> Result<Uuid, SaveError> {
     let parts: [i32; 4] = fixed(ints, "singleplayer_uuid", path)?;
-    let value = parts
-        .into_iter()
-        .fold(0u128, |acc, part| (acc << 32) | u128::from(part as u32));
-    Ok(Uuid::from_u128(value))
+    Ok(uuid_from_ints(parts))
 }
 
-#[cfg(test)]
-#[path = "level_tests.rs"]
-mod tests;
+pub(crate) fn uuid_from_ints(parts: [i32; 4]) -> Uuid {
+    let value = parts.into_iter().fold(0u128, |acc, part| {
+        (acc << 32) | u128::from(part.cast_unsigned())
+    });
+    Uuid::from_u128(value)
+}

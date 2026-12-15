@@ -1,14 +1,33 @@
 use glam::DVec3;
+use mcrs_minecraft_protocol::table::game_serverbound::NAMES;
+use mcrs_minecraft_protocol::table::row_of;
 use mcrs_minecraft_protocol::{Decode, VarInt};
 
-use crate::packet_id::{
-    ACCEPT_TELEPORTATION, CLIENT_TICK_END, MOVE_PLAYER_POS, MOVE_PLAYER_POS_ROT, MOVE_PLAYER_ROT,
-    MOVE_PLAYER_STATUS_ONLY, MOVE_VEHICLE, PLAYER_ABILITIES, PLAYER_COMMAND, PLAYER_INPUT,
-    PLAYER_LOADED, PONG,
-};
 use mcrs_minecraft_move_report::{Accept, Look, Move, Serverbound, VehicleMove};
 
 use crate::{Checked, Disconnect, Finding, Reports, Verdict};
+
+const fn id(name: &str) -> i32 {
+    let row = row_of(NAMES, name);
+    assert!(row.is_some(), "the name is not a row of the play table");
+    match row {
+        Some(id) => id,
+        None => -1,
+    }
+}
+
+const ACCEPT_TELEPORTATION: i32 = id("accept_teleportation");
+const CLIENT_TICK_END: i32 = id("client_tick_end");
+const MOVE_PLAYER_POS: i32 = id("move_player_pos");
+const MOVE_PLAYER_POS_ROT: i32 = id("move_player_pos_rot");
+const MOVE_PLAYER_ROT: i32 = id("move_player_rot");
+const MOVE_PLAYER_STATUS_ONLY: i32 = id("move_player_status_only");
+const MOVE_VEHICLE: i32 = id("move_vehicle");
+const PLAYER_ABILITIES: i32 = id("player_abilities");
+const PLAYER_COMMAND: i32 = id("player_command");
+const PLAYER_INPUT: i32 = id("player_input");
+const PLAYER_LOADED: i32 = id("player_loaded");
+const PONG: i32 = id("pong");
 
 const HORIZONTAL_LIMIT: f64 = 3.0e7;
 const VERTICAL_LIMIT: f64 = 2.0e7;
@@ -130,18 +149,12 @@ fn decode(id: i32, fields: &mut Fields<'_>, reports: &mut Reports) -> Option<Ser
 struct Fields<'a>(&'a [u8]);
 
 impl Fields<'_> {
-    fn bytes<const N: usize>(&mut self) -> Option<[u8; N]> {
-        let (head, rest) = self.0.split_first_chunk::<N>()?;
-        self.0 = rest;
-        Some(*head)
-    }
-
     fn byte(&mut self) -> Option<u8> {
-        self.bytes::<1>().map(|[byte]| byte)
+        u8::decode(&mut self.0).ok()
     }
 
     fn i32(&mut self) -> Option<i32> {
-        self.bytes().map(i32::from_be_bytes)
+        i32::decode(&mut self.0).ok()
     }
 
     fn var_int(&mut self) -> Option<i32> {
@@ -149,17 +162,13 @@ impl Fields<'_> {
     }
 
     fn position(&mut self) -> Option<DVec3> {
-        Some(DVec3::new(
-            f64::from_be_bytes(self.bytes()?),
-            f64::from_be_bytes(self.bytes()?),
-            f64::from_be_bytes(self.bytes()?),
-        ))
+        DVec3::decode(&mut self.0).ok()
     }
 
     fn look(&mut self) -> Option<Look> {
         Some(Look {
-            yaw: f32::from_be_bytes(self.bytes()?),
-            pitch: f32::from_be_bytes(self.bytes()?),
+            yaw: f32::decode(&mut self.0).ok()?,
+            pitch: f32::decode(&mut self.0).ok()?,
         })
     }
 

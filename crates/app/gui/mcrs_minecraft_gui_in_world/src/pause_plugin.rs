@@ -3,6 +3,7 @@ use crate::pause_screen::{self, PauseScreen};
 use bevy::input::common_conditions::input_just_pressed;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
+use mcrs_minecraft_client_connection::{ClientConnection, LeaveRequest};
 use mcrs_minecraft_client_local_world::LocalServer;
 use mcrs_minecraft_client_session::Player;
 use mcrs_minecraft_core::Direction;
@@ -11,8 +12,8 @@ use mcrs_minecraft_gui_menu::Menu;
 use mcrs_minecraft_gui_menu::MenuEvent;
 use mcrs_minecraft_gui_menu::MenuEventKind;
 use mcrs_minecraft_gui_menu::MenuInputSystems;
-use mcrs_minecraft_gui_menu::grab;
 use mcrs_minecraft_gui_menu::lay_out_widget_screen;
+use mcrs_minecraft_gui_menu::{CursorGrab, grab};
 use mcrs_minecraft_gui_menu::{lays_out, spawned_without_menu};
 use mcrs_minecraft_gui_options::OptionsScreen;
 use mcrs_minecraft_gui_scene::{DebugModifier, DebugOverlayToggle, GuiPhase, GuiPointerSystems};
@@ -20,7 +21,6 @@ use mcrs_minecraft_gui_screen::InventoryClickSystems;
 use mcrs_minecraft_gui_screen::ScreenStack;
 use mcrs_minecraft_gui_screen::close_top_screen;
 use mcrs_minecraft_gui_screen::despawn_without_entry;
-use mcrs_minecraft_network::client::{ClientConnection, LeaveRequest};
 use mcrs_minecraft_protocol::{VarInt, WritePacket};
 use mcrs_minecraft_protocol_field::player::PlayerAction;
 use mcrs_minecraft_protocol_serverbound::serverbound::ServerboundPlayerAction;
@@ -86,7 +86,7 @@ pub(crate) fn follow_pause_screen(
         };
         let MenuEventKind::Widget(WidgetEvent::Activated { widget, .. }) = event.kind else {
             if event.kind == MenuEventKind::CloseRequested {
-                grab(&mut cursor, true);
+                grab(&mut cursor, CursorGrab::Grabbed);
                 buttons.reset_all();
             }
             continue;
@@ -94,7 +94,7 @@ pub(crate) fn follow_pause_screen(
         match widget {
             pause_screen::BACK_TO_GAME => {
                 commands.entity(event.screen).try_despawn();
-                grab(&mut cursor, true);
+                grab(&mut cursor, CursorGrab::Grabbed);
                 buttons.reset_all();
             }
             pause_screen::OPTIONS => {
@@ -126,7 +126,7 @@ pub(crate) fn follow_pause_overlay(
         if keys.pressed(KeyCode::F3) {
             modifier.set_if_neq(DebugModifier { used: true });
         }
-        grab(&mut cursor, true);
+        grab(&mut cursor, CursorGrab::Grabbed);
         buttons.reset_all();
     }
 }
@@ -163,7 +163,7 @@ pub(crate) fn open_pause_screen(
     } else {
         commands.spawn(PauseScreen);
     }
-    grab(&mut cursor, false);
+    grab(&mut cursor, CursorGrab::Free);
 }
 
 #[cfg(test)]

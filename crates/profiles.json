@@ -30,6 +30,42 @@
     ]
   },
   {
+    "profile": "proxy",
+    "crate": "mcrs_minecraft_network_server",
+    "refuses": [
+      "bevy*"
+    ]
+  },
+  {
+    "profile": "proxy",
+    "crate": "mcrs_minecraft_protocol",
+    "refuses": [
+      "bevy*",
+      "tokio",
+      "mcrs_minecraft_registries",
+      "mcrs_minecraft_protocol_clientbound",
+      "mcrs_minecraft_protocol_serverbound",
+      "mcrs_minecraft_protocol_field"
+    ]
+  },
+  {
+    "profile": "proxy",
+    "crate": "mcrs_minecraft_status_ping",
+    "refuses": [
+      "bevy*",
+      "mcrs_minecraft_registries",
+      "mcrs_minecraft_protocol_clientbound",
+      "mcrs_minecraft_protocol_serverbound"
+    ]
+  },
+  {
+    "profile": "bot",
+    "crate": "mcrs_minecraft_client_headless",
+    "refuses": [
+      "wtransport"
+    ]
+  },
+  {
     "profile": "bot",
     "crate": "mcrs_minecraft_client_headless",
     "refuses": [
@@ -175,6 +211,26 @@
     "refuses": [
       "mcrs_minecraft_vanilla_*",
       "!mcrs_minecraft_vanilla_block_drops"
+    ]
+  },
+  {
+    "profile": "minigame-server",
+    "crate": "mcrs_minecraft_vanilla_chat",
+    "refuses": [
+      "mcrs_minecraft_vanilla_*",
+      "!mcrs_minecraft_vanilla_chat",
+      "mcrs_minecraft_worldgen*",
+      "!mcrs_minecraft_worldgen_key"
+    ]
+  },
+  {
+    "profile": "minigame-server",
+    "crate": "mcrs_minecraft_vanilla_attributes",
+    "refuses": [
+      "mcrs_minecraft_vanilla_*",
+      "!mcrs_minecraft_vanilla_attributes",
+      "mcrs_minecraft_worldgen*",
+      "!mcrs_minecraft_worldgen_key"
     ]
   }
 ]

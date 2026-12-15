@@ -8,7 +8,7 @@ use crate::Replica;
 use crate::StageConfig;
 use crate::TileBrains;
 use crate::WakeMode;
-use crate::tile_brains::Removed;
+use crate::tile_brains::{BrainRow, BrainState};
 use glam::DVec3;
 use mcrs_minecraft_brain::Cadence;
 use mcrs_minecraft_brain::MobBrain;
@@ -72,10 +72,15 @@ impl<B> Stage<B> {
     ) {
         self.despawn(mob);
         let wake = cadence.next_evaluation(0);
-        self.tiles
-            .entry(tile)
-            .or_default()
-            .insert(mob, key, cadence, wake, brain);
+        self.tiles.entry(tile).or_default().insert(BrainRow {
+            key,
+            state: BrainState {
+                mob,
+                cadence,
+                wake,
+                brain,
+            },
+        });
         self.locations.insert(mob, Location { tile, key });
     }
 
@@ -86,7 +91,7 @@ impl<B> Stage<B> {
         if tiles.is_empty() {
             self.tiles.remove(&location.tile);
         }
-        removed.map(|removed| removed.brain)
+        removed.map(|removed| removed.state.brain)
     }
 
     pub fn relocate(&mut self, mob: EntityId, to: TileKey) {
@@ -106,13 +111,7 @@ impl<B> Stage<B> {
             self.tiles.remove(&from);
         }
         if let Some(removed) = removed {
-            self.tiles.entry(to).or_default().insert(
-                removed.mob,
-                removed.key,
-                removed.cadence,
-                removed.wake,
-                removed.brain,
-            );
+            self.tiles.entry(to).or_default().insert(removed);
         }
     }
 
@@ -130,7 +129,7 @@ impl<B> Stage<B> {
             leaving.entry(from).or_default().push(location.key);
             targets.insert(location.key, to);
         }
-        let mut entering: BTreeMap<TileKey, Vec<Removed<B>>> = BTreeMap::new();
+        let mut entering: BTreeMap<TileKey, Vec<BrainRow<B>>> = BTreeMap::new();
         for (from, mut keys) in leaving {
             let Some(tiles) = self.tiles.get_mut(&from) else {
                 continue;
@@ -212,29 +211,32 @@ impl<B> TileWork<'_, B> {
         brains.near_players.clear();
         for fact in cx.replica.facts(self.tile, tick) {
             if let Some(at) = brains.position(fact.mob)
-                && let (Some(wake), Some(cadence)) =
-                    (brains.wakes.get_mut(at), brains.cadences.get(at))
+                && let Some(state) = brains.rows.value_mut(at)
             {
-                *wake = (*wake).min(cadence.next_evaluation(tick));
+                state.wake = state.wake.min(state.cadence.next_evaluation(tick));
             }
         }
         let views = cx.replica.views(self.tile, tick);
         let mut loaded_range: Option<f64> = None;
         let TileBrains {
-            ids,
-            keys,
-            cadences,
-            wakes,
-            brains: states,
+            rows,
             near_players,
             decisions,
             evaluations,
         } = brains;
-        let rows = ids.iter().zip(keys.iter()).zip(cadences.iter());
-        for (index, (((mob, key), cadence), (wake, brain))) in rows
-            .zip(wakes.iter_mut().zip(states.iter_mut()))
-            .enumerate()
-        {
+        for index in 0..rows.len() {
+            let Some(key) = rows.get(index).map(|row| row.key) else {
+                continue;
+            };
+            let Some(BrainState {
+                mob,
+                cadence,
+                wake,
+                brain,
+            }) = rows.value_mut(index)
+            else {
+                continue;
+            };
             if *wake > tick {
                 continue;
             }
@@ -242,7 +244,7 @@ impl<B> TileWork<'_, B> {
                 *wake = cadence.next_evaluation(tick);
                 continue;
             }
-            let Some(view) = view_of(views, index, *mob, key) else {
+            let Some(view) = view_of(views, index, *mob, &key) else {
                 *wake = cadence.next_evaluation(tick.saturating_add(1));
                 continue;
             };
@@ -271,7 +273,7 @@ impl<B> TileWork<'_, B> {
             if !intents.is_empty() {
                 decisions.push(Decision {
                     mob: *mob,
-                    key: *key,
+                    key,
                     issue_tick: tick,
                     intents,
                 });

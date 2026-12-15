@@ -64,7 +64,7 @@ use mcrs_minecraft_worldgen_vegetation_place::huge_mushroom::{CompiledHugeMushro
 use mcrs_minecraft_worldgen_vegetation_place::multiface_growth::{
     CompiledMultifaceGrowth, valid_directions,
 };
-use mcrs_minecraft_worldgen_vegetation_place::patch::CompiledVegetationPatch;
+use mcrs_minecraft_worldgen_vegetation_place::patch::{CompiledVegetationPatch, PatchWater};
 use mcrs_minecraft_worldgen_vegetation_place::sculk_patch::CompiledSculkPatch;
 use mcrs_minecraft_worldgen_vegetation_place::simple_block::CompiledSimpleBlock;
 use std::sync::Arc;
@@ -313,11 +313,16 @@ pub(crate) fn compile_generator(
             Generator::Sequence(entries)
         }
         Feature::VegetationPatch(config) => {
-            compile_vegetation_patch(config, false, trees, resolver, world, corpus)?
+            compile_vegetation_patch(config, PatchWater::Dry, trees, resolver, world, corpus)?
         }
-        Feature::WaterloggedVegetationPatch(config) => {
-            compile_vegetation_patch(config, true, trees, resolver, world, corpus)?
-        }
+        Feature::WaterloggedVegetationPatch(config) => compile_vegetation_patch(
+            config,
+            PatchWater::Waterlogged,
+            trees,
+            resolver,
+            world,
+            corpus,
+        )?,
         Feature::Disk {
             state_provider,
             target,
@@ -483,7 +488,10 @@ pub(crate) fn compile_generator(
                 use_potential_placements_chance: use_potential_placements_chance.0,
                 use_alternate_layer0_chance: use_alternate_layer0_chance.0,
                 placements_require_layer0_alternate: *placements_require_layer0_alternate,
-                outer_wall_distance_max: outer_wall_distance.bounds().1,
+                outer_wall_distance_max: {
+                    let (_, max) = outer_wall_distance.bounds();
+                    max
+                },
                 outer_wall_distance,
                 distribution_points: distribution_points
                     .clone()
@@ -926,9 +934,7 @@ pub(crate) fn compile_generator(
             max_empty_corners_allowed,
         } => {
             if fossil_structures.0.len() != overlay_structures.0.len() {
-                return Err(FeatureCompileError::Template(
-                    "fossil structure lists must be equal lengths".to_owned(),
-                ));
+                return Err(FeatureCompileError::FossilListLengths);
             }
             let pairs = fossil_structures
                 .0
@@ -967,8 +973,8 @@ pub(crate) fn compile_generator(
                     let rotations = entry
                         .data
                         .rotations
-                        .clone()
-                        .unwrap_or_else(|| Rotation::ALL.to_vec());
+                        .as_ref()
+                        .map_or_else(|| Rotation::ALL.to_vec(), |rotations| rotations.0.clone());
                     Ok((entry.weight.0, frozen, rotations))
                 })
                 .collect::<Compiled<Vec<_>>>()?;
@@ -994,7 +1000,7 @@ fn freeze_feature_template(
         .ok_or_else(|| FeatureCompileError::UnknownTemplate(id.clone()))?;
     let (frozen, _) = template
         .freeze(id, &|state| resolve_palette_state(resolver.blocks(), state))
-        .map_err(|error| FeatureCompileError::Template(error.to_string()))?;
+        .map_err(FeatureCompileError::Template)?;
     check_block_entity_ids(id, &frozen).map_err(FeatureCompileError::Template)?;
     Ok(frozen)
 }
@@ -1030,7 +1036,7 @@ const DELTA_CANNOT_REPLACE: &[Block] = &[
 
 fn compile_vegetation_patch(
     config: &mcrs_minecraft_worldgen_feature::proto::VegetationPatchConfig,
-    waterlogged: bool,
+    water: PatchWater,
     trees: &Arc<TreeTables>,
     resolver: &Resolver<'_>,
     world: &WorldStates,
@@ -1046,7 +1052,7 @@ fn compile_vegetation_patch(
         vegetation_chance: config.vegetation_chance.0 as f32,
         xz_radius: config.xz_radius.clone(),
         extra_edge_column_chance: config.extra_edge_column_chance.0 as f32,
-        waterlogged,
+        water,
         tables: resolver.tables.clone(),
     };
     Ok(Generator::VegetationPatch {

@@ -14,7 +14,7 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
 use bitflags::bitflags;
 
-use crate::sky_bindings::{sky_textures, sky_view};
+use crate::sky_bindings::{SkyTexturesEntries, SkyViewEntries};
 use mcrs_minecraft_render_format::{CLOUD_IMAGE_FORMAT, DEPTH_COMPARE, WORLD_IMAGE_FORMAT};
 use mcrs_minecraft_render_frame::ImprovedTransparency;
 use mcrs_minecraft_render_frame::{WorldLight, WorldLightSystems, descriptor, uniform_buffer};
@@ -33,15 +33,26 @@ bitflags! {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnknownSkyDraw(pub String);
+
+impl std::fmt::Display for UnknownSkyDraw {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no sky draw is called {}", self.0)
+    }
+}
+
+impl std::error::Error for UnknownSkyDraw {}
+
 impl SkyEffects {
-    pub fn parse(list: &str) -> Result<Self, String> {
+    pub fn parse(list: &str) -> Result<Self, UnknownSkyDraw> {
         list.split(',')
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .try_fold(Self::empty(), |effects, name| {
                 Self::from_name(&name.to_ascii_uppercase())
                     .map(|bit| effects | bit)
-                    .ok_or_else(|| format!("no sky draw is called {name}"))
+                    .ok_or_else(|| UnknownSkyDraw(name.to_owned()))
             })
     }
 }
@@ -220,8 +231,8 @@ pub(crate) struct SkyBindGroups {
 
 fn init_sky(mut commands: Commands, asset_server: Res<AssetServer>, device: Res<RenderDevice>) {
     commands.insert_resource(Sky {
-        view_layout: sky_view::layout(),
-        texture_layout: sky_textures::layout(),
+        view_layout: SkyViewEntries::layout(),
+        texture_layout: SkyTexturesEntries::layout(),
         shader: asset_server.load("embedded://mcrs_minecraft_render/shaders/sky.wesl"),
         uniform: uniform_buffer("sky", SKY_SIZE, &device),
         pipelines: None,
@@ -361,11 +372,12 @@ fn prepare_sky_bind_groups(
             let bind_group = device.create_bind_group(
                 "sky textures",
                 &pipeline_cache.get_bind_group_layout(&sky.texture_layout),
-                &sky_textures::entries(sky_textures::Entries {
+                &SkyTexturesEntries {
                     celestials: &celestials.texture_view,
                     celestial_sampler: &celestials.sampler,
                     clouds: &clouds.texture_view,
-                }),
+                }
+                .entries(),
             );
             sky.textures = Some((extracted.celestials, extracted.clouds, bind_group.clone()));
             bind_group
@@ -377,10 +389,11 @@ fn prepare_sky_bind_groups(
             let bind_group = device.create_bind_group(
                 "sky view",
                 &pipeline_cache.get_bind_group_layout(&sky.view_layout),
-                &sky_view::entries(sky_view::Entries {
+                &SkyViewEntries {
                     view: view_buffer,
                     sky: &sky.uniform,
-                }),
+                }
+                .entries(),
             );
             sky.view = Some((view_buffer.id(), bind_group.clone()));
             bind_group

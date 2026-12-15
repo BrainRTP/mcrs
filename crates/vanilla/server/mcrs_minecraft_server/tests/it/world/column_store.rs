@@ -12,17 +12,18 @@ use mcrs_minecraft_engine_column_lifecycle::{LOADING_RINGS, SimulationDistance};
 use mcrs_minecraft_engine_dimension::DimensionTypeConfig;
 use mcrs_minecraft_engine_edge::{ColumnViews, MuxerLink};
 use mcrs_minecraft_engine_entity::Transform;
-use mcrs_minecraft_engine_section::{ColumnIndex, SectionIndex, SectionStage};
+use mcrs_minecraft_engine_section::{ColumnIndex, SectionStage};
 use mcrs_minecraft_engine_session::{PlayerSession, SentChunkView};
 use mcrs_minecraft_protocol::{Decode, VarInt};
 use mcrs_minecraft_protocol_clientbound::chunk::LightData;
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundLevelChunkWithLight;
 use mcrs_minecraft_protocol_clientbound::light_codec::{ColumnLight, RowLight, unpack_light_data};
 use mcrs_minecraft_random_tick::BlockUpdateFlags;
-use mcrs_voxel::{BlockPos, BlockStateId, ColumnPos, SectionPos};
+use mcrs_voxel::{BlockPos, ColumnPos};
 use rustc_hash::FxHashMap;
 
 use crate::host_app::{self, label_of, world as dimension_world};
+use crate::world::persistence::block_at;
 use crate::world::world_server::{
     OVERWORLD, WorldServer, block_state, dimension_of, spawn_viewer, tick_until,
     wait_for_generation,
@@ -32,7 +33,7 @@ const PATIENCE: Duration = Duration::from_secs(120);
 
 fn server() -> (App, Entity) {
     let mut app = WorldServer {
-        worlds: mcrs_minecraft_engine_server::Placement::Thread,
+        worlds: mcrs_engine_link::Placement::Thread,
         ..WorldServer::default()
     }
     .start();
@@ -72,20 +73,6 @@ fn holds_whole_view(views: &ColumnViews, session: PlayerSession) -> bool {
     whole
 }
 
-fn block_at(world: &mut World, dimension: Entity, pos: BlockPos) -> Option<BlockStateId> {
-    let index = world.get::<SectionIndex>(dimension)?;
-    let section = index.get(SectionPos::from(pos))?;
-    if world.get::<SectionStage>(section) != Some(&SectionStage::Loaded) {
-        return None;
-    }
-    let blocks = index.blocks(SectionPos::from(pos))?;
-    blocks.0.get_cell(
-        pos.x.rem_euclid(16) as usize,
-        pos.y.rem_euclid(16) as usize,
-        pos.z.rem_euclid(16) as usize,
-    )
-}
-
 fn holds_column(world: &mut World, dimension: Entity, column: ColumnPos) -> bool {
     world
         .get::<ColumnIndex>(dimension)
@@ -120,7 +107,7 @@ fn a_change_survives_the_column_going_cold_and_coming_back() {
             pos,
             new_state: glowstone,
             flags: BlockUpdateFlags::all(),
-            recursion_left: 512,
+            recursion_left: BlockSetRequest::RECURSION_LIMIT,
         });
     tick_until(&mut app, label, "the block was placed", |world| {
         block_at(world, dimension, pos) == Some(glowstone)

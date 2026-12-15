@@ -1,22 +1,17 @@
 use bevy::math::IVec2;
-use mcrs_minecraft_gui_atlas::StitchRequest;
 use mcrs_minecraft_gui_atlas::{BLANK, GUI_TEXTURES, GuiAtlasParts};
+use mcrs_minecraft_gui_atlas::{StitchRequest, StitchRequests};
 
-use bevy::prelude::*;
-use mcrs_minecraft_gui_atlas::StitchRequests;
+use mcrs_minecraft_font::Weight;
 use mcrs_minecraft_gui_container::inventory_clicks::InventoryClicksPlugin;
 use mcrs_minecraft_gui_creative::creative_screen_plugin::CreativeScreenPlugin;
-use mcrs_minecraft_gui_primitives::gui_test_assets::{corpus_font, gui_atlas};
+use mcrs_minecraft_gui_primitives::gui_test_assets::{corpus_font, gui_atlas, stitch_requests_of};
 use std::sync::LazyLock;
 
 static ATLAS: LazyLock<GuiAtlasParts> = LazyLock::new(|| gui_atlas(&stitch_requests()));
 
 fn stitch_requests() -> StitchRequests {
-    let mut app = App::new();
-    app.add_plugins((InventoryClicksPlugin, CreativeScreenPlugin));
-    app.world_mut()
-        .remove_resource::<StitchRequests>()
-        .unwrap_or_default()
+    stitch_requests_of((InventoryClicksPlugin, CreativeScreenPlugin))
 }
 
 #[test]
@@ -62,7 +57,7 @@ fn the_gui_atlas_holds_every_region_and_the_digit_widths() {
         atlas.region("gamemode_switcher/slot").size(),
         IVec2::new(26, 26)
     );
-    assert_eq!(corpus_font().advance('7', false), 6.0);
+    assert_eq!(corpus_font().advance('7', Weight::Regular), 6.0);
     assert_eq!(glint.width(), 128);
     assert!(image.height() <= 2048);
     let blank = atlas.region(BLANK);

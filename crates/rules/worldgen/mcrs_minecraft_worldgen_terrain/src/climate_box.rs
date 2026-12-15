@@ -1,7 +1,9 @@
 use crate::biome_window::BiomeWindow;
+use core::num::NonZeroUsize;
 use core::ops::Range;
 use glam::IVec3;
 use mcrs_minecraft_biome::climate::TargetPoint;
+use mcrs_minecraft_noise::sample_grid::GridStep;
 use mcrs_minecraft_noise::sample_grid::SampleGrid;
 use mcrs_minecraft_worldgen_density::program::Workspace;
 use mcrs_minecraft_worldgen_density_function::CLIMATE_ROOTS;
@@ -10,6 +12,7 @@ use mcrs_minecraft_worldgen_seed_map::MultiNoiseBiomeTable;
 use mcrs_voxel::ColumnPos;
 
 const QUARTS_PER_COLUMN: i32 = 4;
+pub(crate) const QUART_STEP: GridStep = GridStep::of(IVec3::splat(4)).unwrap();
 const WINDOW: i32 = QUARTS_PER_COLUMN + 2;
 const MAX_COLUMNS: i32 = 64;
 
@@ -111,7 +114,7 @@ impl ClimateBox {
                 first.checked_mul(16)?,
                 window_origin(min.z, max.z)?,
             ),
-            IVec3::splat(4),
+            QUART_STEP,
         );
         let size = volume.size();
         let mut members = vec![Member::Absent; usize::try_from(columns_x * columns_z).ok()?];
@@ -125,10 +128,11 @@ impl ClimateBox {
             }
         }
 
-        let points = volume.len();
-        let mut values = vec![0.0f32; CLIMATE_ROOTS.len() * points];
+        let points = NonZeroUsize::new(volume.len())?;
+        let mut values = vec![0.0f32; CLIMATE_ROOTS.len() * points.get()];
         noise_router.fill_climate(&mut Workspace::new(), &volume, &mut values);
-        let mut rows = values.chunks_exact(points);
+        let mut rest = values.as_slice();
+        let mut rows = core::iter::from_fn(|| rest.split_off(..points.get()));
         let roots = Roots {
             rows: [
                 rows.next()?,
@@ -140,11 +144,11 @@ impl ClimateBox {
             ],
         };
 
-        let mut ids = vec![0u8; points];
+        let mut ids = vec![0u8; points.get()];
         search_shared(
             table,
             &roots,
-            usize::try_from(size.y).ok()?,
+            NonZeroUsize::new(usize::try_from(size.y).ok()?)?,
             &mut ids,
             &mut quarts,
         )?;
@@ -186,7 +190,7 @@ impl ClimateBox {
         let window = SampleGrid::new(
             IVec3::new(WINDOW, self.volume.size().y, WINDOW),
             IVec3::new(col.x * 16 - 4, origin.y, col.z * 16 - 4),
-            IVec3::splat(4),
+            QUART_STEP,
         );
         match self.members.get(member)? {
             Member::Absent => None,
@@ -205,12 +209,15 @@ impl ClimateBox {
 fn search_shared(
     table: &MultiNoiseBiomeTable,
     roots: &Roots<'_>,
-    height: usize,
+    height: NonZeroUsize,
     ids: &mut [u8],
     quarts: &mut [Quart],
 ) -> Option<()> {
+    let height = height.get();
     let mut cursor = table.cursor();
-    let quart_columns = ids.chunks_exact_mut(height).zip(quarts);
+    let mut rest = &mut *ids;
+    let id_columns = core::iter::from_fn(|| rest.split_off_mut(..height));
+    let quart_columns = id_columns.zip(quarts);
     for ((column, quart), at) in quart_columns.zip((0..).step_by(height)) {
         if *quart == Quart::Outside {
             continue;

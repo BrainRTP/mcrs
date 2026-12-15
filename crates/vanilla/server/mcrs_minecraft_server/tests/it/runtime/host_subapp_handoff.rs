@@ -26,29 +26,9 @@ use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocationBuf};
 
 use mcrs_minecraft_engine_login::configuration::initial_player_spawn;
 
-use crate::support;
+use crate::support::{self, row, rows_hold};
 use mcrs_minecraft_dimension_key::registry_keys::Dimension;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-
-fn row(failed: &mut Vec<String>, name: &str, check: impl FnOnce()) {
-    if let Err(payload) = catch_unwind(AssertUnwindSafe(check)) {
-        let message = payload
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| payload.downcast_ref::<&str>().copied())
-            .unwrap_or("panicked");
-        failed.push(format!("{name}: {message}"));
-    }
-}
-
-fn rows_hold(failed: Vec<String>) {
-    assert!(
-        failed.is_empty(),
-        "failing rows, the first is the cause:\n{}",
-        failed.join("\n")
-    );
-}
 
 fn build_host_app() -> App {
     let mut app = crate::host_app::make_host_app();
@@ -95,7 +75,7 @@ fn spawn_accepted_connection(app: &mut App) -> (Entity, Entity) {
 }
 
 fn transition_to_game(app: &mut App, connection_entity: Entity) {
-    use mcrs_minecraft_network::ConnectionState;
+    use mcrs_minecraft_protocol::ConnectionState;
     app.world_mut()
         .entity_mut(connection_entity)
         .insert(ConnectionState::Game);
@@ -108,18 +88,25 @@ fn live_dimension(app: &mut App, key: ResourceKeyBuf<Dimension>) -> Entity {
 }
 
 #[derive(Resource, Default)]
-struct RoutedControl(BTreeMap<Entity, Vec<ToDim>>);
+struct RoutedControl(BTreeMap<Entity, Vec<InboundPlayerSpawn>>);
 
 fn keep_routed_control(mut routed: MessageReader<RoutedInput>, mut kept: ResMut<RoutedControl>) {
     for input in routed.read() {
         kept.0
             .entry(input.dim)
             .or_default()
-            .extend(input.control.iter().cloned());
+            .extend(input.control.iter().filter_map(cloned_spawn));
     }
 }
 
-fn take_control(app: &mut App, label: Entity) -> Vec<ToDim> {
+fn cloned_spawn(message: &ToDim) -> Option<InboundPlayerSpawn> {
+    match message {
+        ToDim::Spawn(spawn) => Some(spawn.clone()),
+        _ => None,
+    }
+}
+
+fn take_control(app: &mut App, label: Entity) -> Vec<InboundPlayerSpawn> {
     let mut control = app
         .world_mut()
         .resource_mut::<RoutedControl>()
@@ -127,7 +114,7 @@ fn take_control(app: &mut App, label: Entity) -> Vec<ToDim> {
         .remove(&label)
         .unwrap_or_default();
     let mut inputs = app.world_mut().resource_mut::<DimInputs>();
-    control.extend_from_slice(inputs.control(label));
+    control.extend(inputs.control(label).iter().filter_map(cloned_spawn));
     inputs.remove(label);
     inputs.insert(label);
     control
@@ -147,27 +134,19 @@ fn game_transition_emits_initial_spawn(app: &mut App, dim_label: Entity) {
     transition_to_game(app, connection_entity);
     app.update();
 
-    let spawns: Vec<ToDim> = take_control(app, dim_label)
-        .into_iter()
-        .filter(|m| matches!(m, ToDim::Spawn(..)))
-        .collect();
+    let spawns = take_control(app, dim_label);
     assert_eq!(
         spawns.len(),
         1,
         "exactly one ToDim::Spawn should be sent to the dim"
     );
-    match &spawns[0] {
-        ToDim::Spawn(InboundPlayerSpawn { session, .. }) => {
-            assert_eq!(
-                Some(*session),
-                app.world()
-                    .get::<Session>(host_anchor)
-                    .map(|carried| carried.0),
-                "the spawn names the session of the host anchor"
-            );
-        }
-        _ => unreachable!(),
-    }
+    assert_eq!(
+        Some(spawns[0].session),
+        app.world()
+            .get::<Session>(host_anchor)
+            .map(|carried| carried.0),
+        "the spawn names the session of the host anchor"
+    );
 
     let world = app.world();
     assert_eq!(
@@ -357,10 +336,7 @@ fn joining_players_share_the_baked_dimension_list(
 
     let lists: Vec<_> = take_control(app, dim_label)
         .into_iter()
-        .filter_map(|message| match message {
-            ToDim::Spawn(spawn) => Some(spawn.dimensions),
-            _ => None,
-        })
+        .map(|spawn| spawn.dimensions)
         .collect();
     assert_eq!(lists.len(), 2);
     for sent in &lists {

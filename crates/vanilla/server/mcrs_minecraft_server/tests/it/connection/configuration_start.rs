@@ -6,17 +6,18 @@ use bevy_state::app::{AppExtStates, StatesPlugin};
 use bevy_state::prelude::NextState;
 use bytes::BytesMut;
 use mcrs_minecraft_assets::AppState;
+use mcrs_minecraft_engine_connection::ServerSideConnection;
 use mcrs_minecraft_engine_login::configuration::{AwaitingKnownPacks, start_configuration};
 use mcrs_minecraft_network::identity;
-use mcrs_minecraft_network::{ConnectionState, ServerSideConnection};
 use mcrs_minecraft_protocol::CompressionThreshold;
+use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::Decode;
 use mcrs_minecraft_protocol::Packet;
-use mcrs_minecraft_protocol::decode::PacketDecoder;
-use mcrs_minecraft_protocol::packets::common::clientbound::Payload;
-use mcrs_minecraft_protocol::packets::configuration::clientbound::{
+use mcrs_minecraft_protocol::common::ClientboundPayload;
+use mcrs_minecraft_protocol::configuration::{
     ClientboundCustomPayload, ClientboundSelectKnownPacks,
 };
+use mcrs_minecraft_protocol::decode::PacketDecoder;
 
 #[test]
 fn a_connection_that_reaches_configuration_while_loading_waits_for_the_registries() {
@@ -101,7 +102,9 @@ fn the_first_configuration_frame_is_the_brand() {
             ClientboundSelectKnownPacks::ID
         ]
     );
-    let Payload::Brand(brand) = Payload::decode(&mut &frames[0].body[..]).unwrap() else {
+    let ClientboundPayload::Brand(brand) =
+        ClientboundPayload::decode(&mut &frames[0].body[..]).unwrap()
+    else {
         panic!("the first payload is not a brand");
     };
     assert_eq!(brand.brand, identity::BRAND);

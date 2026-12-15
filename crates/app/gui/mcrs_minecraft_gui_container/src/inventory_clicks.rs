@@ -1,9 +1,10 @@
 use core::convert::Infallible;
-use mcrs_minecraft_gui_menu::grab;
+use mcrs_minecraft_gui_menu::{CursorGrab, grab};
 
 use bevy::input::common_conditions::input_just_pressed;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
+use mcrs_minecraft_client_connection::ClientNetworkSystems;
 use mcrs_minecraft_client_session::{JoinedGame, Player};
 use mcrs_minecraft_engine_inventory_click::MenuTargets;
 use mcrs_minecraft_engine_inventory_menu::{MenuTitle, Menus};
@@ -11,7 +12,6 @@ use mcrs_minecraft_engine_item::Stacks;
 use mcrs_minecraft_game_mode::Abilities;
 use mcrs_minecraft_inventory_input::InventoryClientSet;
 use mcrs_minecraft_item_table::ItemTable;
-use mcrs_minecraft_network::client::ClientNetworkSystems;
 
 use crate::click_state::{
     ClickOutputs, ClickState, FrameEnd, Gestures, INVENTORY, LocalStacks, OpenMenu, PendingInput,
@@ -35,6 +35,7 @@ use mcrs_minecraft_gui_screen::ShowsFigure;
 use mcrs_minecraft_gui_screen::TopScreen;
 use mcrs_minecraft_gui_slots::MenuStacks;
 use mcrs_minecraft_gui_slots::ShownDragPreview;
+use mcrs_minecraft_gui_slots::redraws_on;
 use mcrs_minecraft_gui_slots::slot_view_changed;
 
 pub struct InventoryClicksPlugin;
@@ -88,13 +89,15 @@ impl Plugin for InventoryClicksPlugin {
                         .in_set(GuiPhase::Draw)
                         .run_if(
                             layer_stale::<ContainerLayer>()
-                                .or_else(any_match_filter::<Added<ContainerScreen>>)
-                                .or_else(any_component_removed::<ContainerScreen>)
-                                .or_else(any_match_filter::<Added<TopScreen>>)
-                                .or_else(any_component_removed::<TopScreen>)
-                                .or_else(any_match_filter::<Changed<ShowsFigure>>)
-                                .or_else(slot_view_changed())
-                                .or_else(any_component_removed::<MenuTitle>),
+                                .or_else(
+                                    redraws_on::<(
+                                        ContainerScreen,
+                                        TopScreen,
+                                        ShowsFigure,
+                                        MenuTitle,
+                                    )>,
+                                )
+                                .or_else(slot_view_changed()),
                         ),
                 ),
             );
@@ -151,7 +154,7 @@ fn open_inventory(
         return;
     };
     MenuScreenKind::of(menus, abilities).open(commands.entity(menu));
-    grab(&mut cursor, false);
+    grab(&mut cursor, CursorGrab::Free);
 }
 
 fn follow_game_mode(

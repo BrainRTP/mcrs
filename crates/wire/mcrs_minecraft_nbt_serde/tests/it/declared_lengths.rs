@@ -1,4 +1,3 @@
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
@@ -6,56 +5,12 @@ use mcrs_minecraft_nbt::nbt_read_helper::NbtReadHelper;
 use mcrs_minecraft_nbt::nbt_tag::NbtTag;
 use mcrs_minecraft_nbt::{
     BYTE_ARRAY_ID, BYTE_ID, COMPOUND_ID, DOUBLE_ID, END_ID, Error, FLOAT_ID, INT_ARRAY_ID, INT_ID,
-    LIST_ID, LONG_ARRAY_ID, LONG_ID, Nbt, NetworkLittleEndian, SHORT_ID, STRING_ID,
+    LIST_ID, LONG_ARRAY_ID, LONG_ID, SHORT_ID,
 };
 use mcrs_minecraft_nbt_serde::{ArrayKind, ArrayVisitor, from_bytes, nbt_array};
+use mcrs_test_alloc::largest_request;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny, SeqAccess, Visitor};
-
-thread_local! {
-    static LARGEST_REQUEST: Cell<usize> = const { Cell::new(0) };
-}
-
-struct RecordingAllocator;
-
-fn record(size: usize) {
-    let _ = LARGEST_REQUEST.try_with(|largest| largest.set(largest.get().max(size)));
-}
-
-// SAFETY: each method forwards to `System` with the arguments it received.
-unsafe impl GlobalAlloc for RecordingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        record(layout.size());
-        // SAFETY: the caller upholds the contract of `GlobalAlloc::alloc`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        record(layout.size());
-        // SAFETY: the caller upholds the contract of `GlobalAlloc::alloc_zeroed`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        record(new_size);
-        // SAFETY: the caller upholds the contract of `GlobalAlloc::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: the caller upholds the contract of `GlobalAlloc::dealloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: RecordingAllocator = RecordingAllocator;
-
-pub(crate) fn largest_request<T>(read: impl FnOnce() -> T) -> (T, usize) {
-    LARGEST_REQUEST.with(|largest| largest.set(0));
-    let value = read();
-    (value, LARGEST_REQUEST.with(Cell::get))
-}
 
 const A_MEGABYTE: usize = 1 << 20;
 
@@ -130,27 +85,6 @@ fn an_array_declaring_more_than_the_input_holds_is_an_error_and_not_an_allocatio
                 "{declared} elements of {width} bytes asked for {largest} bytes at once"
             );
         }
-    }
-}
-
-#[test]
-fn a_varint_string_length_larger_than_the_input_is_an_error_and_not_an_allocation() {
-    let u32_max = [0xFF, 0xFF, 0xFF, 0xFF, 0x0F];
-    let mut as_name = vec![COMPOUND_ID, STRING_ID];
-    as_name.extend_from_slice(&u32_max);
-    as_name.extend_from_slice(b"short");
-    let mut as_value = vec![COMPOUND_ID, STRING_ID, 1, b'k'];
-    as_value.extend_from_slice(&u32_max);
-    as_value.extend_from_slice(b"short");
-
-    for bytes in [as_name, as_value] {
-        let (read, largest) = largest_request(|| {
-            let mut reader =
-                NbtReadHelper::<_, NetworkLittleEndian>::with_encoding(Cursor::new(&bytes));
-            Nbt::read_unnamed_with(&mut reader)
-        });
-        assert!(matches!(read, Err(Error::Incomplete(_))));
-        assert!(largest < A_MEGABYTE, "asked for {largest} bytes at once");
     }
 }
 

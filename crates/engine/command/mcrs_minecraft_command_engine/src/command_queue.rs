@@ -1,8 +1,9 @@
 use bevy_ecs::prelude::{Commands, On, Query, ResMut};
 use bevy_ecs::resource::Resource;
+use mcrs_minecraft_engine_connection::ServerSideConnection;
+use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_engine_session::{Owner, PlayerSession};
-use mcrs_minecraft_network::event::Received;
-use mcrs_minecraft_network::{ConnectionState, ServerSideConnection};
+use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::VarInt;
 use mcrs_minecraft_protocol_serverbound::serverbound::{
     ServerboundChatCommand, ServerboundCommandSuggestion,
@@ -52,12 +53,10 @@ pub(crate) fn reject_illegal_command_line(
     let Ok(mut connection) = connections.get_mut(event.entity) else {
         return;
     };
-    connection
-        .disconnect(
-            ConnectionState::Game,
-            Text::translate("multiplayer.disconnect.illegal_characters", vec![]),
-        )
-        .ok();
+    connection.kick(
+        ConnectionState::Game,
+        Text::translate("multiplayer.disconnect.illegal_characters", vec![]),
+    );
     commands
         .entity(event.entity)
         .remove::<ServerSideConnection>();

@@ -6,10 +6,13 @@ use std::time::Duration;
 
 use bevy::platform::cell::SyncCell;
 use bevy::prelude::*;
-use mcrs_minecraft_client_local_world::{LocalWorldOrigin, OpenLocalWorld};
+use mcrs_minecraft_client_connection::ClientConnection;
+use mcrs_minecraft_client_connection::ClientSession;
+use mcrs_minecraft_client_local_world::{LocalServerError, LocalWorldOrigin, OpenLocalWorld};
 use mcrs_minecraft_client_session::JoinedGame;
 use mcrs_minecraft_engine_item::ItemCommandsExt;
 use mcrs_minecraft_engine_item::StackCommandsExt;
+use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_engine_slots::Slots;
 use mcrs_minecraft_game_mode::GameMode;
 use mcrs_minecraft_game_mode::PlayerGameMode;
@@ -20,9 +23,6 @@ use mcrs_minecraft_item_stack::ItemStack;
 use mcrs_minecraft_item_stack::Kind;
 use mcrs_minecraft_item_stack_wire::WireStackWithLength;
 use mcrs_minecraft_item_table::ItemTable;
-use mcrs_minecraft_network::client::ClientConnection;
-use mcrs_minecraft_network::client::ClientSession;
-use mcrs_minecraft_network::event::Received;
 use mcrs_minecraft_player_holders::PlayerHolders;
 use mcrs_minecraft_protocol::Bounded;
 use mcrs_minecraft_protocol::WritePacket;
@@ -120,10 +120,10 @@ pub fn received_creative_slots(world: &mut World) -> Option<Vec<ReceivedCreative
         .collect()
 }
 
-pub(crate) fn tap_server<E>(
-    build: impl FnOnce() -> Result<App, E> + Send + 'static,
+pub(crate) fn tap_server(
+    build: impl FnOnce() -> Result<App, LocalServerError> + Send + 'static,
     tap: Option<&CreativeSlotTap>,
-) -> impl FnOnce() -> Result<App, E> + Send + 'static {
+) -> impl FnOnce() -> Result<App, LocalServerError> + Send + 'static {
     let sender = tap.map(|tap| tap.0.clone());
     move || {
         let mut app = build()?;

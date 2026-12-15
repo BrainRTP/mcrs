@@ -282,18 +282,20 @@ impl fmt::Debug for BlendedNoise {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sample_grid::GridStep;
     use glam::IVec3;
+    use mcrs_minecraft_random::RandomAlgorithm;
 
     fn column() -> SampleGrid {
         SampleGrid::new(
             IVec3::new(1, 6, 1),
             IVec3::new(7, -32, -13),
-            IVec3::new(1, 4, 1),
+            GridStep::of(IVec3::new(1, 4, 1)).unwrap(),
         )
     }
 
     fn overworld() -> BlendedNoise {
-        let mut random = RandomSource::new(42, false);
+        let mut random = RandomSource::new(42, RandomAlgorithm::Modern);
         BlendedNoise::new(&mut random, 0.25, 0.125, 80.0, 160.0, 8.0)
     }
 
@@ -318,7 +320,7 @@ mod tests {
         let ext = SampleGrid::new(
             IVec3::new(2, 6, 2),
             IVec3::new(7, -32, -13),
-            IVec3::new(3, 4, 5),
+            GridStep::of(IVec3::new(3, 4, 5)).unwrap(),
         );
         let mut whole = vec![0.0f32; ext.len()];
         params.eval(&mut whole, &ext, &mut BlendedScratch::default());
@@ -328,7 +330,7 @@ mod tests {
                 let single = SampleGrid::new(
                     IVec3::new(1, 6, 1),
                     IVec3::new(ext.block_x(ix), -32, ext.block_z(iz)),
-                    IVec3::new(1, 4, 1),
+                    GridStep::of(IVec3::new(1, 4, 1)).unwrap(),
                 );
                 let mut run = [0.0f32; 6];
                 params.eval(&mut run, &single, &mut BlendedScratch::default());
@@ -390,7 +392,7 @@ mod tests {
         let ext = SampleGrid::new(
             IVec3::new(4, 8, 4),
             IVec3::new(-74, -64, -82),
-            IVec3::new(37, 8, 41),
+            GridStep::of(IVec3::new(37, 8, 41)).unwrap(),
         );
         let mut out = vec![0.0f32; ext.len()];
         params.eval(&mut out, &ext, &mut BlendedScratch::default());
@@ -406,7 +408,7 @@ mod tests {
         let ext = SampleGrid::new(
             IVec3::new(1, 49, 1),
             IVec3::new(0, -64, 0),
-            IVec3::new(1, 8, 1),
+            GridStep::of(IVec3::new(1, 8, 1)).unwrap(),
         );
         let mut scratch = ColumnScratch::default();
         let mut fill = |stack: &NoiseStack<SmearedPerlinNoise>, xz: f64, y: f64| {

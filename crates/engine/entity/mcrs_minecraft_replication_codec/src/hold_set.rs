@@ -2,20 +2,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mcrs_engine_tile_delta::ViewerId;
 use mcrs_minecraft_entity_key::EntityId;
+use mcrs_minecraft_numeric::{Itself, OnEqual, SortedVec};
 
 #[derive(Debug, Default)]
 pub(crate) struct HoldSet {
     by_viewer: BTreeMap<ViewerId, BTreeSet<EntityId>>,
-    by_subject: BTreeMap<EntityId, Vec<ViewerId>>,
+    by_subject: BTreeMap<EntityId, SortedVec<ViewerId, Itself>>,
 }
 
 impl HoldSet {
     pub(crate) fn insert(&mut self, viewer: ViewerId, subject: EntityId) {
         if self.by_viewer.entry(viewer).or_default().insert(subject) {
             let holders = self.by_subject.entry(subject).or_default();
-            if let Err(at) = holders.binary_search(&viewer) {
-                holders.insert(at, viewer);
-            }
+            holders.insert(viewer, OnEqual::Keep);
         }
     }
 
@@ -30,7 +29,7 @@ impl HoldSet {
     }
 
     pub(crate) fn holders(&self, subject: EntityId) -> &[ViewerId] {
-        self.by_subject.get(&subject).map_or(&[], Vec::as_slice)
+        self.by_subject.get(&subject).map_or(&[], |holders| holders)
     }
 
     pub(crate) fn contains(&self, viewer: ViewerId, subject: EntityId) -> bool {
@@ -42,7 +41,7 @@ impl HoldSet {
     pub(crate) fn held(&self) -> impl Iterator<Item = (EntityId, &[ViewerId])> {
         self.by_subject
             .iter()
-            .map(|(&subject, holders)| (subject, holders.as_slice()))
+            .map(|(&subject, holders)| (subject, &**holders))
     }
 
     pub(crate) fn remove_subject(&mut self, subject: EntityId) -> Vec<ViewerId> {
@@ -55,7 +54,7 @@ impl HoldSet {
                 }
             }
         }
-        holders
+        holders.into_iter().collect()
     }
 
     pub(crate) fn release_where(
@@ -81,16 +80,14 @@ impl HoldSet {
 }
 
 fn remove_holder(
-    by_subject: &mut BTreeMap<EntityId, Vec<ViewerId>>,
+    by_subject: &mut BTreeMap<EntityId, SortedVec<ViewerId, Itself>>,
     subject: EntityId,
     viewer: ViewerId,
 ) {
     let Some(holders) = by_subject.get_mut(&subject) else {
         return;
     };
-    if let Ok(at) = holders.binary_search(&viewer) {
-        holders.remove(at);
-    }
+    holders.remove(&viewer);
     if holders.is_empty() {
         by_subject.remove(&subject);
     }

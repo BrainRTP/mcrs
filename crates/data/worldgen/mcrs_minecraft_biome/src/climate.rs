@@ -204,18 +204,18 @@ fn bound_distance(space: &[Parameter; 7], target: &Coords) -> i64 {
 }
 
 #[derive(Debug, Clone)]
-enum Node<T> {
+enum Node {
     Leaf {
         space: [Parameter; 7],
-        value: T,
+        value: u32,
     },
     SubTree {
         space: [Parameter; 7],
-        children: Vec<Node<T>>,
+        children: Vec<Node>,
     },
 }
 
-impl<T> Node<T> {
+impl Node {
     fn space(&self) -> &[Parameter; 7] {
         match self {
             Node::Leaf { space, .. } | Node::SubTree { space, .. } => space,
@@ -255,10 +255,7 @@ fn push_node(tree: &mut Tree, space: &[Parameter; 7]) {
     tree.children_count.push(0);
 }
 
-fn flatten<T>(root: Node<T>) -> Tree
-where
-    T: Copy + Into<u32>,
-{
+fn flatten(root: Node) -> Tree {
     let mut tree = Tree::default();
     push_node(&mut tree, root.space());
     let mut queue = std::collections::VecDeque::from([(root, 0usize)]);
@@ -266,7 +263,7 @@ where
         match node {
             Node::Leaf { value, .. } => {
                 if let Some(slot) = tree.value.get_mut(at) {
-                    *slot = value.into();
+                    *slot = value;
                 }
             }
             Node::SubTree { children, .. } => {
@@ -341,13 +338,19 @@ fn children<'t>(
     })
 }
 
+#[derive(Clone, Copy)]
+struct Candidate {
+    slot: u32,
+    distance: i64,
+}
+
 fn search(
     tree: &Tree,
     at: usize,
     target: &Coords,
-    best: Option<(u32, i64)>,
+    best: Option<Candidate>,
     arithmetic: Arithmetic,
-) -> Option<(u32, i64)> {
+) -> Option<Candidate> {
     let children = match arithmetic {
         Arithmetic::Checked => children(tree, at, target, |total, parameter, target| {
             Some(saturating_add_square(total, parameter.distance(target)))
@@ -364,18 +367,21 @@ fn search(
         .zip(children.counts)
         .zip(children.values)
     {
-        if let Some((_, nearest)) = best
-            && nearest <= distance
+        if let Some(nearest) = best
+            && nearest.distance <= distance
         {
             continue;
         }
         let found = if grandchildren == 0 {
-            Some((value, distance))
+            Some(Candidate {
+                slot: value,
+                distance,
+            })
         } else {
             search(tree, child, target, best, arithmetic)
         };
         if let Some(found) = found
-            && best.is_none_or(|(_, nearest)| nearest > found.1)
+            && best.is_none_or(|nearest| nearest.distance > found.distance)
         {
             best = Some(found);
         }
@@ -719,7 +725,7 @@ fn depth_slot<T>(
 
 const CHILDREN_PER_NODE: usize = 19;
 
-fn union_space<T>(children: &[Node<T>]) -> Option<[Parameter; 7]> {
+fn union_space(children: &[Node]) -> Option<[Parameter; 7]> {
     let (first, rest) = children.split_first()?;
     let mut space = *first.space();
     for child in rest {
@@ -730,7 +736,7 @@ fn union_space<T>(children: &[Node<T>]) -> Option<[Parameter; 7]> {
     Some(space)
 }
 
-fn sort_by_total_magnitude<T>(nodes: &mut [Node<T>]) {
+fn sort_by_total_magnitude(nodes: &mut [Node]) {
     nodes.sort_by_cached_key(|node| {
         node.space()
             .iter()
@@ -739,13 +745,22 @@ fn sort_by_total_magnitude<T>(nodes: &mut [Node<T>]) {
     });
 }
 
-fn sort_nodes<T>(nodes: &mut [Node<T>], dimension: usize, absolute: bool) {
-    let key = |node: &Node<T>| -> [i64; 7] {
+#[derive(Clone, Copy)]
+enum Bounds {
+    Relative,
+    Absolute,
+}
+
+fn sort_nodes(nodes: &mut [Node], dimension: usize, bounds: Bounds) {
+    let key = |node: &Node| -> [i64; 7] {
         let space = node.space();
         let mut out = [0i64; 7];
         for (slot, parameter) in out.iter_mut().zip(space.iter().cycle().skip(dimension)) {
             let centre = (parameter.min + parameter.max) / 2;
-            *slot = if absolute { centre.abs() } else { centre };
+            *slot = match bounds {
+                Bounds::Absolute => centre.abs(),
+                Bounds::Relative => centre,
+            };
         }
         out
     };
@@ -765,7 +780,7 @@ fn space_cost(space: &[Parameter; 7]) -> i64 {
         .sum()
 }
 
-fn bucketed_cost<T>(children: &[Node<T>], per_bucket: NonZeroUsize) -> i64 {
+fn bucketed_cost(children: &[Node], per_bucket: NonZeroUsize) -> i64 {
     children
         .chunks(per_bucket.get())
         .filter_map(union_space)
@@ -773,7 +788,7 @@ fn bucketed_cost<T>(children: &[Node<T>], per_bucket: NonZeroUsize) -> i64 {
         .sum()
 }
 
-fn build_node<T>(mut children: Vec<Node<T>>, children_per_node: usize) -> Option<Node<T>> {
+fn build_node(mut children: Vec<Node>, children_per_node: usize) -> Option<Node> {
     if children.len() == 1 {
         return children.pop();
     }
@@ -789,7 +804,7 @@ fn build_node<T>(mut children: Vec<Node<T>>, children_per_node: usize) -> Option
     let mut best_dimension = 0;
     let mut lowest_cost = i64::MAX;
     for dimension in 0..7 {
-        sort_nodes(&mut children, dimension, false);
+        sort_nodes(&mut children, dimension, Bounds::Relative);
         let cost = bucketed_cost(&children, per_bucket);
         if cost < lowest_cost {
             lowest_cost = cost;
@@ -797,19 +812,19 @@ fn build_node<T>(mut children: Vec<Node<T>>, children_per_node: usize) -> Option
         }
     }
 
-    sort_nodes(&mut children, best_dimension, false);
-    let mut buckets: Vec<Node<T>> = Vec::new();
+    sort_nodes(&mut children, best_dimension, Bounds::Relative);
+    let mut buckets: Vec<Node> = Vec::new();
     let mut rest = children;
     while !rest.is_empty() {
         let take = per_bucket.get().min(rest.len());
-        let bucket: Vec<Node<T>> = rest.drain(..take).collect();
+        let bucket: Vec<Node> = rest.drain(..take).collect();
         buckets.push(Node::SubTree {
             space: union_space(&bucket)?,
             children: bucket,
         });
     }
-    sort_nodes(&mut buckets, best_dimension, true);
-    let subtrees: Vec<Node<T>> = buckets
+    sort_nodes(&mut buckets, best_dimension, Bounds::Absolute);
+    let subtrees: Vec<Node> = buckets
         .into_iter()
         .map(|bucket| match bucket {
             Node::SubTree { children, .. } => build_node(children, children_per_node),
@@ -911,7 +926,10 @@ impl<T> ParameterList<T> {
         let coords = target.coords();
         let seed = last.and_then(|slot| {
             let (point, _) = self.values.get(slot)?;
-            Some((slot as u32, bound_distance(&point.space(), &coords)))
+            Some(Candidate {
+                slot: slot as u32,
+                distance: bound_distance(&point.space(), &coords),
+            })
         });
         let slot = if self.tree.children_count.first()? == &0 {
             *self.tree.value.first()?
@@ -921,7 +939,7 @@ impl<T> ParameterList<T> {
             } else {
                 Arithmetic::Checked
             };
-            search(&self.tree, 0, &coords, seed, arithmetic)?.0
+            search(&self.tree, 0, &coords, seed, arithmetic)?.slot
         } as usize;
         *last = Some(slot);
         Some(slot)

@@ -5,11 +5,8 @@ mod dye_color;
 pub mod inventory;
 mod item_hover_map;
 mod item_value;
-mod namer_names;
 mod painting_variant_value;
-mod registry_names;
 mod resolved_item;
-mod resolver_names;
 mod saved_item;
 
 #[cfg(feature = "bevy")]
@@ -18,10 +15,8 @@ pub use definition::{ItemDefinitions, ItemEntry, ItemTableError};
 pub use dispense_behavior::{DispenseAction, DispenseBehaviorValue, DispenseSound};
 pub use dye_color::DyeColor;
 pub use inventory::{LAST_HOTBAR_SLOT, slots};
-pub use item_hover_map::ItemHoverMap;
-pub use item_value::ItemValue;
+pub use item_hover_map::{ItemHoverMap, server_text};
+pub use item_value::{ItemValue, Text};
 pub use painting_variant_value::PaintingVariantValue;
 pub use resolved_item::ResolvedItem;
-pub use saved_item::{SavedItem, SavedItemError};
-
-pub type Text<M = mcrs_minecraft_registries::Resolved> = mcrs_minecraft_text::Text<ItemValue<M>>;
+pub use saved_item::{SavedItem, SavedItemError, ScratchNames};

@@ -5,18 +5,19 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mcrs_atomic_file::{force_directory, temp_path};
+use mcrs_minecraft_numeric::OnEqual;
 use mcrs_voxel::ColumnPos;
 use mcrs_voxel::RegionPos;
 
 use crate::directory_entry::DirectoryEntry;
-use crate::placed_record::{PlacedRecord, Stored};
 use crate::record_payload::RecordPayload;
 use crate::region::{Handle, RegionFile, put_be, slot_index};
 use crate::region_error::{RegionError, RegionErrorKind};
+use crate::region_layout::Record;
 use crate::region_layout::{
     CHUNK_HEADER_BYTES, EXTERNAL_STREAM_FLAG, HEADER_SECTORS, SECTOR_BYTES,
 };
-use crate::sector_record::Record;
+use crate::region_layout::{PlacedRecord, Stored};
 use crate::unforced::Unforced;
 
 const MAX_FIRST_SECTOR: u32 = (1 << 24) - 1;
@@ -128,10 +129,7 @@ impl RegionFile {
                     Some(Record { sector, count })
                 })
                 .ok_or_else(|| self.error(RegionErrorKind::Io(region_full())))?;
-            let at = self
-                .used
-                .partition_point(|used| used.sector < record.sector);
-            self.used.insert(at, record);
+            self.used.insert(record, OnEqual::After);
             self.placed.push(PlacedRecord {
                 slot: slot_index(pos),
                 pos,
@@ -317,30 +315,34 @@ impl RegionFile {
     }
 
     fn collect_used(&mut self) {
-        let file_sectors = self.len.div_ceil(SECTOR_BYTES as u64);
-        self.used.clear();
-        self.damaged.clear();
-        for slot in 0..SLOTS {
+        let sector_bytes = SECTOR_BYTES as u64;
+        let file_sectors =
+            self.len / sector_bytes + u64::from(!self.len.is_multiple_of(sector_bytes));
+        let mut used = mem::take(&mut self.used);
+        let mut damaged = mem::take(&mut self.damaged);
+        used.clear();
+        damaged.clear();
+        let headed = (0..SLOTS).filter_map(|slot| {
             let entry = self.header_entry(slot) as u32;
             let record = Record {
                 sector: entry >> 8,
                 count: entry & 0xff,
             };
             if entry == 0 {
-                continue;
+                return None;
             }
             if record.sector < HEADER_SECTORS
                 || record.count == 0
                 || u64::from(record.sector) >= file_sectors
             {
-                self.damaged.push(slot);
-                continue;
+                damaged.push(slot);
+                return None;
             }
-            self.used.push(record);
-        }
-        self.used
-            .extend(self.failed.iter().map(|failed| failed.record));
-        self.used.sort_unstable_by_key(|record| record.sector);
+            Some(record)
+        });
+        used.extend(headed.chain(self.failed.iter().map(|failed| failed.record)));
+        self.used = used;
+        self.damaged = damaged;
     }
 }
 

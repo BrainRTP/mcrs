@@ -6,10 +6,10 @@ use bevy::asset::io::{AssetSourceBuilder, AssetSourceId};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use mcrs_minecraft_assets::packs::PackLayers;
+use mcrs_minecraft_client_connection::{ClientNetworkPlugin, JoinRequest};
 use mcrs_minecraft_dimension_environment::environment::WeatherLevel;
 use mcrs_minecraft_environment::{AdvanceTime, WorldClocks};
 use mcrs_minecraft_network::browser::target_from_query;
-use mcrs_minecraft_network::client::{ClientNetworkPlugin, JoinRequest};
 use mcrs_minecraft_registries::CurrentRegistries;
 
 use crate::config::{Knobs, TerrainLimits};
@@ -67,7 +67,7 @@ fn take(bytes: &[u8]) -> (&[u8], &[u8]) {
     rest.split_at(len)
 }
 
-fn server(knobs: &Knobs) -> Option<mcrs_minecraft_network::client::ServerAddress> {
+fn server(knobs: &Knobs) -> Option<mcrs_minecraft_client_connection::ServerAddress> {
     let (url, hash) = (knobs.server()?, knobs.server_certificate()?);
     match target_from_query(url, hash) {
         Ok(target) => Some(target),
@@ -179,7 +179,7 @@ const TERRAIN_LIMITS: TerrainLimits = TerrainLimits {
     arena_scale: 1,
     groups: 1 << 20,
     sections: 1 << 14,
-    tint_span: 512,
+    tint_span: std::num::NonZero::new(512).unwrap(),
 };
 
 fn freeze_clocks(mut clocks: ResMut<WorldClocks>, frozen: Res<FrozenTicks>) {

@@ -30,6 +30,7 @@ use mcrs_minecraft_gui_scene::WHITE;
 use mcrs_minecraft_gui_scene::gui_clock;
 use mcrs_minecraft_gui_scene::layer_stale;
 use mcrs_minecraft_gui_session::LevelLoadingScreen;
+use mcrs_minecraft_gui_slots::redraws_on;
 
 const INPUT_FILL: u32 = 0x8000_0000;
 const INPUT_TEXT: u32 = 0xFFE0_E0E0;
@@ -398,12 +399,9 @@ impl Plugin for ChatDrawPlugin {
             PostUpdate,
             draw.in_set(GuiPhase::Draw).run_if(
                 layer_stale::<ChatLayer>()
-                    .or_else(any_match_filter::<Added<LevelLoadingScreen>>)
-                    .or_else(any_component_removed::<LevelLoadingScreen>)
+                    .or_else(redraws_on::<(LevelLoadingScreen, ChatScreen)>)
                     .or_else(resource_changed::<Chat>)
                     .or_else(resource_changed::<crate::chat_input::ChatLines>)
-                    .or_else(any_match_filter::<Changed<ChatScreen>>)
-                    .or_else(any_component_removed::<ChatScreen>)
                     .or_else(resource_changed::<GuiPointer>)
                     .or_else(resource_changed::<GuiConfig>)
                     .or_else(resource_exists_and_changed::<ClientLanguage>)
@@ -520,7 +518,9 @@ mod tests {
                 .insert_resource(chat)
                 .insert_resource(lines)
                 .insert_resource(GuiTick(20))
-                .insert_resource(ClientLanguage::load(ResourceSet::corpus().files()).unwrap())
+                .insert_resource(
+                    ClientLanguage::load(ResourceSet::corpus().unwrap().files()).unwrap(),
+                )
                 .insert_resource(GuiConfig {
                     scale: 1,
                     cursor: None,

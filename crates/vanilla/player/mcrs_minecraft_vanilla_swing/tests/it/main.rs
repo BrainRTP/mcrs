@@ -10,6 +10,7 @@ use bytes::Bytes;
 use mcrs_minecraft_core::Direction;
 use mcrs_minecraft_damage::Vitals;
 use mcrs_minecraft_engine_item::{ItemCommandsExt, ItemPlugin, StackCommandsExt};
+use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_engine_player_state::PlayerFileState;
 use mcrs_minecraft_engine_player_state::{LoadedClientPlugin, UnloadedClient};
 use mcrs_minecraft_engine_player_swing::{PlayerSwing, PlayerSwingPlugin};
@@ -22,7 +23,6 @@ use mcrs_minecraft_item_stack::ItemStack;
 use mcrs_minecraft_item_stack::{Count, Kind};
 use mcrs_minecraft_item_stack_saved::read_saved;
 use mcrs_minecraft_item_table::{DefinitionFile, ItemTable, bake};
-use mcrs_minecraft_network::event::Received;
 use mcrs_minecraft_protocol::{Encode, VarInt};
 use mcrs_minecraft_protocol_field::player::PlayerAction;
 use mcrs_minecraft_protocol_serverbound::serverbound::{ServerboundPlayerAction, ServerboundPunch};
@@ -38,9 +38,9 @@ const SPEAR: Kind = Kind(2);
 fn test_app() -> App {
     let mut app = App::new();
     let files = [
-        r#"{"minecraft:item":{"description":{"identifier":"minecraft:air","protocol_id":0},"components":{}}}"#,
-        r#"{"minecraft:item":{"description":{"identifier":"minecraft:stick","protocol_id":1},"components":{"minecraft:max_stack_size":64}}}"#,
-        r#"{"minecraft:item":{"description":{"identifier":"minecraft:spear","protocol_id":2},"components":{"minecraft:max_stack_size":1,"minecraft:piercing_weapon":{},"minecraft:attack_animation":{"type":"stab","duration":12}}}}"#,
+        r#"{"format_version":"1.21.130","minecraft:item":{"description":{"identifier":"minecraft:air","protocol_id":0},"components":{}}}"#,
+        r#"{"format_version":"1.21.130","minecraft:item":{"description":{"identifier":"minecraft:stick","protocol_id":1},"components":{"minecraft:max_stack_size":64}}}"#,
+        r#"{"format_version":"1.21.130","minecraft:item":{"description":{"identifier":"minecraft:spear","protocol_id":2},"components":{"minecraft:max_stack_size":1,"minecraft:piercing_weapon":{},"minecraft:attack_animation":{"type":"stab","duration":12}}}}"#,
     ];
     let table = bake(
         files.iter().map(|source| DefinitionFile {

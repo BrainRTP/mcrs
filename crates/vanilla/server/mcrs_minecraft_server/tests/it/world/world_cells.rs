@@ -8,10 +8,10 @@ use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Has, Query, ResMut, Resource, With};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_math::DVec3;
+use mcrs_minecraft_block::block_schema::PropertyValue;
 use mcrs_minecraft_block::definition::Blocks;
-use mcrs_minecraft_block::definition::schema::PropertyValue;
 use mcrs_minecraft_block_behaviour::{
-    BlockBehaviour, StepBlocks, StepSchedule, StepUpdates, StepWrites,
+    BlockBehaviour, Movement, StepBlocks, StepSchedule, StepUpdates, StepWrites,
 };
 use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_chunk::{BlockLight, LightStorage, SkyLight};
@@ -24,7 +24,7 @@ use mcrs_minecraft_engine_cells::DimCells;
 use mcrs_minecraft_engine_column_lifecycle::{BlockTicking, OwnedColumns, SimulationDistance};
 use mcrs_minecraft_engine_dimension::{DimensionTypeConfig, InDimension};
 use mcrs_minecraft_engine_edge::MuxerLink;
-use mcrs_minecraft_engine_entity_motion_replication::MotionId;
+use mcrs_minecraft_engine_entity_motion_state::MotionId;
 use mcrs_minecraft_engine_entity_motion_state::MotionState;
 use mcrs_minecraft_engine_item::Dropped;
 use mcrs_minecraft_engine_section::{EntityTicking, SectionIndex, SectionStage};
@@ -637,7 +637,7 @@ impl BlockBehaviour<WorldKinds> for Relay {
         at: BlockPos,
         state: BlockStateId,
         _source: Id<Block>,
-        _moved_by_piston: bool,
+        _movement: Movement,
     ) {
         let lamp = Block::RedstoneLamp.id();
         if state != self.unlit || cx.has_scheduled_block_tick(at, lamp) {

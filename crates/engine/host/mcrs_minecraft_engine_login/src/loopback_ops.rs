@@ -1,7 +1,7 @@
 use bevy_ecs::lifecycle::Insert;
 use bevy_ecs::prelude::{On, Query, Res, ResMut, Resource};
+use mcrs_minecraft_engine_connection::ServerSideConnection;
 use mcrs_minecraft_engine_shared::{GameProfile, OpList, OpListEntry};
-use mcrs_minecraft_network::ServerSideConnection;
 use std::net::IpAddr;
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -40,12 +40,13 @@ mod tests {
     use super::*;
     use crate::login::LoginPlugin;
     use bevy_app::App;
+    use mcrs_minecraft_engine_packet_events::Received;
     use mcrs_minecraft_engine_session::PlayerSessionCounter;
     use mcrs_minecraft_engine_shared::PlayerOpLevel;
     use mcrs_minecraft_network::RawConnection;
-    use mcrs_minecraft_network::event::Received;
-    use mcrs_minecraft_network::{ConnectionState, client::offline_player_uuid};
-    use mcrs_minecraft_protocol::packets::login::serverbound::ServerboundHello;
+    use mcrs_minecraft_profile::offline_player_uuid;
+    use mcrs_minecraft_protocol::ConnectionState;
+    use mcrs_minecraft_protocol::login::ServerboundHello;
     use mcrs_minecraft_protocol::uuid::Uuid;
     use mcrs_minecraft_protocol::{Bounded, Encode};
 

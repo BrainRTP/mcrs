@@ -1,30 +1,26 @@
 use crate::args::{
-    BlendedNoiseArguments, ClampArguments, ConstantHolder, FindTopSurfaceArguments,
-    GradientArguments, IntervalSelectArguments, PowFunctionArguments, RoundFunctionArguments,
-    ScaleValue, SingleArgumentFunction, SmearScaleMultiplier, TwoArgumentFunction,
-    UpscaleArguments, UpscaleAxis,
+    BlendedNoiseArguments, GradientArguments, ScaleValue, SmearScaleMultiplier, SurfaceLowerBound,
+    UpscaleAxis,
 };
 use crate::constant_value::{ConstantValue, bare_value};
 use crate::distance_metric::DistanceMetric;
 use crate::noise_value::{MAX_REASONABLE_NOISE_VALUE, NoiseValue};
-use crate::spline::ProtoSpline;
 use crate::tiling::Tiling;
 use mcrs_minecraft_codec::Validate;
 use mcrs_minecraft_codec::validated;
+use mcrs_minecraft_core::Axis;
 use mcrs_minecraft_noise::proto::{HashableF64, NoiseHolder};
-use mcrs_minecraft_noise::sample_grid::Axis;
 use mcrs_minecraft_registries::dispatch;
 use mcrs_minecraft_resource::{ResourceLocation, ResourceLocationBuf};
-use serde::{Deserialize, Serialize};
+use serde::de::{Error, MapAccess, Visitor};
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::num::NonZeroU32;
 use std::ops::{Add, Bound, Div, Mul, RangeBounds, Sub};
 
-validated!(
-    ClampArguments<DensityFunctionHolder>,
-    IntervalSelectArguments<DensityFunctionHolder>,
-    FindTopSurfaceArguments<DensityFunctionHolder>,
-    UpscaleArguments<DensityFunctionHolder>,
-);
+validated!(ClampArguments, IntervalSelectArguments);
 
 pub type Df = DensityFunctionHolder;
 
@@ -41,6 +37,8 @@ impl mcrs_minecraft_resource::RegistryValue for DensityFunctionHolder {
     type Registry = crate::registry_keys::DensityFunctionHolder;
 }
 
+mcrs_minecraft_registries::resolve_as_is!(DensityFunctionHolder);
+
 impl DensityFunctionHolder {
     pub fn as_constant(&self) -> Option<f32> {
         match self {
@@ -55,22 +53,6 @@ impl DensityFunctionHolder {
 
     pub fn is_zero_constant(&self) -> bool {
         self.as_constant().is_some_and(|v| v.to_bits() == 0)
-    }
-}
-
-impl ConstantHolder for DensityFunctionHolder {
-    fn from_constant(value: f64) -> Self {
-        Self::Value(ConstantValue::from(value))
-    }
-
-    fn constant_value(&self) -> Option<f32> {
-        self.as_constant()
-    }
-}
-
-impl From<SingleArgumentFunction<DensityFunctionHolder>> for DensityFunctionHolder {
-    fn from(function: SingleArgumentFunction<DensityFunctionHolder>) -> Self {
-        function.input
     }
 }
 
@@ -111,37 +93,96 @@ pub enum ProtoDensityFunction {
     Shift {
         noise: NoiseHolder,
     },
-    Abs(SingleArgumentFunction<DensityFunctionHolder>),
-    Square(SingleArgumentFunction<DensityFunctionHolder>),
-    Cube(SingleArgumentFunction<DensityFunctionHolder>),
-    Sqrt(SingleArgumentFunction<DensityFunctionHolder>),
-    HalfNegative(SingleArgumentFunction<DensityFunctionHolder>),
-    QuarterNegative(SingleArgumentFunction<DensityFunctionHolder>),
-    Reciprocal(SingleArgumentFunction<DensityFunctionHolder>),
-    Negate(SingleArgumentFunction<DensityFunctionHolder>),
-    Squeeze(SingleArgumentFunction<DensityFunctionHolder>),
-    Log(SingleArgumentFunction<DensityFunctionHolder>),
-    Sign(SingleArgumentFunction<DensityFunctionHolder>),
-    Floor(RoundFunctionArguments<DensityFunctionHolder>),
-    Round(RoundFunctionArguments<DensityFunctionHolder>),
-    Ceil(RoundFunctionArguments<DensityFunctionHolder>),
-    Truncate(RoundFunctionArguments<DensityFunctionHolder>),
-    Add(TwoArgumentFunction<DensityFunctionHolder>),
-    Sub(TwoArgumentFunction<DensityFunctionHolder>),
-    Mul(TwoArgumentFunction<DensityFunctionHolder>),
-    Div(TwoArgumentFunction<DensityFunctionHolder>),
-    Min(TwoArgumentFunction<DensityFunctionHolder>),
-    Max(TwoArgumentFunction<DensityFunctionHolder>),
-    Pow(PowFunctionArguments<DensityFunctionHolder>),
+    Abs {
+        input: DensityFunctionHolder,
+    },
+    Square {
+        input: DensityFunctionHolder,
+    },
+    Cube {
+        input: DensityFunctionHolder,
+    },
+    Sqrt {
+        input: DensityFunctionHolder,
+    },
+    HalfNegative {
+        input: DensityFunctionHolder,
+    },
+    QuarterNegative {
+        input: DensityFunctionHolder,
+    },
+    Reciprocal {
+        input: DensityFunctionHolder,
+    },
+    Negate {
+        input: DensityFunctionHolder,
+    },
+    Squeeze {
+        input: DensityFunctionHolder,
+    },
+    Log {
+        input: DensityFunctionHolder,
+    },
+    Sign {
+        input: DensityFunctionHolder,
+    },
+    Floor {
+        input: DensityFunctionHolder,
+        #[serde(default = "one_holder", skip_serializing_if = "is_one_holder")]
+        multiple: DensityFunctionHolder,
+    },
+    Round {
+        input: DensityFunctionHolder,
+        #[serde(default = "one_holder", skip_serializing_if = "is_one_holder")]
+        multiple: DensityFunctionHolder,
+    },
+    Ceil {
+        input: DensityFunctionHolder,
+        #[serde(default = "one_holder", skip_serializing_if = "is_one_holder")]
+        multiple: DensityFunctionHolder,
+    },
+    Truncate {
+        input: DensityFunctionHolder,
+        #[serde(default = "one_holder", skip_serializing_if = "is_one_holder")]
+        multiple: DensityFunctionHolder,
+    },
+    Add {
+        left: DensityFunctionHolder,
+        right: DensityFunctionHolder,
+    },
+    Sub {
+        left: DensityFunctionHolder,
+        right: DensityFunctionHolder,
+    },
+    Mul {
+        left: DensityFunctionHolder,
+        right: DensityFunctionHolder,
+    },
+    Div {
+        left: DensityFunctionHolder,
+        right: DensityFunctionHolder,
+    },
+    Min {
+        left: DensityFunctionHolder,
+        right: DensityFunctionHolder,
+    },
+    Max {
+        left: DensityFunctionHolder,
+        right: DensityFunctionHolder,
+    },
+    Pow {
+        base: DensityFunctionHolder,
+        exponent: DensityFunctionHolder,
+    },
     Spline {
-        spline: ProtoSpline<DensityFunctionHolder>,
+        spline: ProtoSpline,
     },
     Lerp {
         alpha: DensityFunctionHolder,
         first: DensityFunctionHolder,
         second: DensityFunctionHolder,
     },
-    Clamp(ClampArguments<DensityFunctionHolder>),
+    Clamp(ClampArguments),
     RangeChoice {
         input: DensityFunctionHolder,
         min_inclusive: NoiseValue,
@@ -149,16 +190,30 @@ pub enum ProtoDensityFunction {
         when_in_range: DensityFunctionHolder,
         when_out_of_range: DensityFunctionHolder,
     },
-    IntervalSelect(IntervalSelectArguments<DensityFunctionHolder>),
-    Cache(SingleArgumentFunction<DensityFunctionHolder>),
-    BlendDensity(SingleArgumentFunction<DensityFunctionHolder>),
-    Upscale(UpscaleArguments<DensityFunctionHolder>),
+    IntervalSelect(IntervalSelectArguments),
+    Cache {
+        input: DensityFunctionHolder,
+    },
+    BlendDensity {
+        input: DensityFunctionHolder,
+    },
+    Upscale {
+        input: DensityFunctionHolder,
+        x: UpscaleAxis,
+        y: UpscaleAxis,
+        z: UpscaleAxis,
+    },
     Slice {
         axis: Axis,
         coordinate: i32,
         input: DensityFunctionHolder,
     },
-    FindTopSurface(FindTopSurfaceArguments<DensityFunctionHolder>),
+    FindTopSurface {
+        density: DensityFunctionHolder,
+        upper_bound: DensityFunctionHolder,
+        lower_bound: SurfaceLowerBound,
+        cell_height: NonZeroU32,
+    },
     OldBlendedNoise(BlendedNoiseArguments),
 }
 
@@ -168,6 +223,242 @@ fn zero_holder() -> DensityFunctionHolder {
 
 fn is_zero_holder(shift: &DensityFunctionHolder) -> bool {
     shift.is_zero_constant()
+}
+
+fn one_holder() -> DensityFunctionHolder {
+    DensityFunctionHolder::from(1.0)
+}
+
+fn is_one_holder(multiple: &DensityFunctionHolder) -> bool {
+    multiple
+        .as_constant()
+        .is_some_and(|v| v.to_bits() == 1.0f32.to_bits())
+}
+
+#[derive(Hash, PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub struct ClampArguments {
+    pub input: DensityFunctionHolder,
+    pub min: NoiseValue,
+    pub max: NoiseValue,
+}
+
+impl Validate for ClampArguments {
+    fn validate(&self) -> Result<(), String> {
+        if self.max.0 < self.min.0 {
+            return Err(format!(
+                "min ({}) must be less than or equal to max ({})",
+                self.min.0, self.max.0
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Hash, PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub struct IntervalSelectArguments {
+    pub input: DensityFunctionHolder,
+    pub thresholds: Vec<NoiseValue>,
+    pub functions: Vec<DensityFunctionHolder>,
+}
+
+impl Validate for IntervalSelectArguments {
+    fn validate(&self) -> Result<(), String> {
+        if self.functions.len() < 2 {
+            return Err(format!(
+                "List must have at least 2 elements: {}",
+                self.functions.len()
+            ));
+        }
+        if self.thresholds.len() != self.functions.len() - 1 {
+            return Err(format!(
+                "Expected {} thresholds for {} functions, but got {}",
+                self.functions.len() - 1,
+                self.functions.len(),
+                self.thresholds.len()
+            ));
+        }
+        let out_of_order = self
+            .thresholds
+            .iter()
+            .zip(self.thresholds.iter().skip(1))
+            .any(|(a, b)| (a.0 as f32).total_cmp(&(b.0 as f32)).is_gt());
+        if out_of_order {
+            return Err("Threshold values must be ordered from smallest to largest".to_string());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum ProtoSpline {
+    Constant(f32),
+    Multipoint {
+        coordinate: DensityFunctionHolder,
+        points: Box<[SplinePoint]>,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SplinePoint {
+    pub location: f32,
+    pub value: ProtoSpline,
+    pub derivative: f32,
+}
+
+impl ProtoSpline {
+    pub fn visit_coordinates(&self, f: &mut impl FnMut(&DensityFunctionHolder)) {
+        if let ProtoSpline::Multipoint { coordinate, points } = self {
+            f(coordinate);
+            for point in points {
+                point.value.visit_coordinates(f);
+            }
+        }
+    }
+
+    pub fn map_values(self, f: impl Fn(f32) -> f32 + Copy) -> Self {
+        match self {
+            ProtoSpline::Constant(value) => ProtoSpline::Constant(f(value)),
+            ProtoSpline::Multipoint { coordinate, points } => ProtoSpline::Multipoint {
+                coordinate,
+                points: points
+                    .into_vec()
+                    .into_iter()
+                    .map(|point| SplinePoint {
+                        value: point.value.map_values(f),
+                        ..point
+                    })
+                    .collect(),
+            },
+        }
+    }
+}
+
+impl PartialEq for ProtoSpline {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Constant(a), Self::Constant(b)) => a.to_bits() == b.to_bits(),
+            (
+                Self::Multipoint { coordinate, points },
+                Self::Multipoint {
+                    coordinate: other_coordinate,
+                    points: other_points,
+                },
+            ) => coordinate == other_coordinate && points == other_points,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for ProtoSpline {}
+
+impl Hash for ProtoSpline {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Self::Constant(value) => {
+                0u8.hash(state);
+                value.to_bits().hash(state);
+            }
+            Self::Multipoint { coordinate, points } => {
+                1u8.hash(state);
+                coordinate.hash(state);
+                points.hash(state);
+            }
+        }
+    }
+}
+
+impl PartialEq for SplinePoint {
+    fn eq(&self, other: &Self) -> bool {
+        self.location.to_bits() == other.location.to_bits()
+            && self.value == other.value
+            && self.derivative.to_bits() == other.derivative.to_bits()
+    }
+}
+
+impl Eq for SplinePoint {}
+
+impl Hash for SplinePoint {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.location.to_bits().hash(state);
+        self.value.hash(state);
+        self.derivative.to_bits().hash(state);
+    }
+}
+
+impl Serialize for ProtoSpline {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            ProtoSpline::Constant(value) => serializer.serialize_f32(*value),
+            ProtoSpline::Multipoint { coordinate, points } => {
+                let mut multipoint = serializer.serialize_struct("ProtoSpline", 2)?;
+                multipoint.serialize_field("coordinate", coordinate)?;
+                multipoint.serialize_field("points", points)?;
+                multipoint.end()
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(field_identifier, rename_all = "snake_case")]
+enum SplineField {
+    Coordinate,
+    Points,
+}
+
+impl<'de> Deserialize<'de> for ProtoSpline {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SplineVisitor;
+
+        impl<'de> Visitor<'de> for SplineVisitor {
+            type Value = ProtoSpline;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a float or a spline object")
+            }
+
+            fn visit_f64<E: Error>(self, value: f64) -> Result<ProtoSpline, E> {
+                Ok(ProtoSpline::Constant(value as f32))
+            }
+
+            fn visit_i64<E: Error>(self, value: i64) -> Result<ProtoSpline, E> {
+                Ok(ProtoSpline::Constant(value as f32))
+            }
+
+            fn visit_u64<E: Error>(self, value: u64) -> Result<ProtoSpline, E> {
+                Ok(ProtoSpline::Constant(value as f32))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ProtoSpline, A::Error> {
+                let mut coordinate = None;
+                let mut points = None;
+                while let Some(field) = map.next_key()? {
+                    match field {
+                        SplineField::Coordinate if coordinate.is_some() => {
+                            return Err(A::Error::duplicate_field("coordinate"));
+                        }
+                        SplineField::Coordinate => coordinate = Some(map.next_value()?),
+                        SplineField::Points if points.is_some() => {
+                            return Err(A::Error::duplicate_field("points"));
+                        }
+                        SplineField::Points => points = Some(map.next_value()?),
+                    }
+                }
+                let coordinate = coordinate.ok_or_else(|| A::Error::missing_field("coordinate"))?;
+                let points: Box<[SplinePoint]> =
+                    points.ok_or_else(|| A::Error::missing_field("points"))?;
+                if points.is_empty() {
+                    return Err(A::Error::custom("List must have contents"));
+                }
+                Ok(ProtoSpline::Multipoint { coordinate, points })
+            }
+        }
+
+        deserializer.deserialize_any(SplineVisitor)
+    }
 }
 
 impl ProtoDensityFunction {
@@ -191,12 +482,22 @@ impl ProtoDensityFunction {
             | ShiftB { .. }
             | Shift { .. }
             | OldBlendedNoise(_) => {}
-            Abs(x) | Square(x) | Cube(x) | Sqrt(x) | HalfNegative(x) | QuarterNegative(x)
-            | Reciprocal(x) | Negate(x) | Squeeze(x) | Log(x) | Sign(x) | Cache(x)
-            | BlendDensity(x) => f(&x.input),
+            Abs { input }
+            | Square { input }
+            | Cube { input }
+            | Sqrt { input }
+            | HalfNegative { input }
+            | QuarterNegative { input }
+            | Reciprocal { input }
+            | Negate { input }
+            | Squeeze { input }
+            | Log { input }
+            | Sign { input }
+            | Cache { input }
+            | BlendDensity { input }
+            | Upscale { input, .. }
+            | Slice { input, .. } => f(input),
             Clamp(x) => f(&x.input),
-            Upscale(x) => f(&x.input),
-            Slice { input, .. } => f(input),
             Noise {
                 shift_x,
                 shift_y,
@@ -207,17 +508,25 @@ impl ProtoDensityFunction {
                 f(shift_y);
                 f(shift_z);
             }
-            Floor(x) | Round(x) | Ceil(x) | Truncate(x) => {
-                f(&x.input);
-                f(&x.multiple);
+            Floor { input, multiple }
+            | Round { input, multiple }
+            | Ceil { input, multiple }
+            | Truncate { input, multiple } => {
+                f(input);
+                f(multiple);
             }
-            Add(x) | Sub(x) | Mul(x) | Div(x) | Min(x) | Max(x) => {
-                f(&x.left);
-                f(&x.right);
+            Add { left, right }
+            | Sub { left, right }
+            | Mul { left, right }
+            | Div { left, right }
+            | Min { left, right }
+            | Max { left, right } => {
+                f(left);
+                f(right);
             }
-            Pow(x) => {
-                f(&x.base);
-                f(&x.exponent);
+            Pow { base, exponent } => {
+                f(base);
+                f(exponent);
             }
             Lerp {
                 alpha,
@@ -245,16 +554,22 @@ impl ProtoDensityFunction {
                     f(function);
                 }
             }
-            FindTopSurface(x) => {
-                f(&x.density);
-                f(&x.upper_bound);
+            FindTopSurface {
+                density,
+                upper_bound,
+                ..
+            } => {
+                f(density);
+                f(upper_bound);
             }
         }
     }
 }
 
-fn owned(function: ProtoDensityFunction) -> Df {
-    Df::Owned(Box::new(function))
+impl From<ProtoDensityFunction> for Df {
+    fn from(function: ProtoDensityFunction) -> Self {
+        Df::Owned(Box::new(function))
+    }
 }
 
 impl From<f64> for Df {
@@ -277,9 +592,9 @@ impl From<&Df> for Df {
     }
 }
 
-impl From<ProtoSpline<Df>> for Df {
-    fn from(spline: ProtoSpline<Df>) -> Self {
-        owned(ProtoDensityFunction::Spline { spline })
+impl From<ProtoSpline> for Df {
+    fn from(spline: ProtoSpline) -> Self {
+        Df::from(ProtoDensityFunction::Spline { spline })
     }
 }
 
@@ -289,10 +604,10 @@ macro_rules! operators {
             type Output = Df;
 
             fn $method(self, right: R) -> Df {
-                owned(ProtoDensityFunction::$variant(TwoArgumentFunction {
+                Df::from(ProtoDensityFunction::$variant {
                     left: self,
                     right: right.into(),
-                }))
+                })
             }
         }
 
@@ -332,7 +647,7 @@ operators! {
 macro_rules! unary {
     ($($name:ident => $variant:ident,)*) => {$(
         pub fn $name(self) -> Self {
-            owned(ProtoDensityFunction::$variant(SingleArgumentFunction { input: self }))
+            Self::from(ProtoDensityFunction::$variant { input: self })
         }
     )*};
 }
@@ -356,21 +671,21 @@ impl DensityFunctionHolder {
     }
 
     pub fn min(self, other: impl Into<Self>) -> Self {
-        owned(ProtoDensityFunction::Min(TwoArgumentFunction {
+        Self::from(ProtoDensityFunction::Min {
             left: self,
             right: other.into(),
-        }))
+        })
     }
 
     pub fn max(self, other: impl Into<Self>) -> Self {
-        owned(ProtoDensityFunction::Max(TwoArgumentFunction {
+        Self::from(ProtoDensityFunction::Max {
             left: self,
             right: other.into(),
-        }))
+        })
     }
 
     pub fn clamp(self, min: f32, max: f32) -> Self {
-        owned(ProtoDensityFunction::Clamp(ClampArguments {
+        Self::from(ProtoDensityFunction::Clamp(ClampArguments {
             input: self,
             min: min.into(),
             max: max.into(),
@@ -378,16 +693,16 @@ impl DensityFunctionHolder {
     }
 
     pub fn interpolated(self, cell_size_xz: NonZeroU32, cell_size_y: NonZeroU32) -> Self {
-        owned(ProtoDensityFunction::Upscale(UpscaleArguments {
+        Self::from(ProtoDensityFunction::Upscale {
             input: self,
             x: UpscaleAxis::linear(cell_size_xz),
             y: UpscaleAxis::linear(cell_size_y),
             z: UpscaleAxis::linear(cell_size_xz),
-        }))
+        })
     }
 
     pub fn slice_y(self, y: i32) -> Self {
-        owned(ProtoDensityFunction::Slice {
+        Self::from(ProtoDensityFunction::Slice {
             axis: Axis::Y,
             coordinate: y,
             input: self,
@@ -395,33 +710,33 @@ impl DensityFunctionHolder {
     }
 
     pub fn blend_alpha() -> Self {
-        owned(ProtoDensityFunction::BlendAlpha)
+        Self::from(ProtoDensityFunction::BlendAlpha)
     }
 
     pub fn blend_offset() -> Self {
-        owned(ProtoDensityFunction::BlendOffset)
+        Self::from(ProtoDensityFunction::BlendOffset)
     }
 
     pub fn beardifier() -> Self {
-        owned(ProtoDensityFunction::Beardifier)
+        Self::from(ProtoDensityFunction::Beardifier)
     }
 
     pub fn end_outer_islands() -> Self {
-        owned(ProtoDensityFunction::EndOuterIslands)
+        Self::from(ProtoDensityFunction::EndOuterIslands)
     }
 
     pub fn distance_to_point(point: [i32; 3], metric: DistanceMetric) -> Self {
-        owned(ProtoDensityFunction::DistanceToPoint { point, metric })
+        Self::from(ProtoDensityFunction::DistanceToPoint { point, metric })
     }
 
     pub fn shift_a(noise: ResourceLocation<'static>) -> Self {
-        owned(ProtoDensityFunction::ShiftA {
+        Self::from(ProtoDensityFunction::ShiftA {
             noise: NoiseHolder::Reference(noise.into()),
         })
     }
 
     pub fn shift_b(noise: ResourceLocation<'static>) -> Self {
-        owned(ProtoDensityFunction::ShiftB {
+        Self::from(ProtoDensityFunction::ShiftB {
             noise: NoiseHolder::Reference(noise.into()),
         })
     }
@@ -446,7 +761,7 @@ impl DensityFunctionHolder {
         shift_x: Self,
         shift_z: Self,
     ) -> Self {
-        owned(ProtoDensityFunction::Noise {
+        Self::from(ProtoDensityFunction::Noise {
             noise: NoiseHolder::Reference(noise.into()),
             xz_scale: HashableF64(xz_scale),
             y_scale: HashableF64(y_scale),
@@ -463,7 +778,7 @@ impl DensityFunctionHolder {
         y_factor: f64,
         smear_scale_multiplier: f64,
     ) -> Self {
-        owned(ProtoDensityFunction::OldBlendedNoise(
+        Self::from(ProtoDensityFunction::OldBlendedNoise(
             BlendedNoiseArguments {
                 xz_scale: ScaleValue(xz_scale),
                 y_scale: ScaleValue(y_scale),
@@ -475,7 +790,7 @@ impl DensityFunctionHolder {
     }
 
     pub fn y_gradient(from_y: i32, to_y: i32, from_value: f32, to_value: f32) -> Self {
-        owned(ProtoDensityFunction::Gradient(GradientArguments {
+        Self::from(ProtoDensityFunction::Gradient(GradientArguments {
             axis: Axis::Y,
             tiling: Tiling::ClampToEdge,
             from_coordinate: from_y,
@@ -486,7 +801,7 @@ impl DensityFunctionHolder {
     }
 
     pub fn lerp(alpha: impl Into<Self>, first: impl Into<Self>, second: impl Into<Self>) -> Self {
-        owned(ProtoDensityFunction::Lerp {
+        Self::from(ProtoDensityFunction::Lerp {
             alpha: alpha.into(),
             first: first.into(),
             second: second.into(),
@@ -503,7 +818,7 @@ impl DensityFunctionHolder {
             Bound::Included(value) | Bound::Excluded(value) => *value,
             Bound::Unbounded => open,
         };
-        owned(ProtoDensityFunction::RangeChoice {
+        Self::from(ProtoDensityFunction::RangeChoice {
             input: input.into(),
             min_inclusive: bound(range.start_bound(), -MAX_REASONABLE_NOISE_VALUE).into(),
             max_exclusive: bound(range.end_bound(), MAX_REASONABLE_NOISE_VALUE).into(),
@@ -517,7 +832,7 @@ impl DensityFunctionHolder {
         thresholds: &[f32],
         functions: Vec<Self>,
     ) -> Self {
-        owned(ProtoDensityFunction::IntervalSelect(
+        Self::from(ProtoDensityFunction::IntervalSelect(
             IntervalSelectArguments {
                 input: input.into(),
                 thresholds: thresholds.iter().copied().map(NoiseValue::from).collect(),
@@ -532,14 +847,12 @@ impl DensityFunctionHolder {
         lower_bound: i32,
         cell_height: NonZeroU32,
     ) -> Self {
-        owned(ProtoDensityFunction::FindTopSurface(
-            FindTopSurfaceArguments {
-                density: density.into(),
-                upper_bound: upper_bound.into(),
-                lower_bound,
-                cell_height,
-            },
-        ))
+        Self::from(ProtoDensityFunction::FindTopSurface {
+            density: density.into(),
+            upper_bound: upper_bound.into(),
+            lower_bound: SurfaceLowerBound(lower_bound),
+            cell_height,
+        })
     }
 }
 
@@ -549,6 +862,66 @@ mod tests {
     use crate::NoiseGeneratorSettings;
     use mcrs_minecraft_noise::proto::NoiseParam;
     use mcrs_minecraft_worldgen_fixtures::round_trips;
+
+    const NESTED: &str = r#"{"coordinate":0.5,"points":[{"location":-1.0,"value":2.0,"derivative":0.0},{"location":1.0,"value":{"coordinate":0.25,"points":[{"location":0.0,"value":3.0,"derivative":1.0}]},"derivative":0.0}]}"#;
+
+    #[test]
+    fn the_either_round_trips_both_shapes() {
+        let bare: ProtoSpline = serde_json::from_str("1.5").unwrap();
+        assert_eq!(serde_json::to_string(&bare).unwrap(), "1.5");
+
+        let nested: ProtoSpline = serde_json::from_str(NESTED).unwrap();
+        assert_eq!(serde_json::to_string(&nested).unwrap(), NESTED);
+    }
+
+    #[test]
+    fn an_empty_point_list_is_a_load_error() {
+        serde_json::from_str::<ProtoSpline>(r#"{"coordinate":0.0,"points":[]}"#).unwrap_err();
+    }
+
+    #[test]
+    fn the_read_of_a_spline_refuses_bad_keys() {
+        let point = r#"[{"location":0.0,"value":1.0,"derivative":0.0}]"#;
+        for (json, error) in [
+            (format!(r#"{{"coordinate":0.0,"points":{point},"bogus":1}}"#), "bogus"),
+            (format!(r#"{{"points":{point}}}"#), "coordinate"),
+            (r#"{"coordinate":0.0}"#.to_owned(), "points"),
+            (
+                format!(r#"{{"coordinate":0.0,"coordinate":0.0,"points":{point}}}"#),
+                "duplicate field `coordinate`",
+            ),
+            (
+                r#"{"coordinate":0.0,"points":[{"location":0.0,"value":1.0,"derivative":0.0,"bogus":1}]}"#.to_owned(),
+                "bogus",
+            ),
+        ] {
+            let message = serde_json::from_str::<ProtoSpline>(&json)
+                .unwrap_err()
+                .to_string();
+            assert!(message.contains(error), "{json}: {message}");
+        }
+    }
+
+    #[test]
+    fn signed_zero_survives_structural_equality() {
+        let positive: ProtoSpline = serde_json::from_str(
+            r#"{"coordinate":0.0,"points":[{"location":0.0,"value":1.0,"derivative":0.0}]}"#,
+        )
+        .unwrap();
+        let negative: ProtoSpline = serde_json::from_str(
+            r#"{"coordinate":0.0,"points":[{"location":0.0,"value":1.0,"derivative":-0.0}]}"#,
+        )
+        .unwrap();
+        assert_ne!(positive, negative);
+    }
+
+    #[test]
+    fn coordinates_are_visited_pre_order() {
+        let nested: ProtoSpline = serde_json::from_str(NESTED).unwrap();
+        let mut seen = Vec::new();
+        nested.visit_coordinates(&mut |c| seen.push(c.as_constant()));
+        assert_eq!(seen, vec![Some(0.5), Some(0.25)]);
+    }
 
     #[test]
     fn every_noise_round_trips() {

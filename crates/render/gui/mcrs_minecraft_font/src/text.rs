@@ -1,10 +1,11 @@
 use mcrs_minecraft_item::Text;
 use mcrs_minecraft_registries::Named;
+use mcrs_minecraft_text::Color;
 use mcrs_minecraft_text::RgbColor;
-use mcrs_minecraft_text::{Color, GlyphFont};
-use mcrs_minecraft_text_flatten::{Projection, UnitBudget, flatten};
+use mcrs_minecraft_text_flatten::{GlyphFont, Projection, UnitBudget, flatten};
 
 use crate::font::{Font, Span};
+use crate::font_glyph::Weight;
 use crate::language::ClientLanguage;
 use crate::span_events::{Interner, SpanEvents};
 
@@ -84,7 +85,7 @@ pub fn wrap(spans: &[Span], width: i32, style: Wrap, font: &Font, rows: &mut Vec
         *used = 0.0;
         if !tooltip {
             row.push(Span::new(" ", 0xFFFF_FFFF));
-            *used = font.advance(' ', false);
+            *used = font.advance(' ', Weight::Regular);
         }
     };
     for span in spans {
@@ -93,7 +94,7 @@ pub fn wrap(spans: &[Span], width: i32, style: Wrap, font: &Font, rows: &mut Vec
                 start_row(&mut row, &mut used, rows);
                 continue;
             }
-            let advance = font.advance(c, span.bold);
+            let advance = font.advance(c, span.weight());
             if used + advance > width && used > 0.0 {
                 if tooltip && c == ' ' {
                     start_row(&mut row, &mut used, rows);
@@ -142,29 +143,26 @@ fn trim_space(row: &mut Vec<Span>) {
 }
 
 fn take_last_word(row: &mut Vec<Span>) -> Vec<Span> {
-    let Some((index, at)) = row
+    let Some((index, kept, tail)) = row
         .iter()
         .enumerate()
         .rev()
-        .find_map(|(index, span)| span.text.rfind(' ').map(|at| (index, at)))
-        .filter(|&(index, at)| index > 0 || at > 0)
+        .find_map(|(index, span)| {
+            let (head, tail) = span.text.rsplit_once(' ')?;
+            Some((index, head.len() + 1, tail.to_owned()))
+        })
+        .filter(|&(index, kept, _)| index > 0 || kept > 1)
     else {
         return Vec::new();
     };
-    let mut carried: Vec<Span> = row.drain(index + 1..).collect();
-    if let Some(span) = row.get_mut(index) {
-        let tail = span.text.split_off(at + 1);
-        if !tail.is_empty() {
-            carried.insert(
-                0,
-                Span {
-                    text: tail,
-                    ..span.clone()
-                },
-            );
+    let tail = row.get_mut(index).filter(|_| !tail.is_empty()).map(|span| {
+        span.text.truncate(kept);
+        Span {
+            text: tail,
+            ..span.clone()
         }
-    }
-    carried
+    });
+    tail.into_iter().chain(row.drain(index + 1..)).collect()
 }
 
 #[must_use]

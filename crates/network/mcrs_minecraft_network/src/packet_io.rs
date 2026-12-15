@@ -13,14 +13,12 @@ use bytes::{Bytes, BytesMut};
 use mcrs_minecraft_cipher::{StreamDecryptor, StreamEncryptor, StreamKey};
 use mcrs_minecraft_key_exchange::StreamKeyPair;
 use mcrs_minecraft_move_validate::{Verdict, check_serverbound};
-use mcrs_minecraft_protocol::packets::configuration::serverbound::ServerboundFinishConfiguration;
-use mcrs_minecraft_protocol::packets::game::serverbound::ServerboundConfigurationAcknowledged;
-use mcrs_minecraft_protocol::packets::login::clientbound::{
-    ClientboundLoginFinished, LoginCompression, OptionFlags,
-};
-use mcrs_minecraft_protocol::packets::login::serverbound::ServerboundLoginAcknowledged;
-use mcrs_minecraft_protocol::packets::login_26_3;
-use mcrs_minecraft_protocol::profile::GameProfile;
+use mcrs_minecraft_protocol::configuration::ServerboundFinishConfiguration;
+use mcrs_minecraft_protocol::game::ServerboundConfigurationAcknowledged;
+use mcrs_minecraft_protocol::login::GameProfile;
+use mcrs_minecraft_protocol::login::ServerboundLoginAcknowledged;
+use mcrs_minecraft_protocol::login::{ClientboundLoginFinished, LoginCompression, OptionFlags};
+use mcrs_minecraft_protocol::login_26_3;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{
     CompressionThreshold, Decode, Encode, Packet, PacketDecoder, PacketEncoder, VarInt, WritePacket,
@@ -235,7 +233,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PacketIo<S> {
         self.flush().await
     }
 
-    pub(crate) async fn send_encoded(&mut self, frame: &[u8]) -> anyhow::Result<()> {
+    pub async fn send_encoded(&mut self, frame: &[u8]) -> anyhow::Result<()> {
         self.stream.write_all(frame).await?;
         Ok(())
     }
@@ -366,7 +364,11 @@ async fn read_until_closed<R: AsyncRead + Unpin>(
         let mut scratch = [0; READ_BUF_SIZE];
         while matches!(reader.read(&mut scratch).await, Ok(n) if n != 0) {}
     };
-    let _ = tokio::time::timeout(CLOSE_TIMEOUT, drain).await;
+    if tokio::time::timeout(CLOSE_TIMEOUT, drain).await.is_err() {
+        tracing::debug!(
+            "the peer kept sending after the connection closed; the read side was dropped"
+        );
+    }
 }
 
 async fn reader_loop<R: AsyncRead + Unpin>(
@@ -775,7 +777,7 @@ impl RawConnection {
         self.play_switch = switches.clone();
         match self.login_version.switch_mode() {
             SwitchMode::Immediate => {
-                self.write_packet(&login_26_3::clientbound::ClientboundLoginFinished {
+                self.write_packet(&login_26_3::ClientboundLoginFinished {
                     profile,
                     session_id,
                 });
@@ -892,9 +894,9 @@ impl WritePacket for RawConnection {
 mod tests {
     use super::*;
     use mcrs_minecraft_protocol::VarInt;
-    use mcrs_minecraft_protocol::packets::login::clientbound::LoginCompression;
-    use mcrs_minecraft_protocol::packets::ping::serverbound::PingRequest;
-    use mcrs_minecraft_protocol::packets::status::clientbound::StatusResponse;
+    use mcrs_minecraft_protocol::login::LoginCompression;
+    use mcrs_minecraft_protocol::status::PingRequest;
+    use mcrs_minecraft_protocol::status::StatusResponse;
     use std::borrow::Cow;
     use std::future::Future;
     use std::task::Context;
@@ -1261,8 +1263,8 @@ mod tests {
 
     #[test]
     fn the_reader_checks_moves_only_in_the_play_state() {
-        let move_player_pos = mcrs_minecraft_protocol::packets::table::row_of(
-            mcrs_minecraft_protocol::packets::table::game_serverbound::NAMES,
+        let move_player_pos = mcrs_minecraft_protocol::table::row_of(
+            mcrs_minecraft_protocol::table::game_serverbound::NAMES,
             "move_player_pos",
         )
         .unwrap();

@@ -15,6 +15,7 @@ use mcrs_minecraft_gui_scene::GuiSize;
 use mcrs_minecraft_gui_scene::QuadSink;
 use mcrs_minecraft_gui_scene::layer_stale;
 use mcrs_minecraft_gui_scene::sprite;
+use mcrs_minecraft_gui_slots::redraws_on;
 
 use crate::hud_visibility::{HudVisibility, hud_hidden};
 use mcrs_minecraft_gui_screen::HidesHud;
@@ -39,8 +40,7 @@ impl Plugin for HealthHudPlugin {
             draw_health_hud
                 .run_if(
                     layer_stale::<HealthLayer>()
-                        .or_else(any_match_filter::<Added<HidesHud>>)
-                        .or_else(any_component_removed::<HidesHud>)
+                        .or_else(redraws_on::<(HidesHud,)>)
                         .or_else(resource_exists_and_changed::<HudVisibility>)
                         .or_else(resource_changed::<GuiTick>.and_then(hearts_shaking))
                         .or_else(
@@ -147,7 +147,7 @@ fn push_hearts(hearts: Hearts, size: GuiSize, quads: &mut impl QuadSink) {
         HardcoreMode::Off => &NORMAL_HEARTS,
         HardcoreMode::On => &HARDCORE_HEARTS,
     };
-    let left = size.width.div_euclid(2) - HALF_HOTBAR_WIDTH;
+    let left = (size.width >> 1) - HALF_HOTBAR_WIDTH;
     let bottom = size.height - ROW_ZERO_ABOVE_BOTTOM;
     for index in (0..count).rev() {
         let shake = if shakes(health) {
@@ -173,7 +173,7 @@ fn push_hearts(hearts: Hearts, size: GuiSize, quads: &mut impl QuadSink) {
 }
 
 fn push_food_bar(food: i32, size: GuiSize, quads: &mut impl QuadSink) {
-    let right = size.width.div_euclid(2) + HALF_HOTBAR_WIDTH - ICON.x;
+    let right = (size.width >> 1) + HALF_HOTBAR_WIDTH - ICON.x;
     let top = size.height - ROW_ZERO_ABOVE_BOTTOM;
     for index in 0..ICONS_PER_ROW {
         let at = IVec2::new(right - ICON_STEP * index, top);

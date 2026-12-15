@@ -24,11 +24,16 @@ impl TileKey {
     #[must_use]
     pub fn at(position: DVec3) -> Self {
         let width = f64::from(TILE_WIDTH.get());
-        Self::new(floor(position.x / width), 0, floor(position.z / width))
+        Self::new(
+            floor_by_truncation(position.x / width),
+            0,
+            floor_by_truncation(position.z / width),
+        )
     }
 }
 
-fn floor(value: f64) -> i32 {
+#[must_use]
+pub fn floor_by_truncation(value: f64) -> i32 {
     let truncated = value as i32;
     truncated.saturating_sub(i32::from(f64::from(truncated) > value))
 }

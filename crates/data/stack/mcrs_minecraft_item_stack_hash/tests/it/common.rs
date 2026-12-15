@@ -48,10 +48,6 @@ pub(crate) fn var_int(value: usize) -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn unhex(hex: &str) -> Vec<u8> {
-    fixtures::unhex(hex).expect("the test holds hex digits")
-}
-
 pub(crate) fn golden_cases(set: GoldenSet) -> Vec<GoldenCase> {
     fixtures::golden_cases(set).expect("the golden has every field")
 }
@@ -132,4 +128,8 @@ pub(crate) fn with_enchantments(mut template: ItemTemplate, levels: &[(u16, u8)]
         bytes,
     )));
     template
+}
+
+pub(crate) fn ensure(holds: bool, failure: impl FnOnce() -> String) -> Result<(), String> {
+    if holds { Ok(()) } else { Err(failure()) }
 }

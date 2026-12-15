@@ -1,12 +1,15 @@
 use crate::beta_ores::{BetaOreBlockIds, apply_beta_ores_in};
 use glam::IVec3;
-use mcrs_minecraft_block_predicate::predicate::HeightmapName;
 use mcrs_minecraft_chunk::VoxelId;
+use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_core::{Direction, Mirror, Rotation};
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
+use mcrs_minecraft_structure_piece::piece::LiquidSettings;
 use mcrs_minecraft_value_provider::pick_weighted_by;
-use mcrs_minecraft_worldgen_feature::placer::{Modifier, PlacerScratch, WorldGenVolume, place};
+use mcrs_minecraft_worldgen_feature::placer::{
+    Modifier, PlacerScratch, WorldGenVolume, WorldStates, place,
+};
 use mcrs_minecraft_worldgen_feature::template::{
     FrozenTemplate, bounding_box, zero_position_with_transform,
 };
@@ -41,7 +44,7 @@ use mcrs_minecraft_worldgen_feature_place::stepped_column::{
 use mcrs_minecraft_worldgen_structure::PieceBox;
 use mcrs_minecraft_worldgen_template_place::GeneratedEntity;
 use mcrs_minecraft_worldgen_template_place::{
-    CompiledChain, Placement, SettingsRandom, place_template,
+    CompiledChain, EntitySpawning, Placement, SettingsRandom, place_template,
 };
 use mcrs_minecraft_worldgen_tree_place::decorator::TreeSink;
 use mcrs_minecraft_worldgen_tree_place::tree::{CompiledTree, place_tree};
@@ -193,7 +196,13 @@ pub struct Nested {
     pub generator: Option<Generator>,
 }
 
+pub struct StepFeature {
+    pub name: String,
+    pub nested: Nested,
+}
+
 pub struct Run<'a> {
+    pub world: &'a WorldStates,
     pub spawns: Vec<GeneratedEntity>,
     pub moss_patch: Option<&'a Generator>,
     pub scratch: RunScratch,
@@ -289,9 +298,14 @@ impl Generator {
     ) -> bool {
         match self {
             Generator::Ore(ore) => place_modern_ore(ore, region, rng, at, &mut run.scratch.ore),
-            Generator::Tree(tree) => {
-                place_tree::<W>(tree, region, rng, &mut TreeRun { run, carries }, at)
-            }
+            Generator::Tree(tree) => place_tree::<W>(
+                tree,
+                run.world,
+                region,
+                rng,
+                &mut TreeRun { run, carries },
+                at,
+            ),
             Generator::RandomSelector { features, default } => {
                 for (chance, nested) in features {
                     if rng.next_f32() < *chance {
@@ -317,11 +331,16 @@ impl Generator {
                 };
                 nested.place(run, region, rng, at, carries)
             }
-            Generator::FallenTree(tree) => {
-                place_fallen_tree(tree, region, rng, &mut TreeRun { run, carries }, at)
-            }
+            Generator::FallenTree(tree) => place_fallen_tree(
+                tree,
+                run.world,
+                region,
+                rng,
+                &mut TreeRun { run, carries },
+                at,
+            ),
             Generator::RootSystem { config, feature } => {
-                place_root_system(config, region, rng, at, |region, rng, pos| {
+                place_root_system(config, run.world, region, rng, at, |region, rng, pos| {
                     feature.place(run, region, rng, pos, carries)
                 })
             }
@@ -349,18 +368,26 @@ impl Generator {
             Generator::BlockBlob(config) => place_block_blob(config, region, rng, at),
             Generator::ReplaceBlobs(config) => place_replace_blobs(config, region, rng, at),
             Generator::Delta(config) => place_delta(config, region, rng, at),
-            Generator::UnderwaterMagma(config) => place_underwater_magma(config, region, rng, at),
-            Generator::BlueIce(config) => place_blue_ice(config, region, rng, at),
-            Generator::FreezeTopLayer(config) => place_freeze_top_layer(config, region, at),
+            Generator::UnderwaterMagma(config) => {
+                place_underwater_magma(config, run.world, region, rng, at)
+            }
+            Generator::BlueIce(config) => place_blue_ice(config, run.world, region, rng, at),
+            Generator::FreezeTopLayer(config) => {
+                place_freeze_top_layer(config, run.world, region, at)
+            }
             Generator::Spring(config) => place_spring(config, region, rng, at),
-            Generator::MonsterRoom(config) => place_monster_room(config, region, rng, at),
-            Generator::BonusChest(config) => place_bonus_chest(config, region, rng, at),
-            Generator::Lake(config) => place_lake(config, region, rng, at),
+            Generator::MonsterRoom(config) => {
+                place_monster_room(config, run.world, region, rng, at)
+            }
+            Generator::BonusChest(config) => place_bonus_chest(config, run.world, region, rng, at),
+            Generator::Lake(config) => place_lake(config, run.world, region, rng, at),
             Generator::Geode(config) => place_geode(config, region, rng, at),
             Generator::SpeleothemCluster(config) => {
-                place_speleothem_cluster(config, region, rng, at)
+                place_speleothem_cluster(config, run.world, region, rng, at)
             }
-            Generator::LargeSpeleothem(config) => place_large_speleothem(config, region, rng, at),
+            Generator::LargeSpeleothem(config) => {
+                place_large_speleothem(config, run.world, region, rng, at)
+            }
             Generator::Crevasse(config) => place_crevasse(config, region, rng, at),
             Generator::Bamboo(config) => place_bamboo(config, region, rng, at),
             Generator::ChorusPlant(config) => place_chorus_plant(config, region, rng, at),
@@ -403,8 +430,8 @@ impl Generator {
             Generator::BetaPopulate(populate) => {
                 apply_beta_ores_in(
                     region,
-                    at.x.div_euclid(16),
-                    at.z.div_euclid(16),
+                    at.x >> 4,
+                    at.z >> 4,
                     populate.world_seed,
                     &populate.ids,
                 );
@@ -417,7 +444,14 @@ impl Generator {
                 else {
                     return false;
                 };
-                let rotation = rotations[rng.next_i32_bound(rotations.len() as i32) as usize];
+                if rotations.is_empty() {
+                    return false;
+                }
+                let Some(&rotation) =
+                    rotations.get(rng.next_i32_bound(rotations.len() as i32) as usize)
+                else {
+                    return false;
+                };
                 let half = |axis: usize| i32::from(template.size[axis]) / 2;
                 let position = *at
                     + rotation.rotate(Direction::West).normal() * half(0)
@@ -439,8 +473,8 @@ impl Generator {
                         random: SettingsRandom::Stream,
                         clip: None,
                         chain: &config.chain,
-                        waterlog: true,
-                        place_entities: false,
+                        liquid: LiquidSettings::ApplyWaterlogging,
+                        entities: EntitySpawning::Skip,
                     },
                     region,
                     rng,
@@ -460,13 +494,17 @@ fn place_fossil<W: WorldGenVolume>(
     spawns: &mut Vec<GeneratedEntity>,
 ) -> bool {
     let rotation = mcrs_minecraft_worldgen_structure::orient::random_rotation(rng);
-    let (fossil, overlay) = &config.pairs[rng.next_i32_bound(config.pairs.len() as i32) as usize];
+    if config.pairs.is_empty() {
+        return false;
+    }
+    let Some((fossil, overlay)) = config
+        .pairs
+        .get(rng.next_i32_bound(config.pairs.len() as i32) as usize)
+    else {
+        return false;
+    };
     let extent = region.extent();
-    let chunk_min = IVec3::new(
-        at.x.div_euclid(16) * 16,
-        extent.min_y,
-        at.z.div_euclid(16) * 16,
-    );
+    let chunk_min = IVec3::new((at.x >> 4) * 16, extent.min_y, (at.z >> 4) * 16);
     let clip = BoundingBox {
         min: (chunk_min - IVec3::new(16, 0, 16)).into(),
         max: (chunk_min + IVec3::new(31, extent.depth - 1, 31)).into(),
@@ -490,7 +528,6 @@ fn place_fossil<W: WorldGenVolume>(
     let target_y = (lowest_surface - 15 - rng.next_i32_bound(10)).max(extent.min_y + 10);
     let target =
         zero_position_with_transform(low.with_y(target_y), Mirror::None, rotation, size_x, size_z);
-    let world = region.world();
     let empty_corners = PieceBox::new(bounding_box(
         fossil.size,
         target,
@@ -502,6 +539,7 @@ fn place_fossil<W: WorldGenVolume>(
     .into_iter()
     .filter(|&corner| {
         let state = region.get(corner).0 as usize;
+        let world = region.world();
         world.air_states.contains(state)
             || world.lava_states.contains(state)
             || world.water_states.contains(state)
@@ -531,8 +569,8 @@ fn place_fossil<W: WorldGenVolume>(
                 random: SettingsRandom::Stream,
                 clip: Some(clip),
                 chain,
-                waterlog: true,
-                place_entities: false,
+                liquid: LiquidSettings::ApplyWaterlogging,
+                entities: EntitySpawning::Skip,
             },
             region,
             rng,

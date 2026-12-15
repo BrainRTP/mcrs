@@ -11,10 +11,9 @@ use mcrs_minecraft_command::{Source, text_matches};
 use mcrs_minecraft_command_argument_vanilla::{
     ArgumentError, ClientGraph, CommandSyntaxError, VanillaLookup,
 };
-use mcrs_minecraft_item::{ItemHoverMap, Text};
+use mcrs_minecraft_item::{Text, server_text};
 use mcrs_minecraft_protocol_field::CommandSuggestion;
 use mcrs_minecraft_registries::Named;
-use mcrs_minecraft_text::RawText;
 use mcrs_minecraft_wire::utf16_byte_offset;
 use std::mem;
 use std::ops::Range;
@@ -113,10 +112,6 @@ fn has_message<E: Copy>(tree: &ClientGraph, parse: &ParseResult<'_, '_, E>) -> b
         })
 }
 
-fn server_text(raw: &RawText<'_>) -> Option<Text<Named>> {
-    raw.to_text().ok()?.map(&ItemHoverMap).ok()
-}
-
 #[derive(PartialEq)]
 enum TooltipRef<'a> {
     Key(&'static str),
@@ -138,10 +133,6 @@ enum Suggest {
 impl CommandInput {
     pub fn input(&self) -> &str {
         &self.input
-    }
-
-    pub fn is_command(&self) -> bool {
-        self.command
     }
 
     pub fn highlights(&self) -> &[(Span, Highlight)] {

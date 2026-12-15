@@ -1,12 +1,9 @@
-use crate::section::{
-    NetworkSectionKind, PaletteForm, SectionEntry, SectionValue, biome_direct_bits,
-    block_direct_bits,
-};
+use crate::section::{NetworkSectionKind, PaletteForm, SectionEntry, SectionValue, direct_bits};
 use bitfield_struct::bitfield;
 use mcrs_minecraft_block_key::block_entity_type_keys::BlockEntityType;
 use mcrs_minecraft_chunk::section::{Biomes, Blocks};
 use mcrs_minecraft_chunk::{
-    DataLength, PackedArray, PalettedContainer, RemapError, SectionKind, VoxelId,
+    Bits, DataLength, PackedArray, PalettedContainer, RemapError, SectionKind, VoxelId,
 };
 use mcrs_minecraft_nbt::END_ID;
 use mcrs_minecraft_nbt::nbt_tag::NbtCompound;
@@ -14,8 +11,8 @@ use mcrs_minecraft_protocol::wire::{Context, bail, ensure};
 use mcrs_minecraft_protocol::{
     Decode as DecodeTrait, Encode as EncodeTrait, Result, VarInt, VarLong,
 };
-use mcrs_minecraft_registries::{decode_registry_id, encode_registry_id};
 use mcrs_minecraft_wire::{Decode, Encode};
+use mcrs_minecraft_wire::{decode_registry_id, encode_registry_id};
 use std::borrow::Cow;
 use std::hash::Hash;
 use std::io::Write;
@@ -47,10 +44,6 @@ impl LightChunk {
 
     pub const fn new(bytes: [u8; 2048]) -> Self {
         Self(bytes)
-    }
-
-    pub const fn as_bytes(&self) -> &[u8; 2048] {
-        &self.0
     }
 }
 
@@ -123,11 +116,24 @@ pub struct LightData<'a> {
 }
 
 fn encode_bit_set(words: &[u64], mut w: impl Write) -> Result<()> {
-    let mut bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
-    while bytes.last() == Some(&0) {
-        bytes.pop();
+    let used = words
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|&(_, &word)| word != 0)
+        .map_or(0, |(index, &word)| {
+            index * 8 + (8 - word.leading_zeros() as usize / 8)
+        });
+    VarInt(used as i32).encode(&mut w)?;
+    let mut left = used;
+    for word in words {
+        let take = left.min(8);
+        if let Some(bytes) = word.to_le_bytes().get(..take) {
+            w.write_all(bytes)?;
+        }
+        left -= take;
     }
-    bytes.as_slice().encode(&mut w)
+    Ok(())
 }
 
 fn decode_bit_set<'a>(r: &mut &'a [u8]) -> Result<Cow<'a, [u64]>> {
@@ -264,27 +270,34 @@ pub fn encode_container<V: SectionEntry + Hash + Eq, const DIM: usize>(
         }
         PalettedContainer::Heterogeneous(data) => data,
     };
-    let packed = match V::Section::network_form(data.palette.len(), direct_bits) {
+    match V::Section::network_form(data.entries().len(), direct_bits) {
         PaletteForm::Single => bail!("a heterogeneous container holds two values"),
         PaletteForm::Indirect { bits } => {
+            let width = Bits::new(bits).context("a palette index is wider than 32 bits")?;
             (bits as u8).encode(&mut w)?;
-            VarInt(data.palette.len() as i32).encode(&mut w)?;
-            for value in &data.palette {
-                encode_registry_id((*value).into(), &mut w)?;
+            VarInt(data.entries().len() as i32).encode(&mut w)?;
+            for entry in data.entries() {
+                encode_registry_id(entry.value.into(), &mut w)?;
             }
-            data.packed_indices(bits)
+            write_words(data.packed_index_words(width), w)
         }
         PaletteForm::Direct { bits } => {
             ensure!(
                 (1..=16).contains(&bits),
                 "a direct container cannot be packed at {bits} bits"
             );
+            let width = Bits::new(bits).context("a direct container is wider than 32 bits")?;
             (bits as u8).encode(&mut w)?;
-            let cells = data.cube.as_flattened().as_flattened();
-            PackedArray::pack_from(bits, cells, |&value| u32::from(Into::<u16>::into(value)))
+            let cells = data.cube().as_flattened().as_flattened();
+            let words =
+                PackedArray::pack_words(width, cells, |&value| u32::from(Into::<u16>::into(value)));
+            write_words(words, w)
         }
-    };
-    for word in &packed {
+    }
+}
+
+fn write_words(words: impl Iterator<Item = i64>, mut w: impl Write) -> Result<()> {
+    for word in words {
         word.encode(&mut w)?;
     }
     Ok(())
@@ -324,7 +337,9 @@ pub fn decode_container<V: SectionValue + Hash + Eq + Default, const DIM: usize>
     };
 
     let entry_count = V::Section::ENTRY_COUNT;
-    let words = PackedArray::packed_len(storage_bits, entry_count);
+    let width = Bits::new(storage_bits)
+        .with_context(|| format!("a container cannot be packed at {storage_bits} bits"))?;
+    let words = PackedArray::packed_len(width, entry_count);
     ensure!(
         r.len() >= words * 8,
         "container of {bits_per_entry} bits per entry needs {words} packed longs, \
@@ -341,7 +356,7 @@ pub fn decode_container<V: SectionValue + Hash + Eq + Default, const DIM: usize>
             length.found, length.expected
         ))
     };
-    let packed = PackedArray::new(storage_bits, &packed, entry_count).map_err(wrong_length)?;
+    let packed = PackedArray::new(width, &packed, entry_count).map_err(wrong_length)?;
 
     let mut cube = Box::new([[[V::default(); DIM]; DIM]; DIM]);
     let cells = cube.as_flattened_mut().as_flattened_mut();
@@ -412,8 +427,8 @@ impl ChunkData<'_> {
         block_state_count: usize,
         biome_registry_len: usize,
     ) -> Result<Vec<ChunkSection>> {
-        let block_direct_bits = block_direct_bits(block_state_count);
-        let biome_direct_bits = biome_direct_bits(biome_registry_len);
+        let block_direct_bits = direct_bits(block_state_count);
+        let biome_direct_bits = direct_bits(biome_registry_len);
         let mut r = self.data;
         let sections = (0..section_count)
             .map(|index| {

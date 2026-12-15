@@ -15,7 +15,7 @@ macro_rules! name {
         const {
             match ResourceLocation::new_static($name) {
                 Ok(name) => name,
-                Err(reason) => panic!("{}", reason),
+                Err(reason) => panic!("{}", reason.message()),
             }
         }
     };
@@ -51,6 +51,7 @@ mod village_common;
 mod village_decays;
 mod village_desert;
 mod village_plains;
+mod village_plains_streets;
 mod village_savanna;
 mod village_savanna_streets;
 mod village_snowy;
@@ -160,7 +161,14 @@ fn smooth_slab(kind: &str) -> Cell {
     slab(Block::SmoothStoneSlab.as_static_str(), kind)
 }
 
-fn trapdoor(id: &str, facing: Direction, half: &str, open: bool) -> Cell {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrapdoorState {
+    Shut,
+    Open,
+}
+
+fn trapdoor(id: &str, facing: Direction, half: &str, state: TrapdoorState) -> Cell {
+    let open = state == TrapdoorState::Open;
     block(&format!(
         "{id}[facing={},half={half},open={open},powered=false,waterlogged=false]",
         facing.name()
@@ -205,6 +213,18 @@ impl Village {
 
     fn lit(self) -> bool {
         !self.zombie
+    }
+
+    fn turf(self) -> &'static str {
+        if self.zombie { DIRT } else { GRASS }
+    }
+
+    fn doorway(self) -> &'static str {
+        if self.zombie { NOTHING } else { AIR }
+    }
+
+    fn underfoot(self) -> Cell {
+        if self.zombie { GROUND } else { S.dirt.clone() }
     }
 }
 

@@ -19,7 +19,6 @@ mcrs_minecraft_block_predicate.workspace = true
 mcrs_minecraft_block_key.workspace = true
 glam = { workspace = true, features = ["std"] }
 mcrs_minecraft_chunk.workspace = true
-mcrs_minecraft_numeric.workspace = true
 mcrs_minecraft_trig.workspace = true
 mcrs_minecraft_noise.workspace = true
 mcrs_minecraft_worldgen_density.workspace = true
@@ -32,8 +31,6 @@ mcrs_minecraft_worldgen_key.workspace = true
 
 [dev-dependencies]
 bytes.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 mcrs_minecraft_fixtures.workspace = true
 mcrs_minecraft_registry_fixtures.workspace = true
 mcrs_minecraft_worldgen_fixtures.workspace = true
@@ -41,3 +38,6 @@ mcrs_minecraft_worldgen_fixtures.workspace = true
 [features]
 default = ["fast"]
 fast = ["mcrs_minecraft_noise/fast", "mcrs_minecraft_worldgen_density/fast", "mcrs_minecraft_worldgen_surface/fast", "mcrs_minecraft_worldgen_feature/fast"]
+
+[package.metadata.cargo-machete]
+ignored = ["mcrs_minecraft_worldgen_density"]

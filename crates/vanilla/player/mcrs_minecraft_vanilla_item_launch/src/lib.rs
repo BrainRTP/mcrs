@@ -8,8 +8,6 @@ mod thrower;
 
 pub use item_entity_commands_ext::ItemEntityCommandsExt;
 pub use item_spawn_request::ItemSpawnRequest;
-pub use launch::Form;
-pub use launch::Launch;
-pub use launch::Launching;
+pub use launch::{Form, Launch, Launching, hand_launch};
 pub use launch_sequence::LaunchSequence;
 pub use thrower::Thrower;

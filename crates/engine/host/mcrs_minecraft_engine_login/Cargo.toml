@@ -11,6 +11,7 @@ doctest = false
 workspace = true
 
 [dependencies]
+mcrs_minecraft_profile.workspace = true
 mcrs_engine_link.workspace = true
 mcrs_minecraft_assets.workspace = true
 mcrs_minecraft_core.workspace = true
@@ -29,7 +30,9 @@ mcrs_minecraft_engine_player_state.workspace = true
 mcrs_minecraft_engine_registries.workspace = true
 mcrs_minecraft_engine_session.workspace = true
 mcrs_minecraft_engine_shared.workspace = true
+mcrs_minecraft_engine_packet_events.workspace = true
 mcrs_minecraft_network = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_network_server.workspace = true
 mcrs_minecraft_protocol.workspace = true
 mcrs_minecraft_resource.workspace = true
 mcrs_minecraft_save.workspace = true
@@ -44,6 +47,7 @@ rand.workspace = true
 tokio = { version = "1.48.0", default-features = false, features = ["sync"] }
 tracing.workspace = true
 mcrs_minecraft_engine_player_flow.workspace = true
+mcrs_minecraft_engine_connection.workspace = true
 
 [dev-dependencies]
 bytes.workspace = true

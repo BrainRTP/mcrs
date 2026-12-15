@@ -9,13 +9,13 @@ use bevy_ecs::world::World;
 use bytes::{Bytes, BytesMut};
 use mcrs_minecraft_engine_bridge::{OutboundQueue, dispatch_encode};
 use mcrs_minecraft_engine_bus::{OutboundPlayerPacket, PacketPayload, PacketTarget};
+use mcrs_minecraft_engine_connection::BridgeTelemetry;
+use mcrs_minecraft_engine_connection::ServerSideConnection;
 use mcrs_minecraft_engine_session::PlayerSession;
 use mcrs_minecraft_network::OutboundReceiver;
-use mcrs_minecraft_network::ServerSideConnection;
-use mcrs_minecraft_network::metrics::BridgeTelemetry;
 use mcrs_minecraft_protocol::LoginVersion;
 use mcrs_minecraft_protocol::Packet;
-use mcrs_minecraft_protocol::packets::login::clientbound::LoginCompression;
+use mcrs_minecraft_protocol::login::LoginCompression;
 use mcrs_minecraft_protocol::{CompressionThreshold, Decode, PacketDecoder};
 use mcrs_minecraft_protocol_clientbound::chunk::{ChunkData, LightData};
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundLevelChunkWithLight;
@@ -373,7 +373,7 @@ fn a_ping_starts_each_tick_with_packets_after_the_first_and_closes_the_last_one(
     let (socket, mut rx) = spawn_mock_connection(&mut world);
     world.entity_mut(socket).insert((
         Probes::default(),
-        mcrs_minecraft_network::ConnectionState::Game,
+        mcrs_minecraft_protocol::ConnectionState::Game,
     ));
     let written: Vec<Wire> = (0..300)
         .map(|x| match x {

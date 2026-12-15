@@ -1,18 +1,19 @@
 use crate::feature_compile::{compile_generator, compile_nested, compile_placed};
 use crate::features::FeatureTables;
-use crate::generator::{Generator, Nested, Run, RunScratch};
+use crate::generator::{Generator, Nested, Run, RunScratch, StepFeature};
 use crate::resolver::{Compiled, Resolver, block_tag};
 use crate::trees::build_tree_tables;
 use fixedbitset::FixedBitSet;
+use mcrs_minecraft_biome::DecorationStep;
 use mcrs_minecraft_biome::biome_climate::BiomeClimate;
 use mcrs_minecraft_block::definition::BlockDefinitions;
 use mcrs_minecraft_block_predicate::provider::Holder;
 use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_registries::Registries;
+use mcrs_minecraft_resource::ResourceLocationBuf;
+use mcrs_minecraft_structure_piece::piece::LiquidSettings;
 use mcrs_minecraft_worldgen_feature::compile::{FeatureCompileError, LoadedFeatures};
-use mcrs_minecraft_worldgen_feature::placement::DecorationStep;
-use mcrs_minecraft_worldgen_feature::placer::{Modifier, WorldStates};
-use mcrs_minecraft_worldgen_feature::pool::LiquidSettings;
+use mcrs_minecraft_worldgen_feature::placer::{FeatureRow, WorldStates};
 use mcrs_minecraft_worldgen_feature::proto::{ProcessorList, processor_list};
 use mcrs_minecraft_worldgen_feature::template::{FrozenTemplate, TemplateManifest};
 use mcrs_minecraft_worldgen_structure::frozen::{
@@ -36,6 +37,7 @@ use mcrs_minecraft_worldgen_structure_place::woodland_mansion::WoodlandMansionBl
 use mcrs_minecraft_worldgen_template_place::{ChainKind, CompiledChain, compile_chain};
 use mcrs_minecraft_worldgen_tree_place::tree_tables::TreeTables;
 use mcrs_voxel::BlockPos;
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -70,25 +72,46 @@ pub enum CompiledStructure {
     WoodlandMansion(Box<WoodlandMansionBlocks>),
 }
 
+pub fn biome_climates(
+    climate: &BTreeMap<ResourceLocationBuf, BiomeClimate>,
+    registries: &Registries,
+) -> Result<Arc<[BiomeClimate]>, FeatureCompileError> {
+    let biomes = registries
+        .registry::<mcrs_minecraft_biome_file::BiomeFile>()
+        .ok_or_else(|| FeatureCompileError::UnknownBiome("the biomes are not loaded".to_owned()))?;
+    biomes
+        .iter()
+        .map(|(_, name, _)| {
+            climate
+                .get(name)
+                .copied()
+                .ok_or_else(|| FeatureCompileError::UnknownBiome(name.to_string()))
+        })
+        .collect()
+}
+
 pub struct FeatureProgram {
-    features: Vec<Vec<Nested>>,
-    per_biome: Vec<Vec<FixedBitSet>>,
+    features: Vec<Vec<StepFeature>>,
     token: Vec<Vec<usize>>,
-    carried: Vec<FixedBitSet>,
+    slots: Vec<SlotTables>,
     biome_slot: [Option<u16>; 256],
     trees: Arc<TreeTables>,
     moss_patch: Option<Box<Generator>>,
     elements: Vec<CompiledElement>,
     structures: Vec<Option<CompiledStructure>>,
     rungs: Arc<[Range<usize>]>,
-    climate: Arc<[BiomeClimate]>,
+}
+
+struct SlotTables {
+    per_step: Vec<FixedBitSet>,
+    carried: FixedBitSet,
 }
 
 const DECORATION_STEPS: usize = DecorationStep::TopLayerModification as usize + 1;
 
 const RUNG_STARTS: [usize; 3] = [6, 9, 10];
 
-fn rungs_of(steps: &[Vec<Nested>], structures: &[FrozenStructure]) -> Arc<[Range<usize>]> {
+fn rungs_of(steps: &[Vec<StepFeature>], structures: &[FrozenStructure]) -> Arc<[Range<usize>]> {
     let bounds = std::iter::once(0)
         .chain(RUNG_STARTS)
         .chain(std::iter::once(steps.len()))
@@ -110,7 +133,7 @@ fn compile_steps(
     resolver: &Resolver<'_>,
     world: &WorldStates,
     corpus: &LoadedFeatures,
-) -> Compiled<Vec<Vec<Nested>>> {
+) -> Compiled<Vec<Vec<StepFeature>>> {
     let mut steps = Vec::with_capacity(tables.features.steps.len());
 
     for (step, features) in tables.features.steps.iter().enumerate() {
@@ -120,17 +143,18 @@ fn compile_steps(
                 || format!("step {step} index {index}"),
                 std::string::ToString::to_string,
             );
-            match compile_placed(&feature.placed, trees, resolver, world, corpus) {
-                Ok(nested) => compiled.push(nested),
+            let nested = match compile_placed(&feature.placed, trees, resolver, world, corpus) {
+                Ok(nested) => nested,
                 Err(error) if error.is_unsupported() => {
                     tracing::warn!(feature = %name, %error, "the feature places nothing");
-                    compiled.push(Nested {
+                    Nested {
                         placement: Vec::new(),
                         generator: None,
-                    });
+                    }
                 }
                 Err(error) => return Err(error.within(name)),
-            }
+            };
+            compiled.push(StepFeature { name, nested });
         }
         steps.push(compiled);
     }
@@ -152,16 +176,7 @@ impl FeatureProgram {
             .ok_or_else(|| {
                 FeatureCompileError::UnknownBiome("the biomes are not loaded".to_owned())
             })?;
-        let climate: Vec<BiomeClimate> = biomes
-            .iter()
-            .map(|(_, name, _)| {
-                tables
-                    .climate
-                    .get(name)
-                    .copied()
-                    .ok_or_else(|| FeatureCompileError::UnknownBiome(name.to_string()))
-            })
-            .collect::<Result<_, _>>()?;
+        let climate = biome_climates(&tables.climate, registries)?;
         let resolver = Resolver::new(
             blocks,
             registries,
@@ -174,32 +189,29 @@ impl FeatureProgram {
         let mut steps = compile_steps(tables, &trees, &resolver, world, corpus)?;
         steps.resize_with(steps.len().max(DECORATION_STEPS), Vec::new);
 
+        let tokens = tables.features.token.iter().flatten().count();
         let mut biome_slot = [None; 256];
-        for (slot, id) in tables.biome_order.iter().enumerate() {
+        let mut slots = Vec::with_capacity(tables.biome_order.len());
+        for (id, per_step) in tables.biome_order.iter().zip(&tables.features.per_biome) {
             if let Some(id) = biomes.by_name(id)
                 && let Ok(byte) = id.narrow::<u8>()
             {
-                biome_slot[usize::from(byte)] = Some(slot as u16);
+                biome_slot[usize::from(byte)] = Some(slots.len() as u16);
             }
+            let mut carried = FixedBitSet::with_capacity(tokens);
+            for (row, present) in tables.features.token.iter().zip(per_step) {
+                carried.extend(
+                    row.iter()
+                        .enumerate()
+                        .filter(|(index, _)| present.contains(*index))
+                        .map(|(_, token)| *token),
+                );
+            }
+            slots.push(SlotTables {
+                per_step: per_step.clone(),
+                carried,
+            });
         }
-
-        let tokens = tables.features.token.iter().flatten().count();
-        let carried: Vec<FixedBitSet> = tables
-            .features
-            .per_biome
-            .iter()
-            .map(|per_step| {
-                let mut bits = FixedBitSet::with_capacity(tokens);
-                for (step, present) in per_step.iter().enumerate() {
-                    bits.extend(
-                        present
-                            .ones()
-                            .map(|index| tables.features.token[step][index]),
-                    );
-                }
-                bits
-            })
-            .collect();
 
         let moss_id = mcrs_minecraft_worldgen_feature::feature_keys::PALE_MOSS_PATCH
             .location()
@@ -229,28 +241,39 @@ impl FeatureProgram {
                 structures.map_or(&[][..], |f| f.structures.as_slice()),
             ),
             features: steps,
-            per_biome: tables.features.per_biome.clone(),
             token: tables.features.token.clone(),
-            carried,
+            slots,
             biome_slot,
             moss_patch,
             elements,
             structures: compiled_structures,
             trees,
-            climate: Arc::from(climate),
         })
     }
 
-    pub fn element(&self, id: ElementId) -> &CompiledElement {
-        &self.elements[id.0 as usize]
+    pub fn element(&self, id: ElementId) -> Option<&CompiledElement> {
+        self.elements.get(id.0 as usize)
     }
 
     pub fn structure(&self, id: StructureId) -> Option<&CompiledStructure> {
-        self.structures[usize::from(id.0)].as_ref()
+        self.structures
+            .get(usize::from(id.0))
+            .and_then(Option::as_ref)
     }
 
-    pub fn chain(&self, step: usize, index: usize) -> &[Modifier] {
-        &self.features[step][index].placement
+    pub fn rows<'a>(
+        &'a self,
+        present: &'a [FixedBitSet],
+        steps: Range<usize>,
+    ) -> impl Iterator<Item = FeatureRow<'a, StepFeature>> {
+        let rows = self.features.iter().zip(present).enumerate();
+        rows.skip(steps.start)
+            .take(steps.len())
+            .map(|(step, (row, present))| FeatureRow {
+                step,
+                features: row.as_slice(),
+                present,
+            })
     }
 
     #[must_use]
@@ -263,43 +286,44 @@ impl FeatureProgram {
         self.rungs.len()
     }
 
-    #[must_use]
-    pub fn climate(&self) -> &[BiomeClimate] {
-        &self.climate
-    }
-
     pub fn slot_of(&self, palette_biome: u16) -> Option<usize> {
         let byte = u8::try_from(palette_biome).ok()?;
         self.biome_slot[usize::from(byte)].map(usize::from)
     }
 
     pub fn carries(&self, palette_biome: u16, step: usize, index: usize) -> bool {
-        self.slot_of(palette_biome).is_some_and(|slot| {
-            self.token
-                .get(step)
-                .and_then(|row| row.get(index))
-                .is_some_and(|token| self.carried[slot].contains(*token))
-        })
+        self.slot_of(palette_biome)
+            .and_then(|slot| self.slots.get(slot))
+            .is_some_and(|slot| {
+                self.token
+                    .get(step)
+                    .and_then(|row| row.get(index))
+                    .is_some_and(|token| slot.carried.contains(*token))
+            })
     }
 
     pub fn present(&self, slots: &[usize]) -> Vec<FixedBitSet> {
-        self.features
+        let mut present: Vec<FixedBitSet> = self
+            .features
+            .iter()
+            .map(|features| FixedBitSet::with_capacity(features.len()))
+            .collect();
+        let selected = self
+            .slots
             .iter()
             .enumerate()
-            .map(|(step, features)| {
-                let mut wanted = FixedBitSet::with_capacity(features.len());
-                for &slot in slots {
-                    if let Some(bits) = self.per_biome[slot].get(step) {
-                        wanted.union_with(bits);
-                    }
-                }
-                wanted
-            })
-            .collect()
+            .filter(|(slot, _)| slots.contains(slot));
+        for (_, slot) in selected {
+            for (wanted, bits) in present.iter_mut().zip(&slot.per_step) {
+                wanted.union_with(bits);
+            }
+        }
+        present
     }
 
-    pub fn run(&self, scratch: RunScratch) -> Run<'_> {
+    pub fn run<'a>(&'a self, world: &'a WorldStates, scratch: RunScratch) -> Run<'a> {
         Run {
+            world,
             spawns: Vec::new(),
             moss_patch: self.moss_patch.as_deref(),
             scratch,
@@ -307,7 +331,12 @@ impl FeatureProgram {
     }
 
     pub fn generator_at(&self, step: usize, index: usize) -> Option<&Generator> {
-        self.features.get(step)?.get(index)?.generator.as_ref()
+        self.features
+            .get(step)?
+            .get(index)?
+            .nested
+            .generator
+            .as_ref()
     }
 
     pub fn would_survive(
@@ -315,7 +344,7 @@ impl FeatureProgram {
         world: &WorldStates,
         state: VoxelId,
         p: BlockPos,
-        get: impl Fn(BlockPos) -> VoxelId,
+        get: impl FnMut(BlockPos) -> VoxelId,
     ) -> bool {
         world
             .block_of(state)

@@ -1,15 +1,15 @@
 use crate::beta::{BetaClimateNoises, BetaTerrainNoises};
+use mcrs_minecraft_core::Axis;
 use mcrs_minecraft_noise::blended::BlendedNoise;
 use mcrs_minecraft_noise::interval::Interval;
 use mcrs_minecraft_noise::jmath;
 use mcrs_minecraft_noise::normal as normal_noise;
 use mcrs_minecraft_noise::proto::{NoiseHolder, NoiseParam};
-use mcrs_minecraft_noise::sample_grid::Axis;
 use mcrs_minecraft_noise::stack::{NoiseStack, Octave};
 use mcrs_minecraft_noise::strata::{Axes, NO_AXES, axis_bit};
-use mcrs_minecraft_numeric as numeric;
+use mcrs_minecraft_numeric::{self as numeric, Divisor};
 use mcrs_minecraft_random::legacy::LegacyRandom;
-use mcrs_minecraft_random::{Random, RandomSource};
+use mcrs_minecraft_random::{Random, RandomAlgorithm, RandomSource};
 use mcrs_minecraft_resource::ResourceLocationBuf;
 use mcrs_minecraft_worldgen_density::bounds::{self, Bounds};
 use mcrs_minecraft_worldgen_density::density_node::{
@@ -24,10 +24,11 @@ use mcrs_minecraft_worldgen_density::program_shape_error::ProgramShapeError;
 use mcrs_minecraft_worldgen_density::spline::{CompiledSpline, Multipoint, SplineValue};
 use mcrs_minecraft_worldgen_density_function::{
     BlendedNoiseArguments, ClampArguments, DensityFunctionHolder, DistanceMetric,
-    FindTopSurfaceArguments, GradientArguments, IntervalSelectArguments, PowFunctionArguments,
-    ProtoDensityFunction, ProtoSpline, Tiling, UpscaleArguments, UpscaleAxis, UpscaleMode,
+    GradientArguments, IntervalSelectArguments, ProtoDensityFunction, ProtoSpline,
+    SurfaceLowerBound, Tiling, UpscaleAxis, UpscaleMode,
 };
 use std::collections::{BTreeMap, HashMap};
+use std::num::NonZeroU32;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CompileError {
@@ -49,6 +50,12 @@ pub enum CompileError {
     UnsupportedCondition(&'static str),
     #[error("upscale with axes {0:?} cannot be evaluated by this build")]
     UnsupportedUpscale([UpscaleAxis; 3]),
+    #[error("find_top_surface with cell height {0} cannot be evaluated by this build")]
+    UnsupportedCellHeight(NonZeroU32),
+    #[error("noise height {0} cannot be evaluated by this build")]
+    UnsupportedHeight(NonZeroU32),
+    #[error("gradient from {from} to {to} has no extent at single precision")]
+    GradientExtent { from: i32, to: i32 },
     #[error(transparent)]
     ProgramShape(#[from] ProgramShapeError),
 }
@@ -67,7 +74,7 @@ pub(crate) struct Compiler<'a> {
     resolving: Vec<ResourceLocationBuf>,
     samplers: HashMap<NoiseHolder, SamplerId>,
     sampler_table: Vec<NoiseStack<Octave>>,
-    splines: HashMap<ProtoSpline<DensityFunctionHolder>, usize>,
+    splines: HashMap<ProtoSpline, usize>,
     beta_terrain: Option<BetaTerrainNoises>,
     beta_climate: Option<BetaClimateNoises>,
     cells: usize,
@@ -85,7 +92,14 @@ impl<'a> Compiler<'a> {
             noises,
             seed,
             legacy_random,
-            random: RandomSource::new(seed, legacy_random),
+            random: RandomSource::new(
+                seed,
+                if legacy_random {
+                    RandomAlgorithm::Legacy
+                } else {
+                    RandomAlgorithm::Modern
+                },
+            ),
             nodes: Vec::new(),
             axes: Vec::new(),
             node_ranges: Vec::new(),
@@ -197,7 +211,7 @@ impl<'a> Compiler<'a> {
                     _ => return false,
                 },
                 DensityFunctionHolder::Owned(function) => match &**function {
-                    ProtoDensityFunction::Cache(inner) => current = &inner.input,
+                    ProtoDensityFunction::Cache { input } => current = input,
                     _ => return current.is_zero_constant(),
                 },
                 DensityFunctionHolder::Value(_) => return current.is_zero_constant(),
@@ -218,9 +232,9 @@ impl<'a> Compiler<'a> {
             P::BlendAlpha => Ok(self.declared_constant(1.0, Interval::of(0.0, 1.0))),
             P::BlendOffset => Ok(self.declared_constant(0.0, Interval::INFINITE)),
             P::Beardifier => Ok(self.declared_constant(0.0, Interval::INFINITE)),
-            P::BlendDensity(x) => self.compile(&x.input),
+            P::BlendDensity { input } => self.compile(input),
 
-            P::Cache(x) => self.compile(&x.input),
+            P::Cache { input } => self.compile(input),
 
             P::Gradient(g) => self.compile_gradient(g),
 
@@ -243,52 +257,40 @@ impl<'a> Compiler<'a> {
             P::Shift { noise } => self.compile_shift(noise, 0.25),
             P::ShiftB { noise } => self.compile_shift_b(noise),
 
-            P::Abs(x) => self.compile_unary(UnaryOp::Abs, &x.input),
-            P::Square(x) => self.compile_unary(UnaryOp::Square, &x.input),
-            P::Cube(x) => self.compile_unary(UnaryOp::Cube, &x.input),
-            P::Sqrt(x) => self.compile_unary(UnaryOp::Sqrt, &x.input),
-            P::Reciprocal(x) => self.compile_unary(UnaryOp::Reciprocal, &x.input),
-            P::Negate(x) => self.compile_unary(UnaryOp::Negate, &x.input),
-            P::Squeeze(x) => self.compile_unary(UnaryOp::Squeeze, &x.input),
-            P::Log(x) => self.compile_unary(UnaryOp::Log, &x.input),
-            P::Sign(x) => self.compile_unary(UnaryOp::Sign, &x.input),
+            P::Abs { input } => self.compile_unary(UnaryOp::Abs, input),
+            P::Square { input } => self.compile_unary(UnaryOp::Square, input),
+            P::Cube { input } => self.compile_unary(UnaryOp::Cube, input),
+            P::Sqrt { input } => self.compile_unary(UnaryOp::Sqrt, input),
+            P::Reciprocal { input } => self.compile_unary(UnaryOp::Reciprocal, input),
+            P::Negate { input } => self.compile_unary(UnaryOp::Negate, input),
+            P::Squeeze { input } => self.compile_unary(UnaryOp::Squeeze, input),
+            P::Log { input } => self.compile_unary(UnaryOp::Log, input),
+            P::Sign { input } => self.compile_unary(UnaryOp::Sign, input),
 
-            P::HalfNegative(x) => self.compile_leaky_relu(&x.input, 0.5),
-            P::QuarterNegative(x) => self.compile_leaky_relu(&x.input, 0.25),
+            P::HalfNegative { input } => self.compile_leaky_relu(input, 0.5),
+            P::QuarterNegative { input } => self.compile_leaky_relu(input, 0.25),
 
             P::Clamp(x) => self.compile_clamp(x),
 
-            P::Floor(x) => self.compile_round(RoundKind::Floor, &x.input, &x.multiple),
-            P::Round(x) => self.compile_round(RoundKind::Round, &x.input, &x.multiple),
-            P::Ceil(x) => self.compile_round(RoundKind::Ceil, &x.input, &x.multiple),
-            P::Truncate(x) => self.compile_round(RoundKind::Truncate, &x.input, &x.multiple),
-
-            P::Add(x) => {
-                let (left, right) = self.operands(&x.left, &x.right)?;
-                Ok(self.add(left, right))
-            }
-            P::Sub(x) => {
-                let (left, right) = self.operands(&x.left, &x.right)?;
-                Ok(self.sub(left, right))
-            }
-            P::Mul(x) => {
-                let (left, right) = self.operands(&x.left, &x.right)?;
-                Ok(self.mul(left, right))
-            }
-            P::Div(x) => {
-                let (left, right) = self.operands(&x.left, &x.right)?;
-                Ok(self.div(left, right))
-            }
-            P::Min(x) => {
-                let (left, right) = self.operands(&x.left, &x.right)?;
-                Ok(self.extremum(BinaryOp::Min, left, right))
-            }
-            P::Max(x) => {
-                let (left, right) = self.operands(&x.left, &x.right)?;
-                Ok(self.extremum(BinaryOp::Max, left, right))
+            P::Floor { input, multiple } => self.compile_round(RoundKind::Floor, input, multiple),
+            P::Round { input, multiple } => self.compile_round(RoundKind::Round, input, multiple),
+            P::Ceil { input, multiple } => self.compile_round(RoundKind::Ceil, input, multiple),
+            P::Truncate { input, multiple } => {
+                self.compile_round(RoundKind::Truncate, input, multiple)
             }
 
-            P::Pow(x) => self.compile_pow(x),
+            P::Add { left, right } => self.compile_binary(left, right, Self::add),
+            P::Sub { left, right } => self.compile_binary(left, right, Self::sub),
+            P::Mul { left, right } => self.compile_binary(left, right, Self::mul),
+            P::Div { left, right } => self.compile_binary(left, right, Self::div),
+            P::Min { left, right } => {
+                self.compile_binary(left, right, |c, l, r| c.extremum(BinaryOp::Min, l, r))
+            }
+            P::Max { left, right } => {
+                self.compile_binary(left, right, |c, l, r| c.extremum(BinaryOp::Max, l, r))
+            }
+
+            P::Pow { base, exponent } => self.compile_binary(base, exponent, Self::pow),
 
             P::Lerp {
                 alpha,
@@ -319,9 +321,14 @@ impl<'a> Compiler<'a> {
                 coordinate,
                 input,
             } => self.compile_slice(axis, coordinate, input),
-            P::Upscale(upscale) => self.compile_upscale(upscale),
+            P::Upscale { input, x, y, z } => self.compile_upscale(input, [*x, *y, *z]),
 
-            P::FindTopSurface(x) => self.compile_find_top_surface(x),
+            P::FindTopSurface {
+                density,
+                upper_bound,
+                lower_bound,
+                cell_height,
+            } => self.compile_find_top_surface(density, upper_bound, *lower_bound, *cell_height),
         }
     }
 
@@ -372,28 +379,24 @@ impl<'a> Compiler<'a> {
         Ok(self.leaky_relu(input, slope))
     }
 
-    fn compile_pow(
-        &mut self,
-        x: &PowFunctionArguments<DensityFunctionHolder>,
-    ) -> Result<NodeId, CompileError> {
-        let (base, exponent) = self.operands(&x.base, &x.exponent)?;
-        Ok(self.pow(base, exponent))
-    }
-
     fn distance_to_point(&mut self, point: [i32; 3], metric: DistanceMetric) -> NodeId {
         let params = DistanceParams::new(point[0], point[1], point[2], metric);
         self.intern(Key::DistanceToPoint(params), Node::DistanceToPoint(params))
     }
 
     fn compile_gradient(&mut self, g: &GradientArguments) -> Result<NodeId, CompileError> {
-        let params = GradientParams {
-            axis: g.axis,
-            tiling: g.tiling,
-            from: g.from_coordinate as f32,
-            to: g.to_coordinate as f32,
-            from_value: g.from_value.0 as f32,
-            to_value: g.to_value.0 as f32,
-        };
+        let params = GradientParams::new(
+            g.axis,
+            g.tiling,
+            g.from_coordinate as f32,
+            g.to_coordinate as f32,
+            g.from_value.0 as f32,
+            g.to_value.0 as f32,
+        )
+        .ok_or(CompileError::GradientExtent {
+            from: g.from_coordinate,
+            to: g.to_coordinate,
+        })?;
         let key = Key::Gradient(
             g.axis,
             g.tiling,
@@ -441,10 +444,7 @@ impl<'a> Compiler<'a> {
         ))
     }
 
-    fn compile_clamp(
-        &mut self,
-        x: &ClampArguments<DensityFunctionHolder>,
-    ) -> Result<NodeId, CompileError> {
+    fn compile_clamp(&mut self, x: &ClampArguments) -> Result<NodeId, CompileError> {
         let input = self.compile(&x.input)?;
         let (min, max) = (x.min.0 as f32, x.max.0 as f32);
         if let Some(value) = self.as_constant(input) {
@@ -507,7 +507,7 @@ impl<'a> Compiler<'a> {
 
     fn compile_interval_select(
         &mut self,
-        x: &IntervalSelectArguments<DensityFunctionHolder>,
+        x: &IntervalSelectArguments,
     ) -> Result<NodeId, CompileError> {
         let input = self.compile(&x.input)?;
         let mut arms = Vec::with_capacity(x.functions.len());
@@ -552,19 +552,25 @@ impl<'a> Compiler<'a> {
 
     fn compile_upscale(
         &mut self,
-        upscale: &UpscaleArguments<DensityFunctionHolder>,
+        input: &DensityFunctionHolder,
+        axes: [UpscaleAxis; 3],
     ) -> Result<NodeId, CompileError> {
-        let linear = [upscale.x, upscale.y, upscale.z]
+        let [x, y, z] = axes;
+        let linear = axes
             .iter()
             .all(|axis| axis.mode == UpscaleMode::InterpolateLinear);
-        if !linear || upscale.x.cell_size != upscale.z.cell_size {
-            return Err(CompileError::UnsupportedUpscale([
-                upscale.x, upscale.y, upscale.z,
-            ]));
+        if !linear || x.cell_size != z.cell_size {
+            return Err(CompileError::UnsupportedUpscale(axes));
         }
-        let cell_size_xz = upscale.x.cell_size;
-        let cell_size_y = upscale.y.cell_size;
-        let input = self.compile(&upscale.input)?;
+        let cell_size_xz = x.cell_size;
+        let cell_size_y = y.cell_size;
+        let (Some(cell_xz), Some(cell_y)) = (
+            positive_divisor(cell_size_xz),
+            positive_divisor(cell_size_y),
+        ) else {
+            return Err(CompileError::UnsupportedUpscale(axes));
+        };
+        let input = self.compile(input)?;
         let key = Key::Interpolated(input, cell_size_xz.get(), cell_size_y.get());
         if let Some(&id) = self.interned.get(&key) {
             return Ok(id);
@@ -575,8 +581,8 @@ impl<'a> Compiler<'a> {
             key,
             Node::Interpolated {
                 input,
-                cell_xz: cell_size_xz.get() as i32,
-                cell_y: cell_size_y.get() as i32,
+                cell_xz,
+                cell_y,
                 cell,
             },
         ))
@@ -584,30 +590,38 @@ impl<'a> Compiler<'a> {
 
     fn compile_find_top_surface(
         &mut self,
-        x: &FindTopSurfaceArguments<DensityFunctionHolder>,
+        density: &DensityFunctionHolder,
+        upper_bound: &DensityFunctionHolder,
+        lower_bound: SurfaceLowerBound,
+        cell_height: NonZeroU32,
     ) -> Result<NodeId, CompileError> {
-        let density = self.compile(&x.density)?;
-        let upper_bound = self.compile(&x.upper_bound)?;
-        let lower_bound = x.lower_bound;
-        let cell_height = x.cell_height.get();
+        let density = self.compile(density)?;
+        let upper_bound = self.compile(upper_bound)?;
+        let lower_bound = lower_bound.0;
+        let Some(divisor) = positive_divisor(cell_height) else {
+            return Err(CompileError::UnsupportedCellHeight(cell_height));
+        };
         Ok(self.intern(
-            Key::FindTopSurface(density, upper_bound, lower_bound, cell_height),
+            Key::FindTopSurface(density, upper_bound, lower_bound, cell_height.get()),
             Node::FindTopSurface {
                 density,
                 upper_bound,
                 lower_bound,
-                cell_height: cell_height as i32,
+                cell_height: divisor,
                 hoisted: Box::new([]),
             },
         ))
     }
 
-    fn operands(
+    fn compile_binary(
         &mut self,
         left: &DensityFunctionHolder,
         right: &DensityFunctionHolder,
-    ) -> Result<(NodeId, NodeId), CompileError> {
-        Ok((self.compile(left)?, self.compile(right)?))
+        build: fn(&mut Self, NodeId, NodeId) -> NodeId,
+    ) -> Result<NodeId, CompileError> {
+        let left = self.compile(left)?;
+        let right = self.compile(right)?;
+        Ok(build(self, left, right))
     }
 
     fn compile_unary(
@@ -638,10 +652,7 @@ impl<'a> Compiler<'a> {
         Ok(self.affine(inner, 4.0, 0.0))
     }
 
-    fn compile_spline(
-        &mut self,
-        spline: &ProtoSpline<DensityFunctionHolder>,
-    ) -> Result<NodeId, CompileError> {
+    fn compile_spline(&mut self, spline: &ProtoSpline) -> Result<NodeId, CompileError> {
         if let ProtoSpline::Constant(value) = spline {
             return Ok(self.constant(*value));
         }
@@ -777,7 +788,9 @@ impl<'a> Compiler<'a> {
     fn sub(&mut self, left: NodeId, right: NodeId) -> NodeId {
         match (self.as_constant(left), self.as_constant(right)) {
             (Some(a), Some(b)) => self.constant(a - b),
-            (Some(value), None) => self.const_binary(BinaryOp::Sub, right, value, true),
+            (Some(value), None) => {
+                self.const_binary(BinaryOp::Sub, right, value, Operands::Swapped)
+            }
             (None, Some(c)) => self.affine(left, 1.0, -c),
             (None, None) => self.binary(BinaryOp::Sub, left, right),
         }
@@ -795,7 +808,9 @@ impl<'a> Compiler<'a> {
     fn div(&mut self, left: NodeId, right: NodeId) -> NodeId {
         match (self.as_constant(left), self.as_constant(right)) {
             (Some(a), Some(b)) => self.constant(a / b),
-            (Some(value), None) => self.const_binary(BinaryOp::Div, right, value, true),
+            (Some(value), None) => {
+                self.const_binary(BinaryOp::Div, right, value, Operands::Swapped)
+            }
             (None, Some(c)) => self.affine(left, 1.0 / c, 0.0),
             (None, None) => self.binary(BinaryOp::Div, left, right),
         }
@@ -832,13 +847,20 @@ impl<'a> Compiler<'a> {
             return if left_wins { left } else { right };
         }
         match constants {
-            (Some(value), None) => self.const_binary(op, right, value, false),
-            (None, Some(value)) => self.const_binary(op, left, value, false),
+            (Some(value), None) => self.const_binary(op, right, value, Operands::Direct),
+            (None, Some(value)) => self.const_binary(op, left, value, Operands::Direct),
             _ => self.binary(op, left, right),
         }
     }
 
-    fn const_binary(&mut self, op: BinaryOp, input: NodeId, value: f32, swapped: bool) -> NodeId {
+    fn const_binary(
+        &mut self,
+        op: BinaryOp,
+        input: NodeId,
+        value: f32,
+        operands: Operands,
+    ) -> NodeId {
+        let swapped = operands == Operands::Swapped;
         self.intern(
             Key::ConstBinary(op, input, value.to_bits(), swapped),
             Node::ConstBinary {
@@ -853,7 +875,9 @@ impl<'a> Compiler<'a> {
     fn pow(&mut self, base: NodeId, exponent: NodeId) -> NodeId {
         match (self.as_constant(base), self.as_constant(exponent)) {
             (Some(a), Some(b)) => self.constant(numeric::pow_f32(a, b)),
-            (Some(value), None) => self.const_binary(BinaryOp::Pow, exponent, value, true),
+            (Some(value), None) => {
+                self.const_binary(BinaryOp::Pow, exponent, value, Operands::Swapped)
+            }
             (None, Some(value)) => self.const_exponent_pow(base, value),
             (None, None) => self.binary(BinaryOp::Pow, base, exponent),
         }
@@ -875,7 +899,7 @@ impl<'a> Compiler<'a> {
         match special {
             Some(id) if exponent >= 0.0 => id,
             Some(id) => self.unary(UnaryOp::Reciprocal, id),
-            None => self.const_binary(BinaryOp::Pow, base, exponent, false),
+            None => self.const_binary(BinaryOp::Pow, base, exponent, Operands::Direct),
         }
     }
 
@@ -939,7 +963,7 @@ impl<'a> Compiler<'a> {
             smear_scale_multiplier,
         ] = scales;
         let mut random = if self.legacy_random {
-            RandomSource::new(self.seed, true)
+            RandomSource::new(self.seed, RandomAlgorithm::Legacy)
         } else {
             let mut root = self.random.clone();
             root.fork_hash("minecraft:terrain")
@@ -1106,25 +1130,21 @@ fn is_power_of_two(value: f32) -> bool {
     value != 0.0 && value.is_finite() && value.to_bits() & 0x007f_ffff == 0
 }
 
-fn spline_value(
-    spline: &ProtoSpline<DensityFunctionHolder>,
-    order: &[DensityFunctionHolder],
-) -> SplineValue {
+fn spline_value(spline: &ProtoSpline, order: &[DensityFunctionHolder]) -> SplineValue {
     match spline {
         ProtoSpline::Constant(value) => SplineValue::Constant(*value),
-        ProtoSpline::Multipoint(multipoint) => {
+        ProtoSpline::Multipoint { coordinate, points } => {
             let coord = order
                 .iter()
-                .position(|holder| holder == &multipoint.coordinate)
+                .position(|holder| holder == coordinate)
                 .unwrap_or(order.len());
             SplineValue::Multipoint(Box::new(Multipoint {
                 coord,
-                locations: multipoint.locations.clone(),
-                derivatives: multipoint.derivatives.clone(),
-                values: multipoint
-                    .values
+                locations: points.iter().map(|point| point.location).collect(),
+                derivatives: points.iter().map(|point| point.derivative).collect(),
+                values: points
                     .iter()
-                    .map(|value| spline_value(value, order))
+                    .map(|point| spline_value(&point.value, order))
                     .collect(),
             }))
         }
@@ -1150,6 +1170,12 @@ impl NoiseKey {
             y_scale: y_scale.to_bits(),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Operands {
+    Direct,
+    Swapped,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -1181,6 +1207,10 @@ enum Key {
     FindTopSurface(NodeId, NodeId, i32, u32),
 }
 
+fn positive_divisor(value: NonZeroU32) -> Option<Divisor<NonZeroU32>> {
+    Divisor::positive(i32::try_from(value.get()).ok()?)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use mcrs_minecraft_chunk::VoxelId;
@@ -1200,7 +1230,7 @@ pub(crate) mod tests {
     use mcrs_minecraft_noise::strata::{AXIS_X, AXIS_Y, AXIS_Z};
     use mcrs_minecraft_worldgen_density::program::Workspace;
     use mcrs_minecraft_worldgen_density_function::{
-        Df, EROSION, FINAL_DENSITY, NoiseGeneratorSettings, ProtoSpline,
+        Df, EROSION, FINAL_DENSITY, NoiseGeneratorSettings, SplinePoints,
     };
 
     fn no_functions() -> BTreeMap<ResourceLocationBuf, DensityFunctionHolder> {
@@ -1298,11 +1328,18 @@ pub(crate) mod tests {
 
     #[test]
     fn a_flat_spline_is_exactly_its_values() {
-        let points = || ProtoSpline::points(&Df::from(0.5));
-        let bounds = build(points().value(0.0, 1.0).value(1.0, 3.0).build()).range();
+        let points = || SplinePoints::new(&Df::from(0.5));
+        let bounds = build(points().value(0.0, 1.0).value(1.0, 3.0).build().unwrap()).range();
         assert_eq!((bounds.min(), bounds.max()), (1.0, 3.0));
 
-        let sloped = build(points().sloped(0.0, 1.0, 1.0).value(1.0, 3.0).build()).range();
+        let sloped = build(
+            points()
+                .sloped(0.0, 1.0, 1.0)
+                .value(1.0, 3.0)
+                .build()
+                .unwrap(),
+        )
+        .range();
         assert!(sloped.max() > 3.0, "the overshoot term widens it");
     }
 

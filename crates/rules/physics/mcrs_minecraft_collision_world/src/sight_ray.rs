@@ -76,7 +76,8 @@ pub fn sight_clear<W: CollisionWorld>(
     true
 }
 
-fn sign(value: f64) -> i32 {
+#[must_use]
+pub fn sign(value: f64) -> i32 {
     if value > 0.0 {
         1
     } else if value < 0.0 {

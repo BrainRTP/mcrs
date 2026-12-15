@@ -6,15 +6,17 @@ use flate2::read::{GzDecoder, ZlibDecoder};
 use lz4_java_wrc::Lz4BlockInput;
 
 use crate::directory_entry::DirectoryEntry;
-use crate::method_recovery::MethodRecovery;
-use crate::placed_record::PlacedRecord;
+use crate::record_method::MethodRecovery;
 use crate::record_method::RecordMethod;
 use crate::record_read::RecordRead;
 use crate::region_error::{RegionError, RegionErrorKind};
+use crate::region_layout::BySector;
+use crate::region_layout::PlacedRecord;
+use crate::region_layout::Record;
 use crate::region_layout::{
     CHUNK_HEADER_BYTES, EXTERNAL_STREAM_FLAG, HEADER_BYTES, HEADER_SECTORS, SECTOR_BYTES,
 };
-use crate::sector_record::Record;
+use mcrs_minecraft_numeric::SortedVec;
 use mcrs_voxel::ColumnPos;
 use mcrs_voxel::RegionPos;
 
@@ -36,7 +38,7 @@ pub struct RegionFile {
     pub(crate) bytes: Vec<u8>,
     pub(crate) len: u64,
     pub(crate) handle: Handle,
-    pub(crate) used: Vec<Record>,
+    pub(crate) used: SortedVec<Record, BySector>,
     pub(crate) damaged: Vec<usize>,
     pub(crate) placed: Vec<PlacedRecord>,
     pub(crate) failed: Vec<PlacedRecord>,
@@ -84,7 +86,7 @@ impl RegionFile {
             bytes,
             len,
             handle: Handle::Read(file),
-            used: Vec::new(),
+            used: SortedVec::new(),
             damaged: Vec::new(),
             placed: Vec::new(),
             failed: Vec::new(),
@@ -100,7 +102,7 @@ impl RegionFile {
             bytes: vec![0; HEADER_BYTES],
             len: HEADER_BYTES as u64,
             handle: Handle::New,
-            used: Vec::new(),
+            used: SortedVec::new(),
             damaged: Vec::new(),
             placed: Vec::new(),
             failed: Vec::new(),
@@ -221,7 +223,10 @@ impl RegionFile {
             return Err(RegionErrorKind::NoSectors { x, z, sector });
         }
         let end = sector + count;
-        let sectors = usize::try_from(self.len.div_ceil(SECTOR_BYTES as u64)).unwrap_or(usize::MAX);
+        let sector_bytes = SECTOR_BYTES as u64;
+        let file_sectors =
+            self.len / sector_bytes + u64::from(!self.len.is_multiple_of(sector_bytes));
+        let sectors = usize::try_from(file_sectors).unwrap_or(usize::MAX);
         if end as usize > sectors {
             return Err(RegionErrorKind::SectorOutOfBounds {
                 x,

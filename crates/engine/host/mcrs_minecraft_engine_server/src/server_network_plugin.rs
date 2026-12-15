@@ -1,10 +1,11 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 
 use bevy_app::{App, AppExit, Plugin};
+use mcrs_minecraft_engine_connection::InboundRateLimit;
+use mcrs_minecraft_engine_connection::NetworkPlugin;
 use mcrs_minecraft_engine_player_state::ClientInfoPlugin;
 use mcrs_minecraft_nbt::NbtBudget;
-use mcrs_minecraft_network::inbound_rate::InboundRateLimit;
-use mcrs_minecraft_network::{ForwardingSecret, NetworkPlugin, default_favicon};
+use mcrs_minecraft_network_server::{ForwardingSecret, default_favicon};
 
 use mcrs_minecraft_engine_login::configuration::{ConfigurationStatePlugin, KnownPackOffer};
 use mcrs_minecraft_engine_login::login::{
@@ -28,8 +29,6 @@ pub struct ServerNetworkPlugin {
     pub accepts_transfers: bool,
     pub hide_online_players: bool,
     pub enable_status: bool,
-    pub send_buffer_bytes: usize,
-    pub accept_backlog: u32,
     pub rate_limit: InboundRateLimit,
     pub nbt_budget: NbtBudget,
     pub profile: ServerProfile,
@@ -66,8 +65,6 @@ impl Default for ServerNetworkPlugin {
             accepts_transfers: false,
             hide_online_players: false,
             enable_status: true,
-            send_buffer_bytes: NetworkPlugin::default().send_buffer_bytes,
-            accept_backlog: NetworkPlugin::default().accept_backlog,
             rate_limit: InboundRateLimit::default(),
             nbt_budget: NbtBudget::default(),
             profile: ServerProfile::default(),
@@ -99,8 +96,6 @@ impl Plugin for ServerNetworkPlugin {
             accepts_transfers: self.accepts_transfers,
             hide_online_players: self.hide_online_players,
             enable_status: self.enable_status,
-            send_buffer_bytes: self.send_buffer_bytes,
-            accept_backlog: self.accept_backlog,
             rate_limit: self.rate_limit,
             nbt_budget: self.nbt_budget,
             per_ip_accept_limit: self.forwarding.is_none(),

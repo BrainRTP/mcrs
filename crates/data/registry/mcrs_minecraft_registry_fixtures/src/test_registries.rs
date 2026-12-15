@@ -11,17 +11,17 @@ use mcrs_minecraft_registries::{
     Diagnostics, Namer, Origin, Registries, RegistriesBuilder, Resolve,
 };
 use mcrs_minecraft_registry_load::{
-    Loaded, RegistryAdditions, RegistryLoadError, load, load_packs,
+    ErrorChain, RegistryAdditions, RegistryLoadError, load, load_stacked,
 };
 use mcrs_minecraft_registry_receive::{Received, receive};
 use mcrs_minecraft_resource::{Registered, RegistryValue, ResourceLocationBuf, TagKeyBuf};
-use mcrs_minecraft_resource_id::Id;
+use mcrs_minecraft_resource_id::{Id, ResolveError};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use mcrs_minecraft_game_registries::packs::{DATAPACK_REPORT, REGISTRY_REPORT, Reports};
+use mcrs_minecraft_game_registries::registries::Reports;
 use mcrs_minecraft_game_registries::registries::declarations;
 
 pub fn load_registries(
@@ -32,28 +32,13 @@ pub fn load_registries(
     Ok((loaded.registries, loaded.diagnostics))
 }
 
-pub fn load_stacked(
-    source: &dyn PackSource,
-    mut additions: RegistryAdditions,
-) -> Result<Loaded, RegistryLoadError> {
-    let reports = Reports {
-        datapack: &source.read(DATAPACK_REPORT)?,
-        registries: &source.read(REGISTRY_REPORT)?,
-    };
-    let extra = std::mem::take(&mut additions.declarations);
-    let declarations = declarations(reports, extra)
-        .map_err(|error| RegistryLoadError::Declarations(error.to_string()))?;
-    let builder = RegistriesBuilder::new(declarations).map_err(RegistryLoadError::Load)?;
-    load_packs(source, builder, additions)
-}
-
 pub fn load_received(
     reports: Reports<'_>,
     received: &Received,
     vanilla: Option<&dyn PackSource>,
 ) -> Result<(Registries, Diagnostics), RegistryLoadError> {
-    let declarations = declarations(reports, Vec::new())
-        .map_err(|error| RegistryLoadError::Declarations(error.to_string()))?;
+    let declarations =
+        declarations(reports, Vec::new()).map_err(RegistryLoadError::Declarations)?;
     let builder = RegistriesBuilder::new(declarations).map_err(RegistryLoadError::Load)?;
     let read = vanilla.map(|source| move |path: &str| read_vanilla(source, path));
     receive(builder, received, read).map_err(RegistryLoadError::Load)
@@ -108,7 +93,7 @@ pub fn test_registries_with(add: fn(&mut RegistryAdditions)) -> Registries {
 
 fn loaded(additions: RegistryAdditions) -> Registries {
     load_registries(&test_packs(), additions).map_or_else(
-        |error| panic!("the registries are unusable:\n{error}"),
+        |error| panic!("the registries are unusable:\n{}", ErrorChain(&error)),
         |(registries, _)| registries,
     )
 }
@@ -123,16 +108,20 @@ pub fn test_network() -> &'static mcrs_minecraft_registries::NetworkSnapshot {
     &TEST_NETWORK
 }
 
-pub fn sent_by(registries: &Registries, known: bool) -> Received {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientPacks {
+    Known,
+    Unknown,
+}
+
+pub fn sent_by(registries: &Registries, packs: ClientPacks) -> Received {
     use mcrs_minecraft_protocol::Decode;
-    use mcrs_minecraft_protocol::packets::configuration::{
-        ClientboundRegistryData, ClientboundUpdateTags,
-    };
+    use mcrs_minecraft_protocol::configuration::{ClientboundRegistryData, ClientboundUpdateTags};
 
     let network = mcrs_minecraft_registries::NetworkSnapshot::new(registries)
         .unwrap_or_else(|error| panic!("the registries cannot be sent:\n{error}"));
     let registries = network
-        .registry_data(known)
+        .registry_data(packs == ClientPacks::Known)
         .map(|body| {
             let packet = ClientboundRegistryData::decode(&mut &body[..])
                 .expect("the load encodes registry data it can read");
@@ -187,12 +176,36 @@ pub fn assets() -> PathBuf {
     workspace_root().join("assets")
 }
 
-pub fn read_named<T: Resolve>(set: &Registries, json: &str) -> Result<T, String>
+#[derive(Debug)]
+pub enum ReadNamedError {
+    Parse(serde_json::Error),
+    Resolve(ResolveError),
+}
+
+impl std::fmt::Display for ReadNamedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Parse(error) => error.fmt(f),
+            Self::Resolve(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ReadNamedError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Parse(error) => Some(error),
+            Self::Resolve(error) => Some(error),
+        }
+    }
+}
+
+pub fn read_named<T: Resolve>(set: &Registries, json: &str) -> Result<T, ReadNamedError>
 where
     T::Named: DeserializeOwned,
 {
-    let named = serde_json::from_str::<T::Named>(json).map_err(|e| e.to_string())?;
-    T::resolve(named, set).map_err(|e| e.to_string())
+    let named = serde_json::from_str::<T::Named>(json).map_err(ReadNamedError::Parse)?;
+    T::resolve(named, set).map_err(ReadNamedError::Resolve)
 }
 
 #[derive(Deserialize)]
@@ -212,11 +225,17 @@ pub fn datapack_report() -> DatapackReport {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-pub fn declared_registries(stable: bool) -> BTreeSet<String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stability {
+    Stable,
+    Unstable,
+}
+
+pub fn declared_registries(stability: Stability) -> BTreeSet<String> {
     datapack_report()
         .registries
         .into_iter()
-        .filter(|(_, flags)| flags.elements && flags.stable == stable)
+        .filter(|(_, flags)| flags.elements && flags.stable == (stability == Stability::Stable))
         .map(|(registry, _)| registry)
         .collect()
 }
@@ -228,8 +247,8 @@ pub fn every_registry() -> BTreeSet<String> {
         serde_json::from_str(&text).expect("the registry report parses");
     report
         .into_keys()
-        .chain(declared_registries(false))
-        .chain(declared_registries(true))
+        .chain(declared_registries(Stability::Unstable))
+        .chain(declared_registries(Stability::Stable))
         .collect()
 }
 

@@ -1,9 +1,6 @@
 use crate::asset_reader_packs::AssetReaderPacks;
 use crate::item_definitions::load_items;
 use crate::known_packs::KnownPacks;
-use crate::load_registries::load_registries;
-use crate::loading_state::{check_registry_assets_ready, start_loading_data_pack};
-use crate::log_diagnostics::log_diagnostics;
 use crate::registry_snapshot::{install_item_table, install_registries};
 use crate::world_clock_plugin::WorldClockPlugin;
 use bevy_app::{App, AppExit, Plugin, PostStartup, Update};
@@ -12,8 +9,9 @@ use bevy_ecs::prelude::*;
 use bevy_state::prelude::*;
 use mcrs_minecraft_assets::packs::PACK_FILES;
 use mcrs_minecraft_assets::{AppState, LoadedRegistryAssets};
-use mcrs_minecraft_registries::NetworkSnapshot;
-use mcrs_minecraft_registry_load::Loaded;
+use mcrs_minecraft_datapack::Level;
+use mcrs_minecraft_registries::{Diagnostics, NetworkSnapshot};
+use mcrs_minecraft_registry_load::{ErrorChain, Loaded, load_stacked};
 
 #[derive(Resource)]
 pub struct SyncedRegistries(pub NetworkSnapshot);
@@ -53,15 +51,17 @@ fn install(world: &mut World) -> Result<(), String> {
     let path = std::path::Path::new("minecraft/version.json");
     bevy_tasks::block_on(mcrs_minecraft_assets::asset::read_whole(pack_files, path))
         .map_err(|error| error.to_string())
-        .and_then(|bytes| mcrs_minecraft_core::check_corpus_version(&bytes))
+        .and_then(|bytes| {
+            mcrs_minecraft_core::check_corpus_version(&bytes).map_err(|error| error.to_string())
+        })
         .map_err(|error| format!("{}: {error}", path.display()))?;
 
     let additions = world
         .remove_resource::<mcrs_minecraft_registry_load::RegistryAdditions>()
         .unwrap_or_default();
     let started = bevy_platform::time::Instant::now();
-    let loaded = load_registries(&AssetReaderPacks(pack_files), additions)
-        .map_err(|error| error.to_string())?;
+    let loaded = load_stacked(&AssetReaderPacks(pack_files), additions)
+        .map_err(|error| ErrorChain(&error).to_string())?;
     let Loaded {
         registries,
         diagnostics,
@@ -112,4 +112,29 @@ fn install(world: &mut World) -> Result<(), String> {
 pub fn transition_to_playing(mut next: ResMut<NextState<AppState>>) {
     next.set(AppState::Playing);
     tracing::info!("entering Playing state");
+}
+
+pub(crate) fn start_loading_data_pack(mut next: ResMut<NextState<AppState>>) {
+    next.set(AppState::LoadingDataPack);
+}
+
+pub(crate) fn check_registry_assets_ready(
+    registry_assets: Res<LoadedRegistryAssets>,
+    asset_server: Res<AssetServer>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if registry_assets.all_handles_settled(&asset_server) {
+        tracing::info!("all registry assets settled — entering WorldgenFreeze");
+        next.set(AppState::WorldgenFreeze);
+    }
+}
+
+fn log_diagnostics(diagnostics: &Diagnostics) {
+    for diagnostic in diagnostics.iter() {
+        match diagnostic.level() {
+            Level::Info => tracing::info!("{diagnostic}"),
+            Level::Warning => tracing::warn!("{diagnostic}"),
+            Level::Error => tracing::error!("{diagnostic}"),
+        }
+    }
 }

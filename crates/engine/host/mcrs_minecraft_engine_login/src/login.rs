@@ -8,12 +8,13 @@ use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::schedule::common_conditions::any_with_component;
 use bevy_ecs::schedule::common_conditions::resource_exists;
 use bevy_ecs::system::{Commands, Res, ResMut, SystemParam};
-use mcrs_minecraft_network::connect::TokenBucket;
-use mcrs_minecraft_network::event::Received;
-use mcrs_minecraft_network::{
-    ConnectionState, ForwardingRefusal, ForwardingSecret, ServerSideConnection, forwarding_query,
+use mcrs_minecraft_engine_connection::ServerSideConnection;
+use mcrs_minecraft_engine_packet_events::Received;
+use mcrs_minecraft_network_server::{
+    ForwardingRefusal, ForwardingSecret, TokenBucket, forwarding_query,
 };
-use mcrs_minecraft_protocol::packets::login::serverbound::{
+use mcrs_minecraft_protocol::ConnectionState;
+use mcrs_minecraft_protocol::login::{
     ServerboundCustomQueryAnswer, ServerboundHello, ServerboundLoginAcknowledged,
 };
 use mcrs_minecraft_protocol::{CompressionThreshold, WritePacket, uuid};
@@ -33,9 +34,7 @@ use crate::online_login::{
     complete_has_joined_call, complete_key_exchange, finish_has_joined_calls, finish_key_tasks,
     handle_key_packet, handle_key_packet_26_3, handle_options_applied, refuse_login,
 };
-use crate::session_state::{
-    LoginState, SessionsById, client_protocol, disconnect, duplicate_login_reason,
-};
+use crate::session_state::{LoginState, SessionsById, client_protocol, duplicate_login_reason};
 pub use crate::singleplayer_profile::SingleplayerProfile;
 use crate::singleplayer_profile::hello_profile;
 
@@ -115,7 +114,7 @@ impl bevy_app::Plugin for LoginPlugin {
                 finish_awaiting_logins,
             )
                 .chain()
-                .after(mcrs_minecraft_network::event::run_event_loop)
+                .after(mcrs_minecraft_engine_connection::run_event_loop)
                 .before(crate::configuration::request_initial_player_spawn)
                 .before(crate::shutdown::shutdown_system)
                 .run_if(any_with_component::<LoginStarted>),
@@ -309,8 +308,7 @@ impl Admission<'_, '_> {
         let Ok((mut con, &state, &login, _)) = self.session_connections.get_mut(connection) else {
             return;
         };
-        disconnect(
-            &mut con,
+        con.kick(
             client_protocol(state, Some(&login)),
             ForwardingRefusal::UnexpectedAnswer.reason(),
         );
@@ -376,7 +374,7 @@ impl Admission<'_, '_> {
             must_wait = true;
             if let Some((other_connection, mut other, state)) = other {
                 tracing::info!(name = %profile.username, "a new login under the same id ends the session");
-                disconnect(&mut other, state, duplicate_login_reason());
+                other.kick(state, duplicate_login_reason());
                 self.commands
                     .entity(other_connection)
                     .remove::<ServerSideConnection>();
@@ -503,7 +501,7 @@ fn end_slow_logins(
             continue;
         }
         tracing::info!(name = ?profile.map(|profile| &profile.username), "login timed out");
-        disconnect(&mut con, client_protocol(state, login), slow_login_reason());
+        con.kick(client_protocol(state, login), slow_login_reason());
         commands.entity(connection).remove::<ServerSideConnection>();
         let (Some(LoginState::AwaitingDeparture), Some(profile)) = (login, profile) else {
             continue;
@@ -557,7 +555,7 @@ pub(crate) fn handle_login_acknowledged(
         return;
     }
     if login != Some(&LoginState::Accepted) {
-        disconnect(&mut con, state, premature_acknowledgement_reason());
+        con.kick(state, premature_acknowledgement_reason());
         commands
             .entity(event.entity)
             .remove::<ServerSideConnection>();

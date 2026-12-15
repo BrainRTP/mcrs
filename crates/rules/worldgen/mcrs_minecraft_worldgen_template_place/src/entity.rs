@@ -161,8 +161,8 @@ impl Equipment {
 impl GeneratedEntity {
     pub fn column(&self) -> ColumnPos {
         ColumnPos::new(
-            (self.pos[0].floor() as i32).div_euclid(16),
-            (self.pos[2].floor() as i32).div_euclid(16),
+            (self.pos[0].floor() as i32) >> 4,
+            (self.pos[2].floor() as i32) >> 4,
         )
     }
 
@@ -555,13 +555,12 @@ pub fn drowned(
 mod tests {
     use super::*;
     use fixedbitset::FixedBitSet;
+    use mcrs_minecraft_entity::spawn_condition::{SpawnCondition, SpawnSelector};
     use mcrs_minecraft_nbt_serde::to_nbt_compound;
     use mcrs_minecraft_registries::{KeySet, Named};
     use mcrs_minecraft_resource::TagKeyBuf;
     use mcrs_minecraft_resource::rl;
-    use mcrs_minecraft_worldgen_structure::spawn_condition::{
-        IdSet, SpawnCondition, SpawnSelector, VariantTable,
-    };
+    use mcrs_minecraft_worldgen_structure::spawn_condition::{IdSet, VariantTable};
     use std::sync::Arc;
 
     const AT: BlockPos = BlockPos::new(10, 64, -20);

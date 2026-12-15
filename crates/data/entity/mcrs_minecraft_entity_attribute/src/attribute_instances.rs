@@ -1,6 +1,9 @@
 use core::mem;
 
+use crate::attribute_error::AttributeError;
 use crate::attribute_set::AttributeSet;
+#[cfg(feature = "wire")]
+use crate::attribute_set::has_modifier;
 #[cfg(feature = "wire")]
 use crate::attribute_snapshot::AttributeSnapshot;
 use crate::instance_change::InstanceChange;
@@ -58,12 +61,16 @@ impl AttributeInstances {
         self.set.base(self.bases, attribute)
     }
 
-    pub fn apply(&mut self, attribute: Attribute, edit: &InstanceEdit) -> InstanceChange {
-        let change = edit.apply(&mut self.set, self.bases, attribute);
+    pub fn apply(
+        &mut self,
+        attribute: Attribute,
+        edit: &InstanceEdit,
+    ) -> Result<InstanceChange, AttributeError> {
+        let change = edit.apply(&mut self.set, self.bases, attribute)?;
         if change == InstanceChange::Changed {
             self.dirty = self.dirty.with(attribute);
         }
-        change
+        Ok(change)
     }
 
     pub fn clear_modifiers(&mut self) -> InstanceChange {
@@ -107,13 +114,17 @@ impl AttributeInstances {
         if holds(base, modifiers, snapshot) {
             return Ok(InstanceChange::Unchanged);
         }
-        let _in_set = self.set.set_base(self.bases, attribute, snapshot.base);
-        let _in_set = self.set.clear_modifiers(self.bases, attribute);
-        for modifier in &snapshot.modifiers {
-            let _ignored_duplicate =
-                self.set
-                    .add_modifier(self.bases, attribute, InstanceModifier::transient(modifier));
-        }
+        self.set.edit_of_type(attribute, type_base, |instance| {
+            instance.base = snapshot.base;
+            instance.modifiers.clear();
+            for modifier in &snapshot.modifiers {
+                if !has_modifier(instance, modifier.id) {
+                    instance
+                        .modifiers
+                        .push(InstanceModifier::transient(modifier));
+                }
+            }
+        });
         self.dirty = self.dirty.with(attribute);
         Ok(InstanceChange::Changed)
     }

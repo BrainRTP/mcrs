@@ -11,6 +11,7 @@ doctest = false
 workspace = true
 
 [dependencies]
+mcrs_minecraft_client_connection.workspace = true
 mcrs_minecraft_client_session.workspace = true
 mcrs_minecraft_client_column_cache.workspace = true
 mcrs_minecraft_client_player.workspace = true
@@ -30,8 +31,9 @@ mcrs_minecraft_engine_entity_visual.workspace = true
 mcrs_minecraft_entity_visual = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_game_mode = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_inventory_input.workspace = true
+mcrs_minecraft_collision_world.workspace = true
 mcrs_minecraft_item = { workspace = true, features = ["bevy"] }
-mcrs_minecraft_network = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_engine_packet_events.workspace = true
 mcrs_minecraft_collision_shape.workspace = true
 mcrs_minecraft_protocol.workspace = true
 mcrs_minecraft_registries = { workspace = true, features = ["bevy"] }

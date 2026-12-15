@@ -1,18 +1,18 @@
 use crate::condition::{
-    BiomeMaskId, CompiledCondition, CondId, Condition, NoiseId, RandomId, Scope,
+    BiomeMaskId, CompiledCondition, CondId, Condition, NoiseDims, NoiseId, RandomId, Scope,
 };
 use crate::noise_band::{NoiseBand, NoiseBands};
 use crate::op::{Op, VeinId};
-use crate::proto::{
-    CaveSurface, MaterialCondition, MaterialConditionHolder, MaterialRule, MaterialRuleHolder,
-};
+use crate::proto::{MaterialCondition, MaterialConditionHolder, MaterialRule, MaterialRuleHolder};
 use crate::vein_grid::VeinGrid;
 use glam::IVec3;
 use mcrs_minecraft_block_predicate::block_state::BlockState;
 use mcrs_minecraft_chunk::VoxelId;
+use mcrs_minecraft_core::CaveSurface;
 use mcrs_minecraft_noise::proto::{NoiseHolder, NoiseParam};
 use mcrs_minecraft_noise::registry_keys;
 use mcrs_minecraft_noise::stack::{NoiseStack, Octave};
+use mcrs_minecraft_numeric::Divisor;
 use mcrs_minecraft_random::{PositionalRandom, Random, RandomSource};
 use mcrs_minecraft_registries::KeySet;
 use mcrs_minecraft_resource::{ResourceKey, ResourceLocationBuf, rl};
@@ -27,8 +27,10 @@ use mcrs_minecraft_worldgen_density_router::RouterBuild;
 use mcrs_minecraft_worldgen_density_router::RouterBuilder;
 use mcrs_minecraft_worldgen_density_router::{NoiseRouter, RouterBlocks};
 use std::collections::{BTreeMap, HashMap};
+use std::num::NonZeroU32;
 
 pub const CLAY_BAND_COUNT: usize = 192;
+const CLAY_BANDS: Divisor<NonZeroU32> = Divisor::positive(CLAY_BAND_COUNT as i32).unwrap();
 
 pub const SURFACE_NOISE_NAMES: [ResourceKey<'static, registry_keys::NoiseParam>; 9] = [
     mcrs_minecraft_noise::noise_keys::SURFACE,
@@ -114,12 +116,13 @@ pub struct MaterialProgram {
     randoms: Box<[PositionalRandom]>,
     noise_random: PositionalRandom,
     clay_bands: [VoxelId; CLAY_BAND_COUNT],
-    surface_noises: [(NoiseId, SamplerId); 9],
+    surface_noises: [InternedNoise; 9],
     vein_bounds: Box<[CellBounds]>,
     vein_grids: Box<[Option<VeinGrid>]>,
+    vein_column: VeinGrid,
     noise_bands: NoiseBands,
     #[cfg(test)]
-    noise_ids: HashMap<(ResourceLocationBuf, bool), NoiseId>,
+    noise_ids: HashMap<(ResourceLocationBuf, NoiseDims), NoiseId>,
     #[cfg(test)]
     random_ids: HashMap<ResourceLocationBuf, RandomId>,
 }
@@ -212,6 +215,11 @@ impl MaterialProgram {
         self.vein_grids.get(vein).copied().flatten()
     }
 
+    #[inline]
+    pub(crate) fn vein_column(&self) -> VeinGrid {
+        self.vein_column
+    }
+
     pub fn noise<'p>(
         &self,
         router: &'p NoiseRouter,
@@ -225,8 +233,8 @@ impl MaterialProgram {
     }
 
     #[cfg(test)]
-    pub(crate) fn noise_id(&self, name: &ResourceLocationBuf, is_3d: bool) -> Option<NoiseId> {
-        self.noise_ids.get(&(name.clone(), is_3d)).copied()
+    pub(crate) fn noise_id(&self, name: &ResourceLocationBuf, dims: NoiseDims) -> Option<NoiseId> {
+        self.noise_ids.get(&(name.clone(), dims)).copied()
     }
 
     #[cfg(test)]
@@ -235,7 +243,7 @@ impl MaterialProgram {
     }
 
     pub fn surface_noise(&self, noise: SurfaceNoise) -> NoiseId {
-        self.surface(noise).0
+        self.surface(noise).noise
     }
 
     pub fn surface_noise_sampler<'p>(
@@ -243,10 +251,10 @@ impl MaterialProgram {
         router: &'p NoiseRouter,
         noise: SurfaceNoise,
     ) -> Option<&'p NoiseStack<Octave>> {
-        router.sampler(self.surface(noise).1)
+        router.sampler(self.surface(noise).sampler)
     }
 
-    fn surface(&self, noise: SurfaceNoise) -> &(NoiseId, SamplerId) {
+    fn surface(&self, noise: SurfaceNoise) -> &InternedNoise {
         let [
             surface,
             surface_secondary,
@@ -278,7 +286,7 @@ impl MaterialProgram {
     #[inline]
     pub fn clay_band(&self, height: i32) -> Option<VoxelId> {
         self.clay_bands
-            .get(height.rem_euclid(CLAY_BAND_COUNT as i32) as usize)
+            .get(CLAY_BANDS.floor_mod(height) as usize)
             .copied()
     }
 
@@ -291,6 +299,12 @@ impl MaterialProgram {
     pub fn noise_random_at(&self, pos: IVec3) -> RandomSource {
         self.noise_random.at(pos)
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct InternedNoise {
+    noise: NoiseId,
+    sampler: SamplerId,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -392,7 +406,7 @@ where
     conditions: Vec<CompiledCondition>,
     interned: HashMap<Condition, CondId>,
     noises: Vec<SamplerId>,
-    noise_ids: HashMap<(ResourceLocationBuf, bool), NoiseId>,
+    noise_ids: HashMap<(ResourceLocationBuf, NoiseDims), NoiseId>,
     biome_sets: Vec<BiomeMask>,
     biome_set_ids: HashMap<BiomeMask, BiomeMaskId>,
     randoms: Vec<PositionalRandom>,
@@ -541,15 +555,21 @@ where
                 min_threshold,
                 max_threshold,
                 is_3d,
-            } => (
-                Condition::NoiseThreshold {
-                    noise: self.noise(noise, *is_3d)?.0,
-                    min: *min_threshold,
-                    max: *max_threshold,
-                    is_3d: *is_3d,
-                },
-                if *is_3d { Scope::Y } else { Scope::Xz },
-            ),
+            } => {
+                let dims = NoiseDims::of_flag(*is_3d);
+                (
+                    Condition::NoiseThreshold {
+                        noise: self.noise(noise, dims)?.noise,
+                        min: *min_threshold,
+                        max: *max_threshold,
+                        dims,
+                    },
+                    match dims {
+                        NoiseDims::Volumetric => Scope::Y,
+                        NoiseDims::Planar => Scope::Xz,
+                    },
+                )
+            }
             MaterialCondition::VerticalGradient {
                 random_name,
                 true_at_and_below,
@@ -635,20 +655,20 @@ where
     fn noise(
         &mut self,
         id: &ResourceLocationBuf,
-        is_3d: bool,
-    ) -> Result<(NoiseId, SamplerId), CompileError> {
-        if let Some(&noise) = self.noise_ids.get(&(id.clone(), is_3d))
+        dims: NoiseDims,
+    ) -> Result<InternedNoise, CompileError> {
+        if let Some(&noise) = self.noise_ids.get(&(id.clone(), dims))
             && let Some(&sampler) = self.noises.get(noise as usize)
         {
-            return Ok((noise, sampler));
+            return Ok(InternedNoise { noise, sampler });
         }
         let sampler = self
             .router
             .noise_sampler(&NoiseHolder::Reference(id.clone()))?;
         let noise = self.noises.len() as NoiseId;
         self.noises.push(sampler);
-        self.noise_ids.insert((id.clone(), is_3d), noise);
-        Ok((noise, sampler))
+        self.noise_ids.insert((id.clone(), dims), noise);
+        Ok(InternedNoise { noise, sampler })
     }
 
     fn random(&mut self, name: &ResourceLocationBuf) -> RandomId {
@@ -709,15 +729,15 @@ where
             iceberg_surface,
         ] = SURFACE_NOISE_NAMES.map(|name| name.location().to_buf());
         let surface_noises = [
-            self.noise(&surface, false)?,
-            self.noise(&surface_secondary, false)?,
-            self.noise(&clay_bands_offset, false)?,
-            self.noise(&badlands_pillar, false)?,
-            self.noise(&badlands_pillar_roof, false)?,
-            self.noise(&badlands_surface, false)?,
-            self.noise(&iceberg_pillar, false)?,
-            self.noise(&iceberg_pillar_roof, false)?,
-            self.noise(&iceberg_surface, false)?,
+            self.noise(&surface, NoiseDims::Planar)?,
+            self.noise(&surface_secondary, NoiseDims::Planar)?,
+            self.noise(&clay_bands_offset, NoiseDims::Planar)?,
+            self.noise(&badlands_pillar, NoiseDims::Planar)?,
+            self.noise(&badlands_pillar_roof, NoiseDims::Planar)?,
+            self.noise(&badlands_surface, NoiseDims::Planar)?,
+            self.noise(&iceberg_pillar, NoiseDims::Planar)?,
+            self.noise(&iceberg_pillar_roof, NoiseDims::Planar)?,
+            self.noise(&iceberg_surface, NoiseDims::Planar)?,
         ];
         let clay_bands = self.clay_bands()?;
         let noise_random = PositionalRandom::of(&self.router.positional_random());
@@ -736,6 +756,9 @@ where
                     .and_then(|cell| VeinGrid::cells(cell, terrain.router.noise.height))
             })
             .collect();
+        let height = terrain.router.noise.height;
+        let vein_column =
+            VeinGrid::column(height).ok_or(CompileError::UnsupportedHeight(height))?;
         let material = MaterialProgram {
             tape: self.tape.into_boxed_slice(),
             conditions: self.conditions.into_boxed_slice(),
@@ -748,6 +771,7 @@ where
             surface_noises,
             vein_bounds,
             vein_grids,
+            vein_column,
             noise_bands,
             #[cfg(test)]
             noise_ids: self.noise_ids,
@@ -833,6 +857,7 @@ fn make_bands(random: &mut RandomSource, bands: &mut [VoxelId], base_width: i32,
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use mcrs_minecraft_random::RandomAlgorithm;
     pub(crate) const TEST_BLOCKS: RouterBlocks = RouterBlocks {
         default_block: VoxelId(1),
         default_fluid: VoxelId(2),
@@ -998,13 +1023,10 @@ pub(crate) mod tests {
         for condition in &material.conditions {
             let expected = match &condition.kind {
                 Condition::Steep | Condition::Hole => Scope::Xz,
-                Condition::NoiseThreshold { is_3d, .. } => {
-                    if *is_3d {
-                        Scope::Y
-                    } else {
-                        Scope::Xz
-                    }
-                }
+                Condition::NoiseThreshold { dims, .. } => match dims {
+                    NoiseDims::Volumetric => Scope::Y,
+                    NoiseDims::Planar => Scope::Xz,
+                },
                 Condition::StoneDepth { .. }
                 | Condition::Water { .. }
                 | Condition::YAbove { .. }
@@ -1020,14 +1042,24 @@ pub(crate) mod tests {
             );
         }
 
-        let has_3d = material
-            .conditions
-            .iter()
-            .any(|c| matches!(c.kind, Condition::NoiseThreshold { is_3d: true, .. }));
-        let has_2d = material
-            .conditions
-            .iter()
-            .any(|c| matches!(c.kind, Condition::NoiseThreshold { is_3d: false, .. }));
+        let has_3d = material.conditions.iter().any(|c| {
+            matches!(
+                c.kind,
+                Condition::NoiseThreshold {
+                    dims: NoiseDims::Volumetric,
+                    ..
+                }
+            )
+        });
+        let has_2d = material.conditions.iter().any(|c| {
+            matches!(
+                c.kind,
+                Condition::NoiseThreshold {
+                    dims: NoiseDims::Planar,
+                    ..
+                }
+            )
+        });
         assert!(
             has_2d && has_3d,
             "the corpus has both noise_threshold forms"
@@ -1091,7 +1123,7 @@ pub(crate) mod tests {
                 "500010533010050334440133330102265124400010000010100561001000001000656000101014443330056220010065220105644222651022222225000100100105001003331044400010000122201010010000133300200144401000440001",
             ),
         ] {
-            let mut random = RandomSource::new(seed as u64, true);
+            let mut random = RandomSource::new(seed as u64, RandomAlgorithm::Legacy);
             let bands = generate_clay_bands(&mut random, &colours);
             let drawn: String = bands.iter().map(|state| state.0.to_string()).collect();
             assert_eq!(drawn, expected, "seed {seed}");

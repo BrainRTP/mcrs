@@ -1,13 +1,15 @@
+use core::num::NonZeroU32;
+
 use crate::distance::DistanceParams;
 use crate::end_island::EndIslandParams;
 use crate::gradient::GradientParams;
 use crate::noise_node::NoiseFunctionParams;
 use crate::spline::CompiledSpline;
+use mcrs_minecraft_core::Axis;
 use mcrs_minecraft_noise::blended::BlendedNoise;
 use mcrs_minecraft_noise::jmath;
-use mcrs_minecraft_noise::sample_grid::Axis;
 use mcrs_minecraft_noise::strata::{ALL_AXES, AXIS_X, AXIS_Y, AXIS_Z, Axes, NO_AXES, axis_bit};
-use mcrs_minecraft_numeric as numeric;
+use mcrs_minecraft_numeric::{self as numeric, Divisor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnaryOp {
@@ -190,8 +192,8 @@ pub enum Node {
 
     Interpolated {
         input: NodeId,
-        cell_xz: i32,
-        cell_y: i32,
+        cell_xz: Divisor<NonZeroU32>,
+        cell_y: Divisor<NonZeroU32>,
         cell: usize,
     },
     Slice {
@@ -203,7 +205,7 @@ pub enum Node {
         density: NodeId,
         upper_bound: NodeId,
         lower_bound: i32,
-        cell_height: i32,
+        cell_height: Divisor<NonZeroU32>,
         hoisted: Box<[NodeId]>,
     },
 }

@@ -4,9 +4,9 @@ use mcrs_minecraft_chunk::{PalettedContainer, VoxelId};
 use mcrs_minecraft_core::Direction;
 use mcrs_voxel::{BlockStateId, LocalPos};
 
-use crate::SectionBlocks;
 use crate::block::LightRegistry;
 use crate::field::{BlockSnapshot, CellIndex, FieldLayout, LOCAL_BITS, LOCAL_MASK, SectionSource};
+use crate::world::SectionBlocks;
 
 const NO_SECTION: u32 = u32::MAX;
 const PARALLEL_DENSE_LIMIT: usize = 8;
@@ -47,9 +47,9 @@ impl SpreadTable {
                     }
                     PalettedContainer::Heterogeneous(data) => {
                         let mut packed = data
-                            .palette
+                            .entries()
                             .iter()
-                            .map(|block| registry.packed(VoxelId::from(*block)));
+                            .map(|entry| registry.packed(VoxelId::from(entry.value)));
                         let first = packed.next();
                         if let Some(first) = first
                             && packed.all(|other| other == first)
@@ -98,7 +98,7 @@ impl SpreadTable {
         let mut dense = vec![0u8; dense_sources.len() * LocalPos::COUNT];
         let fill = |(out, source): (&mut [u8], &&SectionBlocks)| {
             if let PalettedContainer::Heterogeneous(data) = &source.0 {
-                let cube: &[BlockStateId] = data.cube.as_flattened().as_flattened();
+                let cube: &[BlockStateId] = data.cube().as_flattened().as_flattened();
                 for (cell, block) in out.iter_mut().zip(cube) {
                     *cell = registry.packed(VoxelId::from(*block));
                 }

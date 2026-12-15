@@ -3,21 +3,21 @@ use bevy::asset::io::AssetSourceId;
 use bevy::prelude::*;
 use bytes::Bytes;
 use mcrs_minecraft_block::definition::Blocks;
+use mcrs_minecraft_client_connection::RegistriesReceived;
 use mcrs_minecraft_client_session::{ClientRegistriesPlugin, asset_source};
 use mcrs_minecraft_dimension_environment::dimension_type::DimensionTypeFile;
 use mcrs_minecraft_dimension_environment::environment::DimensionAttributes;
 use mcrs_minecraft_dimension_key::registry_keys::Dimension;
 use mcrs_minecraft_inventory_predict::InventoryPredictPlugin;
-use mcrs_minecraft_network::ConnectionState;
-use mcrs_minecraft_network::client::RegistriesReceived;
 use mcrs_minecraft_network::join::Configuration;
-use mcrs_minecraft_protocol::packets::configuration::clientbound::{
+use mcrs_minecraft_protocol::ConnectionState;
+use mcrs_minecraft_protocol::configuration::Entry;
+use mcrs_minecraft_protocol::configuration::{
     ClientboundRegistryData, ClientboundUpdateTags, RegistryTags, TagGroup,
 };
-use mcrs_minecraft_protocol::registry::Entry;
 use mcrs_minecraft_protocol::{Encode, VarInt};
 use mcrs_minecraft_registries::{CurrentRegistries, Registries};
-use mcrs_minecraft_registry_fixtures::{sent_by, test_packs, test_registries};
+use mcrs_minecraft_registry_fixtures::{ClientPacks, sent_by, test_packs, test_registries};
 use mcrs_minecraft_registry_receive::Received;
 use mcrs_minecraft_resource::{RegistryValue, ResourceKeyBuf, ResourceLocationBuf};
 use mcrs_minecraft_resource_id::Id;
@@ -59,7 +59,7 @@ pub fn boot(extra: impl FnOnce(&mut App)) -> App {
 }
 
 pub fn receive_registries(app: &mut App, connection: Entity, edit: impl FnOnce(&mut Received)) {
-    let mut registries = sent_by(test_registries(), true);
+    let mut registries = sent_by(test_registries(), ClientPacks::Known);
     edit(&mut registries);
     app.world_mut().trigger(RegistriesReceived {
         entity: connection,
@@ -182,7 +182,7 @@ fn a_client_ends_configuration_with_the_registries_the_server_holds() {
         app.world().get::<ConnectionState>(connection),
         Some(&ConnectionState::Game)
     );
-    let received = sent_by(test_registries(), true);
+    let received = sent_by(test_registries(), ClientPacks::Known);
     let sent: Vec<String> = received
         .registries
         .iter()

@@ -26,7 +26,7 @@ use mcrs_minecraft_engine_item::StackCommandsExt;
 use mcrs_minecraft_engine_mob::MobPublish;
 use mcrs_minecraft_engine_mob::PhysicsTables;
 use mcrs_minecraft_engine_physics::EntityMotionPlugin;
-use mcrs_minecraft_engine_section::{SectionIndex, SectionStates};
+use mcrs_minecraft_engine_section::{SectionIndex, SectionStates, Ticking};
 use mcrs_minecraft_engine_slots::Selected;
 use mcrs_minecraft_engine_slots::Slots;
 use mcrs_minecraft_engine_tick::{BirthClock, TickSet};
@@ -59,7 +59,7 @@ pub const PLAYER_ID: EntityId = EntityId(1);
 static TABLE: LazyLock<ItemTable> = LazyLock::new(|| {
     let files = ["air", "stone", "dirt"].iter().zip(0..).map(|(name, id)| {
         format!(
-            r#"{{"minecraft:item":{{"description":{{"identifier":"minecraft:{name}","protocol_id":{id}}},"components":{{"minecraft:max_stack_size":64}}}}}}"#
+            r#"{{"format_version": "1.21.130", "minecraft:item":{{"description":{{"identifier":"minecraft:{name}","protocol_id":{id}}},"components":{{"minecraft:max_stack_size":64}}}}}}"#
         )
     });
     let files: Vec<String> = files.collect();
@@ -120,7 +120,7 @@ pub fn app() -> App {
                     section,
                     ChunkBlocks::new(SectionStates::homogeneous(state)),
                     None,
-                    false,
+                    Ticking::Static,
                 );
             }
         }

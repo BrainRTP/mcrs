@@ -5,8 +5,8 @@ use rustc_hash::FxHashMap as HashMap;
 use std::sync::Arc;
 
 use fixedbitset::FixedBitSet;
-use mcrs_minecraft_block::definition::schema::PropertyValue;
-use mcrs_minecraft_block::definition::schema::{PlacementCondition, PlacementRule};
+use mcrs_minecraft_block::block_schema::PropertyValue;
+use mcrs_minecraft_block::block_schema::{PlacementCondition, PlacementRule};
 use mcrs_minecraft_block::definition::{BlockDefinitions, BlockEntry};
 use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_block_key::block_tag_keys;
@@ -59,7 +59,7 @@ pub fn build_tree_tables(resolver: &Resolver<'_>, world: &WorldStates) -> Compil
         valid_tree_pos: union_masks(&[&air, &replaceable_by_trees]),
         logs: logs.clone(),
         air_or_leaves: union_masks(&[&air, &leaves]),
-        persistent: boolean_mask(blocks, "persistent", true),
+        persistent: persistent_mask(blocks),
         axis: property_table(blocks, "axis", ["x", "y", "z"]),
         waterlogged: property_table(blocks, "waterlogged", ["false", "true"]),
     };
@@ -119,14 +119,34 @@ fn aged_facings<const AGES: usize>(
     })
 }
 
-fn boolean_mask(blocks: &BlockDefinitions, property: &str, wanted: bool) -> StateMask {
+fn persistent_mask(blocks: &BlockDefinitions) -> StateMask {
     let mut mask = empty_mask(blocks);
-    for (state, value) in with_property(blocks, property) {
-        if *value == PropertyValue::Bool(wanted) {
+    for (state, value) in with_property(blocks, "persistent") {
+        if *value == PropertyValue::Bool(true) {
             mask.insert(state.0 as usize);
         }
     }
     Arc::new(mask)
+}
+
+fn property_rows<'a, const N: usize>(
+    blocks: &'a BlockDefinitions,
+    property: &'a str,
+    values: [&'a str; N],
+) -> impl Iterator<Item = (VoxelId, &'a PropertyValue, [VoxelId; N])> + 'a {
+    with_property(blocks, property).filter_map(move |(state, value)| {
+        let id = voxel_state(blocks, state)?;
+        let entry = blocks.owner(id)?;
+        Some((
+            state,
+            value,
+            values.map(|wanted| {
+                entry
+                    .with_text(id, property, wanted)
+                    .map_or(state, |set| VoxelId::from(set.number()))
+            }),
+        ))
+    })
 }
 
 fn property_table<const N: usize>(
@@ -134,28 +154,17 @@ fn property_table<const N: usize>(
     property: &str,
     values: [&str; N],
 ) -> HashMap<u16, [VoxelId; N]> {
-    with_property(blocks, property)
-        .filter_map(|(state, _)| {
-            let id = voxel_state(blocks, state)?;
-            let entry = blocks.owner(id)?;
-            Some((
-                state.0,
-                values.map(|value| {
-                    entry
-                        .with_text(id, property, value)
-                        .map_or(state, |set| VoxelId::from(set.number()))
-                }),
-            ))
-        })
+    property_rows(blocks, property, values)
+        .map(|(state, _, row)| (state.0, row))
         .collect()
 }
 
 fn leaf_distances(blocks: &BlockDefinitions, resolver: &Resolver<'_>) -> Compiled<LeafDistances> {
     let mut table = LeafDistances::default();
-    let by_distance = property_table(blocks, "distance", ["1", "2", "3", "4", "5", "6", "7"]);
-    for (state, value) in with_property(blocks, "distance") {
+    let distances = ["1", "2", "3", "4", "5", "6", "7"];
+    for (state, value, row) in property_rows(blocks, "distance", distances) {
         if let PropertyValue::Int(distance) = value {
-            table.insert(state, *distance as u8, by_distance[&state.0]);
+            table.insert(state, *distance as u8, row);
         }
     }
     for state in resolver

@@ -1,6 +1,9 @@
 use std::fmt::Write as _;
 
 use mcrs_minecraft_nbt::nbt_tag::NbtTag;
+use mcrs_minecraft_wire::Hex;
+
+use crate::read_error::AttributeReadError;
 
 #[must_use]
 pub const fn channel(byte: u32) -> f32 {
@@ -66,7 +69,7 @@ pub(crate) fn float(tag: &NbtTag) -> Option<f32> {
 
 fn packed(text: &str, digits: usize) -> Option<u32> {
     let hex = text.strip_prefix('#').filter(|hex| hex.len() == digits)?;
-    u32::from_str_radix(hex, 16).ok()
+    Hex::parse_u32(hex)
 }
 
 fn channels<const N: usize>(tag: &NbtTag) -> Option<[f32; N]> {
@@ -83,20 +86,24 @@ fn channels<const N: usize>(tag: &NbtTag) -> Option<[f32; N]> {
     Some(out)
 }
 
-pub(crate) fn read_rgb(tag: &NbtTag) -> Result<[f32; 3], String> {
+pub(crate) fn read_rgb(tag: &NbtTag) -> Result<[f32; 3], AttributeReadError> {
     let read = match tag {
         NbtTag::String(text) => packed(text, 6).map(rgb),
         NbtTag::List(_) => channels::<3>(tag),
         other => integer(other).map(|value| rgb(value as u32)),
     };
-    read.ok_or_else(|| "expected `#rrggbb`, an int or three floats".to_owned())
+    read.ok_or(AttributeReadError::Expected(
+        "`#rrggbb`, an int or three floats",
+    ))
 }
 
-pub(crate) fn read_argb(tag: &NbtTag) -> Result<[f32; 4], String> {
+pub(crate) fn read_argb(tag: &NbtTag) -> Result<[f32; 4], AttributeReadError> {
     let read = match tag {
         NbtTag::String(text) => packed(text, 8).map(argb),
         NbtTag::List(_) => channels::<4>(tag),
         other => integer(other).map(|value| argb(value as u32)),
     };
-    read.ok_or_else(|| "expected `#aarrggbb`, an int or four floats".to_owned())
+    read.ok_or(AttributeReadError::Expected(
+        "`#aarrggbb`, an int or four floats",
+    ))
 }

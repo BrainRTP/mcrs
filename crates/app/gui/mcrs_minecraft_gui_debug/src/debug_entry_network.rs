@@ -1,10 +1,11 @@
 use crate::chunk_map::JoinedTraces;
 use bevy::prelude::*;
 use mcrs_minecraft_client_column_cache::ColumnStore;
+use mcrs_minecraft_client_connection::ClientConnection;
 use mcrs_minecraft_client_session::{ChunkCacheRadius, CurrentDimension};
 use mcrs_minecraft_engine_column_lifecycle::{ColumnSample, ColumnStage};
-use mcrs_minecraft_network::ConnectionState;
-use mcrs_minecraft_network::client::{ClientConnection, ServerProfile};
+use mcrs_minecraft_network::join::ServerProfile;
+use mcrs_minecraft_protocol::ConnectionState;
 
 use crate::debug_displayer::DebugScreenDisplayer;
 
@@ -59,11 +60,10 @@ fn hop_medians(
                 .map(|hop| hop.as_secs_f32() * 1000.0),
         );
         meshed = hops.len();
-        if hops.is_empty() {
+        hops.sort_unstable_by(f32::total_cmp);
+        let Some(median) = hops.get(hops.len() / 2) else {
             continue;
-        }
-        let at = hops.len() / 2;
-        let median = *hops.select_nth_unstable_by(at, f32::total_cmp).1;
+        };
         line.push_str(&format!(" {} {median:.0}", stage.label()));
     }
     line.push_str(&format!(" over {meshed}"));

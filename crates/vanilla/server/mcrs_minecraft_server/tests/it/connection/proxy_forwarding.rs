@@ -5,21 +5,24 @@ use bevy_ecs::message::MessageWriter;
 use bevy_ecs::query::Changed;
 use bevy_ecs::system::Query;
 use mcrs_minecraft_core::VERSION;
-use mcrs_minecraft_engine_server::{BoundAddress, ForwardingSecret, run_server_loop};
+use mcrs_minecraft_engine_connection::ServerSideConnection;
+use mcrs_minecraft_engine_server::{BoundAddress, run_server_loop};
 use mcrs_minecraft_engine_shared::GameProfile;
-use mcrs_minecraft_network::join::{Configuration, client_information};
+use mcrs_minecraft_network::join::{Configuration, VanillaPack, client_information};
 use mcrs_minecraft_network::packet_io::PacketIo;
-use mcrs_minecraft_network::{ConnectionState, FORWARDING_CHANNEL, ServerSideConnection};
-use mcrs_minecraft_protocol::handshake::Intent;
-use mcrs_minecraft_protocol::packets::configuration::serverbound::{
+use mcrs_minecraft_network_server::FORWARDING_CHANNEL;
+use mcrs_minecraft_network_server::ForwardingSecret;
+use mcrs_minecraft_profile::Property;
+use mcrs_minecraft_protocol::ConnectionState;
+use mcrs_minecraft_protocol::configuration::{
     ServerboundClientInformation, ServerboundFinishConfiguration,
 };
-use mcrs_minecraft_protocol::packets::intent::serverbound::ServerboundHandshake;
-use mcrs_minecraft_protocol::packets::login::clientbound::{ClientboundLoginFinished, CustomQuery};
-use mcrs_minecraft_protocol::packets::login::serverbound::{
+use mcrs_minecraft_protocol::handshake::Intent;
+use mcrs_minecraft_protocol::handshake::ServerboundHandshake;
+use mcrs_minecraft_protocol::login::{ClientboundLoginFinished, CustomQuery};
+use mcrs_minecraft_protocol::login::{
     ServerboundCustomQueryAnswer, ServerboundHello, ServerboundLoginAcknowledged,
 };
-use mcrs_minecraft_protocol::profile::Property;
 use mcrs_minecraft_protocol::uuid::{Uuid, uuid};
 use mcrs_minecraft_protocol::{Bounded, Decode, Packet, RawBytes, VarInt};
 use mcrs_minecraft_server::MinecraftServerPlugins;
@@ -177,7 +180,9 @@ async fn fakeproxy(
     let mut configuration = Configuration::default();
     loop {
         let (id, body) = io.recv_frame().await.unwrap();
-        let finished = configuration.read(id, &body, false, &mut io).unwrap();
+        let finished = configuration
+            .read(id, &body, VanillaPack::Absent, &mut io)
+            .unwrap();
         io.flush().await.unwrap();
         if finished.is_some() {
             break;

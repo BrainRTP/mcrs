@@ -56,7 +56,7 @@ pub const DIRT: Kind = Kind(2);
 pub(crate) static TABLE: LazyLock<ItemTable> = LazyLock::new(|| {
     let files = ["air", "stone", "dirt"].iter().zip(0..).map(|(name, id)| {
         format!(
-            r#"{{"minecraft:item":{{"description":{{"identifier":"minecraft:{name}","protocol_id":{id}}},"components":{{"minecraft:max_stack_size":64}}}}}}"#
+            r#"{{"format_version": "1.21.130", "minecraft:item":{{"description":{{"identifier":"minecraft:{name}","protocol_id":{id}}},"components":{{"minecraft:max_stack_size":64}}}}}}"#
         )
     });
     let files: Vec<String> = files.collect();
@@ -90,6 +90,10 @@ pub fn saved(name: &str, count: i32) -> NbtCompound {
     saved.put("id", NbtTag::String(format!("minecraft:{name}")));
     saved.put("count", NbtTag::Int(count));
     saved
+}
+
+pub fn stack(kind: Kind, count: u8) -> ItemStack {
+    ItemStack::new(kind, Count::new(count).expect("a count above 0"))
 }
 
 pub fn slotted(slot: i8, name: &str, count: i32) -> NbtCompound {

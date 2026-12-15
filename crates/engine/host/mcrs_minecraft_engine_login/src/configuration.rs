@@ -1,7 +1,5 @@
 use crate::join_sources::JoinSources;
-use crate::session_state::{
-    AwaitingConfigurationAck, SessionsById, disconnect, duplicate_login_reason,
-};
+use crate::session_state::{AwaitingConfigurationAck, SessionsById, duplicate_login_reason};
 use bevy_app::{App, Plugin, Update};
 use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::component::Component;
@@ -16,28 +14,27 @@ use mcrs_minecraft_assets::AppState;
 use mcrs_minecraft_engine_bridge::{DimInputs, HostAnchorRef, admit_placed_players};
 use mcrs_minecraft_engine_cells::place_joining_players;
 use mcrs_minecraft_engine_channel::{JoinPlaced, JoinRequested};
+use mcrs_minecraft_engine_connection::ServerSideConnection;
 use mcrs_minecraft_engine_entity::{Rotation, Transform};
+use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_engine_player_flow::PersistedSnapshotExt;
 use mcrs_minecraft_engine_player_state::ClientInfo;
 use mcrs_minecraft_engine_registries::{KnownPacks, SyncedRegistries};
 use mcrs_minecraft_engine_session::{Place, PlayerViewDistance, Session, SessionPlacement};
 use mcrs_minecraft_engine_shared::{GameProfile, PersistedError, PersistedSnapshot};
-use mcrs_minecraft_network::event::Received;
 use mcrs_minecraft_network::identity;
-use mcrs_minecraft_network::{ConnectionState, ServerSideConnection};
-use mcrs_minecraft_protocol::packets::common::Brand;
-use mcrs_minecraft_protocol::packets::common::clientbound::Payload;
-use mcrs_minecraft_protocol::packets::configuration::clientbound::{
-    ClientboundSelectKnownPacks, ClientboundUpdateTags,
-};
-use mcrs_minecraft_protocol::packets::configuration::serverbound::{
-    ServerboundFinishConfiguration, ServerboundSelectKnownPacks,
-};
-use mcrs_minecraft_protocol::packets::configuration::{
+use mcrs_minecraft_protocol::ConnectionState;
+use mcrs_minecraft_protocol::common::Brand;
+use mcrs_minecraft_protocol::common::ClientboundPayload;
+use mcrs_minecraft_protocol::configuration::KnownPack;
+use mcrs_minecraft_protocol::configuration::{
     ClientboundCustomPayload, ClientboundFinishConfiguration, ClientboundRegistryData,
 };
-use mcrs_minecraft_protocol::packets::game::serverbound::ServerboundConfigurationAcknowledged;
-use mcrs_minecraft_protocol::resource_pack::KnownPack;
+use mcrs_minecraft_protocol::configuration::{ClientboundSelectKnownPacks, ClientboundUpdateTags};
+use mcrs_minecraft_protocol::configuration::{
+    ServerboundFinishConfiguration, ServerboundSelectKnownPacks,
+};
+use mcrs_minecraft_protocol::game::ServerboundConfigurationAcknowledged;
 use mcrs_minecraft_protocol::{EncodedBody, WritePacket};
 use mcrs_minecraft_save::RespawnData;
 use tracing::{debug, info};
@@ -55,7 +52,7 @@ impl Plugin for ConfigurationStatePlugin {
         app.add_systems(
             bevy_app::FixedPreUpdate,
             start_configuration()
-                .after(mcrs_minecraft_network::NetworkSet::SpawnConnections)
+                .after(mcrs_minecraft_engine_connection::NetworkSet::SpawnConnections)
                 .before(crate::keep_alive::handle_keepalive),
         );
         app.add_observer(on_known_packs_response);
@@ -139,9 +136,11 @@ fn on_configuration_enter(
             continue;
         }
 
-        con.write_packet(&ClientboundCustomPayload(Payload::Brand(Brand {
-            brand: identity::BRAND,
-        })));
+        con.write_packet(&ClientboundCustomPayload(ClientboundPayload::Brand(
+            Brand {
+                brand: identity::BRAND,
+            },
+        )));
         let offer = offer.as_deref().is_none_or(|offer| offer.0);
         let offered = known_pack_offer(offer, &known);
         con.write_packet(&ClientboundSelectKnownPacks {
@@ -221,7 +220,7 @@ pub fn on_configuration_ack(
         return;
     }
     if let Some(mut con) = con {
-        disconnect(&mut con, ConnectionState::Game, duplicate_login_reason());
+        con.kick(ConnectionState::Game, duplicate_login_reason());
     }
     commands
         .entity(event.entity)
@@ -279,8 +278,13 @@ pub(crate) fn request_initial_player_spawn(
                 tracing::error!(uuid = %profile.id, "player pose not loaded, never saving it: {err}");
                 snapshot = PersistedSnapshot::unreadable();
                 snapshot.insert_profile(profile);
-                join_placement(&snapshot, spawn, spawn_override)
-                    .unwrap_or(JoinPose::Facing(Rotation::new(0.0, 0.0)))
+                match join_placement(&snapshot, spawn, spawn_override) {
+                    Ok(placement) => placement,
+                    Err(err) => {
+                        tracing::error!(uuid = %profile.id, "no join pose for an unreadable snapshot: {err}");
+                        JoinPose::Facing(Rotation::new(0.0, 0.0))
+                    }
+                }
             }
         };
         match placement {

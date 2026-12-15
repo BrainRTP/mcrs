@@ -1,10 +1,10 @@
 use core::fmt;
 
 use fixedbitset::FixedBitSet;
-use mcrs_minecraft_block::definition::placement_filter::{
+use mcrs_minecraft_block::definition::{BlockDefinitions, BlockEntry, BlockStateFlags};
+use mcrs_minecraft_block::placement_filter::{
     FaceShape, PlacementCondition, PlacementRule, StateMatch, SupportPredicate, ValueMatch,
 };
-use mcrs_minecraft_block::definition::{BlockDefinitions, BlockEntry, BlockStateFlags};
 use mcrs_minecraft_block_behaviour::{BlockBehaviour, StepBlocks, StepSchedule};
 use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_block_key::fluid_keys::Fluid;
@@ -38,14 +38,15 @@ impl<K: Kinds> BlockBehaviour<K> for BlockSupport {
         _neighbour: BlockPos,
         _neighbour_state: BlockStateId,
     ) -> BlockStateId {
-        let mut unavailable = false;
-        let read = |pos| {
-            world.state(pos).unwrap_or_else(|_| {
-                unavailable = true;
+        let mut unavailable = None;
+        let read = |pos| match world.state(pos) {
+            Ok(state) => state,
+            Err(why) => {
+                unavailable = Some(why);
                 self.void_air
-            })
+            }
         };
-        if self.stays_after_update(state, at, from, read) || unavailable {
+        if self.stays_after_update(state, at, from, read) || unavailable.is_some() {
             state
         } else {
             self.air
@@ -340,9 +341,8 @@ impl Baker<'_> {
     }
 
     fn predicate(&mut self, predicate: &SupportPredicate) -> Node {
-        let leaf = |at: &mcrs_minecraft_block::definition::placement_filter::Offset, set| {
-            Node::Leaf { at: at.0, set }
-        };
+        let leaf =
+            |at: &mcrs_minecraft_block::placement_filter::Offset, set| Node::Leaf { at: at.0, set };
         match predicate {
             SupportPredicate::MatchingBlocks {
                 offset,
