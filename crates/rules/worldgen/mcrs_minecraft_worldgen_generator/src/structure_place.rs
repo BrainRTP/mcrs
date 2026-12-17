@@ -4,9 +4,12 @@ use mcrs_minecraft_random::legacy::LegacyRandom;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
 use mcrs_minecraft_random::{Random, block_pos_seed};
 use mcrs_minecraft_structure_piece::piece::LiquidSettings;
-use mcrs_minecraft_worldgen_feature::placer::WorldGenVolume;
+use mcrs_minecraft_volume::ColumnLayout;
+use mcrs_minecraft_worldgen_feature::placer::{
+    ColumnDecoration, DeniedAccesses, Site, WorldGenVolume,
+};
 use mcrs_minecraft_worldgen_template_place::{
-    EntitySpawning, Placement, SettingsRandom, place_template,
+    EntitySpawning, PieceTarget, Placement, SettingsRandom, place_template,
 };
 use mcrs_voxel::{BlockPos, BoundingBox, ColumnPos, SectionPos};
 
@@ -66,11 +69,8 @@ fn frozen_manifest(
     frozen.manifest(id).ok_or(PlaceError::UnknownTemplate(id))
 }
 
-pub fn column_clip(col: ColumnPos, y_sections: &[i32]) -> BoundingBox {
-    let (first, last) = y_sections
-        .first()
-        .zip(y_sections.last())
-        .map_or((0, 0), |(&first, &last)| (first, last));
+pub fn column_clip(col: ColumnPos, layout: ColumnLayout) -> BoundingBox {
+    let (first, last) = (layout.min_section_y(), layout.max_section_y());
     let min_y = first << SectionPos::BITS;
     let max_y = (last << SectionPos::BITS) + SectionPos::MASK as i32;
     BoundingBox {
@@ -79,23 +79,16 @@ pub fn column_clip(col: ColumnPos, y_sections: &[i32]) -> BoundingBox {
     }
 }
 
-#[cfg_attr(
-    mcrs_lint,
-    expect(
-        mcrs::too_many_arguments,
-        reason = "independent inputs of one step's placement"
-    )
-)]
 pub fn place_structures<W: WorldGenVolume>(
     frozen: &FrozenStructures,
     program: &FeatureProgram,
     run: &mut Run,
-    region: &mut W,
+    column: &mut ColumnDecoration<'_, W>,
+    denied: &mut DeniedAccesses,
     starts: &[(ColumnPos, Start)],
     step: usize,
-    clip: BoundingBox,
-    decoration_seed: i64,
 ) -> Result<(), PlaceError> {
+    let clip = column.clip;
     for group in starts.chunk_by(same_structure) {
         let Some((_, first)) = group.first() else {
             continue;
@@ -108,12 +101,10 @@ pub fn place_structures<W: WorldGenVolume>(
             StructureKind::Jigsaw { config, .. } => config.liquid_settings,
             _ => LiquidSettings::default(),
         };
-        let seed = decoration_seed
-            .wrapping_add(i64::from(structure.step_index))
-            .wrapping_add(10_000 * step as i64);
-        let mut rng = WorldgenRandom::new(seed as u64);
+        let mut rng = column.feature_rng(step, structure.step_index as usize);
+        let mut site = column.site(denied, &mut rng);
         for (_, start) in group {
-            place_start(frozen, program, run, region, start, clip, &mut rng, liquid)?;
+            place_start(frozen, program, run, &mut site, start, clip, liquid)?;
         }
     }
     Ok(())
@@ -148,13 +139,6 @@ fn sunk_bounds(piece: &DesertPyramidPiece, sink: i32) -> PieceBox {
     ))
 }
 
-#[cfg_attr(
-    mcrs_lint,
-    expect(
-        mcrs::too_many_arguments,
-        reason = "independent inputs of one structure start"
-    )
-)]
 #[expect(
     clippy::too_many_lines,
     reason = "pieces place in piece order, then the after-place hook runs"
@@ -163,10 +147,9 @@ pub fn place_start<W: WorldGenVolume>(
     frozen: &FrozenStructures,
     program: &FeatureProgram,
     run: &mut Run,
-    region: &mut W,
+    site: &mut Site<'_, W>,
     start: &Start,
     clip: BoundingBox,
-    rng: &mut WorldgenRandom,
     liquid: LiquidSettings,
 ) -> Result<(), PlaceError> {
     let structure = frozen_structure(frozen, start.structure)?;
@@ -184,13 +167,12 @@ pub fn place_start<W: WorldGenVolume>(
                 place_element(
                     program,
                     run,
-                    region,
+                    site,
                     jigsaw.element,
                     jigsaw.position,
                     reference,
                     jigsaw.rotation,
                     Some(clip),
-                    rng,
                     liquid,
                 );
             }
@@ -202,14 +184,14 @@ pub fn place_start<W: WorldGenVolume>(
                 };
                 let sink = desert_pyramid_sink(blocks.world_seed, piece, structure);
                 let mut canvas = PieceCanvas {
-                    volume: region,
+                    site: site.reborrow(),
                     spawns: &mut run.spawns,
                     bounds: sunk_bounds(piece, sink),
                     orientation: Some(piece.orientation),
                     clip,
                     keep: None,
                 };
-                paint_desert_pyramid(blocks, &mut canvas, rng);
+                paint_desert_pyramid(blocks, &mut canvas);
             }
             Piece::JungleTemple(piece) => {
                 let Some(CompiledStructure::JungleTemple(blocks)) =
@@ -223,14 +205,14 @@ pub fn place_start<W: WorldGenVolume>(
                     0,
                 ));
                 let mut canvas = PieceCanvas {
-                    volume: region,
+                    site: site.reborrow(),
                     spawns: &mut run.spawns,
                     bounds: raised,
                     orientation: Some(piece.orientation),
                     clip,
                     keep: None,
                 };
-                paint_jungle_temple(blocks, &mut canvas, rng);
+                paint_jungle_temple(blocks, &mut canvas);
             }
             Piece::SwampHut(piece) => {
                 let Some(CompiledStructure::SwampHut(blocks)) = program.structure(start.structure)
@@ -238,7 +220,7 @@ pub fn place_start<W: WorldGenVolume>(
                     continue;
                 };
                 let mut canvas = PieceCanvas {
-                    volume: region,
+                    site: site.reborrow(),
                     spawns: &mut run.spawns,
                     bounds: piece.bounds.moved(IVec3::new(
                         0,
@@ -249,13 +231,7 @@ pub fn place_start<W: WorldGenVolume>(
                     clip,
                     keep: None,
                 };
-                paint_swamp_hut(
-                    blocks,
-                    &mut canvas,
-                    rng,
-                    start.structure.0,
-                    &frozen.variants,
-                );
+                paint_swamp_hut(blocks, &mut canvas, start.structure.0, &frozen.variants);
             }
             Piece::BuriedTreasure(piece) => {
                 let Some(CompiledStructure::BuriedTreasure(blocks)) =
@@ -264,14 +240,14 @@ pub fn place_start<W: WorldGenVolume>(
                     continue;
                 };
                 let mut canvas = PieceCanvas {
-                    volume: region,
+                    site: site.reborrow(),
                     spawns: &mut run.spawns,
                     bounds: piece.bounds,
                     orientation: None,
                     clip,
                     keep: None,
                 };
-                paint_buried_treasure(blocks, &mut canvas, rng);
+                paint_buried_treasure(blocks, &mut canvas);
             }
             Piece::Fortress(piece) => {
                 let Some(CompiledStructure::Fortress(blocks)) = program.structure(start.structure)
@@ -279,14 +255,14 @@ pub fn place_start<W: WorldGenVolume>(
                     continue;
                 };
                 let mut canvas = PieceCanvas {
-                    volume: region,
+                    site: site.reborrow(),
                     spawns: &mut run.spawns,
                     bounds: piece.bounds,
                     orientation: Some(piece.orientation),
                     clip,
                     keep: None,
                 };
-                paint_fortress(blocks, piece.kind, &mut canvas, rng);
+                paint_fortress(blocks, piece.kind, &mut canvas);
             }
             Piece::Shipwreck(piece) => {
                 let Some(CompiledStructure::Shipwreck(chain)) = program.structure(start.structure)
@@ -300,11 +276,12 @@ pub fn place_start<W: WorldGenVolume>(
                     template,
                     manifest,
                     piece,
-                    reference,
-                    clip,
-                    region,
-                    rng,
-                    &mut run.spawns,
+                    &mut PieceTarget {
+                        site: site.reborrow(),
+                        spawns: &mut run.spawns,
+                        clip,
+                        reference,
+                    },
                 );
             }
             Piece::OceanRuin(piece) => {
@@ -319,11 +296,12 @@ pub fn place_start<W: WorldGenVolume>(
                     config,
                     start.structure,
                     piece,
-                    reference,
-                    clip,
-                    region,
-                    &mut run.spawns,
-                    rng,
+                    &mut PieceTarget {
+                        site: site.reborrow(),
+                        spawns: &mut run.spawns,
+                        clip,
+                        reference,
+                    },
                 );
             }
             Piece::RuinedPortal(piece) => {
@@ -337,11 +315,12 @@ pub fn place_start<W: WorldGenVolume>(
                     blocks,
                     piece,
                     template,
-                    region,
-                    &mut run.spawns,
-                    reference,
-                    clip,
-                    rng,
+                    &mut PieceTarget {
+                        site: site.reborrow(),
+                        spawns: &mut run.spawns,
+                        clip,
+                        reference,
+                    },
                 );
             }
             Piece::OceanMonument(piece) => {
@@ -351,21 +330,21 @@ pub fn place_start<W: WorldGenVolume>(
                     continue;
                 };
                 let mut canvas = PieceCanvas {
-                    volume: region,
+                    site: site.reborrow(),
                     spawns: &mut run.spawns,
                     bounds: piece.bounds,
                     orientation: Some(piece.orientation),
                     clip,
                     keep: None,
                 };
-                paint_ocean_monument(blocks, piece, &mut canvas, rng);
+                paint_ocean_monument(blocks, piece, &mut canvas);
             }
             Piece::Mineshaft(piece) => {
                 let Some(CompiledStructure::Mineshaft(blocks)) = program.structure(start.structure)
                 else {
                     continue;
                 };
-                paint_mineshaft(blocks, piece, region, &mut run.spawns, clip, rng);
+                paint_mineshaft(blocks, piece, site, &mut run.spawns, clip);
             }
             Piece::Igloo(piece) => {
                 let Some(CompiledStructure::Igloo(blocks)) = program.structure(start.structure)
@@ -382,11 +361,12 @@ pub fn place_start<W: WorldGenVolume>(
                     template,
                     manifest,
                     piece,
-                    reference,
-                    clip,
-                    region,
-                    rng,
-                    &mut run.spawns,
+                    &mut PieceTarget {
+                        site: site.reborrow(),
+                        spawns: &mut run.spawns,
+                        clip,
+                        reference,
+                    },
                 );
             }
             Piece::NetherFossil(piece) => {
@@ -400,11 +380,12 @@ pub fn place_start<W: WorldGenVolume>(
                     blocks,
                     template,
                     piece,
-                    reference,
-                    clip,
-                    region,
-                    rng,
-                    &mut run.spawns,
+                    &mut PieceTarget {
+                        site: site.reborrow(),
+                        spawns: &mut run.spawns,
+                        clip,
+                        reference,
+                    },
                 );
             }
             Piece::Stronghold(piece) => {
@@ -414,14 +395,14 @@ pub fn place_start<W: WorldGenVolume>(
                     continue;
                 };
                 let mut canvas = PieceCanvas {
-                    volume: region,
+                    site: site.reborrow(),
                     spawns: &mut run.spawns,
                     bounds: piece.bounds,
                     orientation: Some(piece.orientation),
                     clip,
                     keep: None,
                 };
-                paint_stronghold(blocks, piece.kind, piece.entry_door, &mut canvas, rng);
+                paint_stronghold(blocks, piece.kind, piece.entry_door, &mut canvas);
             }
             Piece::EndCity(piece) => {
                 let Some(CompiledStructure::EndCity(chains)) = program.structure(start.structure)
@@ -432,11 +413,12 @@ pub fn place_start<W: WorldGenVolume>(
                     chains,
                     frozen,
                     piece,
-                    reference,
-                    clip,
-                    region,
-                    rng,
-                    &mut run.spawns,
+                    &mut PieceTarget {
+                        site: site.reborrow(),
+                        spawns: &mut run.spawns,
+                        clip,
+                        reference,
+                    },
                 );
             }
             Piece::WoodlandMansion(piece) => {
@@ -452,11 +434,12 @@ pub fn place_start<W: WorldGenVolume>(
                     template,
                     manifest,
                     piece,
-                    reference,
-                    clip,
-                    region,
-                    rng,
-                    &mut run.spawns,
+                    &mut PieceTarget {
+                        site: site.reborrow(),
+                        spawns: &mut run.spawns,
+                        clip,
+                        reference,
+                    },
                 );
             }
         }
@@ -468,12 +451,12 @@ pub fn place_start<W: WorldGenVolume>(
                     continue;
                 };
                 let sink = desert_pyramid_sink(blocks.world_seed, piece, structure);
-                blocks.after_place(region, clip, sunk_bounds(piece, sink), piece.orientation);
+                blocks.after_place(site, clip, sunk_bounds(piece, sink), piece.orientation);
             }
         }
         Some(CompiledStructure::WoodlandMansion(blocks)) => {
             let piece_bounds: Vec<PieceBox> = start.pieces.iter().map(Piece::bounds).collect();
-            blocks.after_place(region, clip, &piece_bounds);
+            blocks.after_place(site, clip, &piece_bounds);
         }
         _ => {}
     }
@@ -490,13 +473,12 @@ pub fn place_start<W: WorldGenVolume>(
 pub fn place_element<W: WorldGenVolume>(
     program: &FeatureProgram,
     run: &mut Run,
-    region: &mut W,
+    site: &mut Site<'_, W>,
     element: ElementId,
     position: IVec3,
     reference: IVec3,
     rotation: Rotation,
     clip: Option<BoundingBox>,
-    rng: &mut WorldgenRandom,
     liquid: LiquidSettings,
 ) -> bool {
     let Some(element) = program.element(element) else {
@@ -534,19 +516,16 @@ pub fn place_element<W: WorldGenVolume>(
                     liquid: over.unwrap_or(liquid),
                     entities: EntitySpawning::Skip,
                 },
-                region,
-                rng,
+                site,
                 &mut run.spawns,
             )
         }
         CompiledElement::List(elements) => elements.iter().all(|inner| {
             place_element(
-                program, run, region, *inner, position, reference, rotation, clip, rng, liquid,
+                program, run, site, *inner, position, reference, rotation, clip, liquid,
             )
         }),
-        CompiledElement::Feature(nested) => {
-            nested.place(run, region, rng, position.into(), &|_| true)
-        }
+        CompiledElement::Feature(nested) => nested.place(run, site, position.into(), &|_| true),
         CompiledElement::Empty => true,
     }
 }

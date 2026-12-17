@@ -1,6 +1,6 @@
-use crate::aquifer_cells::{AquiferCells, X_SPACING_SHIFT, anchor, flat};
+use crate::aquifer_cells::{AquiferCells, anchor};
 use crate::aquifer_memory::AquiferMemory;
-use crate::fluid_status::{AIR, FluidStatus};
+use crate::fluid_status::{AIR, FluidStatus, WAY_BELOW_MIN_Y, Window};
 use glam::IVec3;
 use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_noise::sample_grid::SampleGrid;
@@ -9,7 +9,6 @@ use mcrs_minecraft_worldgen_density::program::Workspace;
 use mcrs_minecraft_worldgen_density_router::{AquiferConfig, NoiseTerrain};
 use std::num::NonZeroU32;
 
-pub const WAY_BELOW_MIN_Y: i32 = -2032 << 4;
 const SPREAD_CELL_XZ: Divisor<NonZeroU32> = Divisor::positive(16).unwrap();
 const FLUID_CELL_Y: Divisor<NonZeroU32> = Divisor::positive(40).unwrap();
 const LAVA_CELL_XZ: Divisor<NonZeroU32> = Divisor::positive(64).unwrap();
@@ -32,57 +31,14 @@ const SURFACE_SAMPLING_OFFSETS_IN_CHUNKS: [[i32; 2]; 13] = [
 
 pub type Substance = Option<VoxelId>;
 
-#[derive(Clone, Copy, Debug)]
-pub struct Window {
-    pub lmax: i32,
-    pub lmin: i32,
-    pub one_type: Option<VoxelId>,
-}
-
-impl Window {
-    fn of(status: FluidStatus) -> Self {
-        Self {
-            lmax: status.level,
-            lmin: status.level,
-            one_type: (status.level != WAY_BELOW_MIN_Y).then_some(status.fluid),
-        }
-    }
-
-    fn merge(self, other: Self) -> Self {
-        Self {
-            lmax: self.lmax.max(other.lmax),
-            lmin: self.lmin.min(other.lmin),
-            one_type: agree(self.one_type, other.one_type),
-        }
-    }
-
-    fn uniform(self) -> Option<FluidStatus> {
-        let fluid = self.one_type?;
-        (self.lmin == self.lmax).then_some(FluidStatus {
-            level: self.lmin,
-            fluid,
-        })
-    }
-}
-
-fn agree(left: Option<VoxelId>, right: Option<VoxelId>) -> Option<VoxelId> {
-    if left == right { left } else { None }
-}
-
 pub struct FluidField<'a> {
     terrain: &'a NoiseTerrain,
     config: Option<&'a AquiferConfig>,
     global: GlobalFluid,
     water: VoxelId,
     lava: VoxelId,
-    ws: Workspace,
-    min_grid: IVec3,
-    grid_size: IVec3,
+    ws: &'a mut Workspace,
     cells: &'a mut AquiferCells,
-    surface: Box<[Option<i32>]>,
-    surface_min_quart: (i32, i32),
-    surface_quarts_x: i32,
-    volumes: Box<[Option<Window>]>,
 }
 
 impl<'a> FluidField<'a> {
@@ -90,11 +46,13 @@ impl<'a> FluidField<'a> {
         terrain: &'a NoiseTerrain,
         levels: &mut AquiferMemory,
         cells: &'a mut AquiferCells,
+        ws: &'a mut Workspace,
         min: IVec3,
         max: IVec3,
     ) -> Self {
         let router = &terrain.router;
-        let mut field = Self {
+        cells.open(terrain, levels, min, max);
+        Self {
             terrain,
             config: terrain.aquifer.as_ref(),
             global: GlobalFluid::new(
@@ -104,71 +62,14 @@ impl<'a> FluidField<'a> {
             ),
             water: router.water_state,
             lava: router.lava_state(),
-            ws: Workspace::new(),
-            min_grid: IVec3::ZERO,
-            grid_size: IVec3::ZERO,
+            ws,
             cells,
-            surface: Box::new([]),
-            surface_min_quart: (0, 0),
-            surface_quarts_x: 0,
-            volumes: Box::new([]),
-        };
-        if terrain.aquifer.is_none() {
-            return field;
         }
-
-        let min_grid = anchor(min.x, min.y, min.z) - IVec3::Y;
-        let max_grid = anchor(max.x, max.y, max.z) + IVec3::ONE;
-        let grid_size = max_grid - min_grid + IVec3::ONE;
-        field.min_grid = min_grid;
-        field.grid_size = grid_size;
-
-        field.cells.cover(terrain, min, max);
-
-        let quart_min = (
-            ((min_grid.x << X_SPACING_SHIFT) - 48) >> 2,
-            ((min_grid.z << X_SPACING_SHIFT) - 16) >> 2,
-        );
-        let quart_max = (
-            ((max_grid.x << X_SPACING_SHIFT) + 25) >> 2,
-            ((max_grid.z << X_SPACING_SHIFT) + 25) >> 2,
-        );
-        let quarts = IVec3::new(
-            quart_max.0 - quart_min.0 + 1,
-            1,
-            quart_max.1 - quart_min.1 + 1,
-        );
-        levels.retarget(router);
-        field.cells.recall(levels, min_grid, max_grid);
-        let mut surface = Vec::with_capacity((quarts.x * quarts.z) as usize);
-        for quart_z in quart_min.1..=quart_max.1 {
-            for quart_x in quart_min.0..=quart_max.0 {
-                surface.push(levels.get(quart_x, quart_z));
-            }
-        }
-        field.surface = surface.into_boxed_slice();
-        field.surface_min_quart = quart_min;
-        field.surface_quarts_x = quarts.x;
-
-        let volumes = ((grid_size.x - 1) * (grid_size.y - 2) * (grid_size.z - 1)) as usize;
-        field.volumes = vec![None; volumes].into_boxed_slice();
-        field
     }
 
     pub fn keep_memory(&self, levels: &mut AquiferMemory) {
-        if !levels.serves(&self.terrain.router) {
-            return;
-        }
-        let max_grid = self.min_grid + self.grid_size - IVec3::ONE;
-        self.cells.keep(levels, self.min_grid, max_grid);
-        let (min_x, min_z) = self.surface_min_quart;
-        let rows = self.surface.chunks(self.surface_quarts_x.max(1) as usize);
-        for (row, quart_z) in rows.zip(min_z..) {
-            for (known, quart_x) in row.iter().zip(min_x..) {
-                if let Some(level) = known {
-                    levels.put(quart_x, quart_z, *level);
-                }
-            }
+        if levels.serves(&self.terrain.router) {
+            self.cells.keep(levels);
         }
     }
 
@@ -179,16 +80,11 @@ impl<'a> FluidField<'a> {
 
     fn surface_level(&mut self, x: i32, z: i32) -> i32 {
         let (quart_x, quart_z) = (x >> 2, z >> 2);
-        let (qx, qz) = (
-            quart_x - self.surface_min_quart.0,
-            quart_z - self.surface_min_quart.1,
-        );
-        debug_assert!(qx >= 0 && qx < self.surface_quarts_x && qz >= 0);
-        let index = (qz * self.surface_quarts_x + qx) as usize;
-        let (Some(config), Some(&known)) = (self.config, self.surface.get(index)) else {
+        let (Some(config), Some(slot)) = (self.config, self.cells.surface_slot(quart_x, quart_z))
+        else {
             return 0;
         };
-        if let Some(level) = known {
+        if let Some(level) = self.cells.surface(slot) {
             return level;
         }
         let sampled = self.sample(
@@ -196,9 +92,7 @@ impl<'a> FluidField<'a> {
             IVec3::new(quart_x << 2, 0, quart_z << 2),
         );
         let level = f64::from(sampled).floor() as i32;
-        if let Some(slot) = self.surface.get_mut(index) {
-            *slot = Some(level);
-        }
+        self.cells.put_surface(slot, level);
         level
     }
 
@@ -211,7 +105,7 @@ impl<'a> FluidField<'a> {
         let mut out = [0.0f32];
         self.terrain
             .router
-            .fill_roots(&mut self.ws, &SampleGrid::point(at), &[root], &mut out);
+            .fill_roots(self.ws, &SampleGrid::point(at), &[root], &mut out);
         let [value] = out;
         value
     }
@@ -458,11 +352,8 @@ impl<'a> FluidField<'a> {
         if self.config.is_none() {
             return Window::of(self.global.sea);
         }
-        let slot = flat(
-            anchor - self.min_grid - IVec3::Y,
-            self.grid_size - IVec3::new(1, 2, 1),
-        );
-        if let Some(&Some(volume)) = self.volumes.get(slot) {
+        let slot = self.cells.volume_slot(anchor);
+        if let Some(volume) = self.cells.volume(slot) {
             return volume;
         }
         let mut fold: Option<Window> = None;
@@ -478,9 +369,7 @@ impl<'a> FluidField<'a> {
         let Some(volume) = fold else {
             return Window::of(self.global.sea);
         };
-        if let Some(slot) = self.volumes.get_mut(slot) {
-            *slot = Some(volume);
-        }
+        self.cells.put_volume(slot, volume);
         volume
     }
 

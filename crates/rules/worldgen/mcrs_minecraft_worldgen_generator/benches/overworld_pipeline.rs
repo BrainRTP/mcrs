@@ -6,9 +6,13 @@
 )]
 
 use mcrs_minecraft_biome::zoom::FiddleCache;
+use mcrs_minecraft_volume::ColumnLayout;
 use mcrs_minecraft_worldgen_aquifer::aquifer_cells::AquiferCells;
-use mcrs_minecraft_worldgen_terrain::ColumnCaches;
-use mcrs_minecraft_worldgen_terrain::{ClimateBox, ColumnBiomes, cover_fill_group};
+use mcrs_minecraft_worldgen_seed_map::BiomeBuffers;
+use mcrs_minecraft_worldgen_seed_map::ClimateBox;
+use mcrs_minecraft_worldgen_terrain::DensityBuffers;
+use mcrs_minecraft_worldgen_terrain::FillCache;
+use mcrs_minecraft_worldgen_terrain::cover_fill_group;
 use mcrs_voxel::ColumnPos;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,16 +24,18 @@ use mcrs_minecraft_chunk::voxel_palette::{BiomePalette, BlockPalette};
 use mcrs_minecraft_value_provider::HeightContext;
 use mcrs_minecraft_worldgen_density::program::Workspace;
 use mcrs_minecraft_worldgen_density_router::NoiseTerrain;
+use mcrs_minecraft_worldgen_seed_map::BiomeGrid;
 use mcrs_minecraft_worldgen_seed_map::MultiNoiseBiomeTable;
+use mcrs_minecraft_worldgen_seed_map::{multi_noise_grid, multi_noise_palettes};
 use mcrs_minecraft_worldgen_staging::ColumnBlocks;
-use mcrs_minecraft_worldgen_surface::MaterialScratch;
+use mcrs_minecraft_worldgen_surface::MaterialBuffers;
 use mcrs_minecraft_worldgen_surface::compile::MaterialProgram;
-use mcrs_minecraft_worldgen_terrain::BiomeGrid;
 use mcrs_minecraft_worldgen_terrain::{CarverBiomeTable, ModernCarverBlockIds, TerrainCarving};
-use mcrs_minecraft_worldgen_terrain::{ColumnCarving, GenerationPlanner, PlanCarving, PlanInputs};
 use mcrs_minecraft_worldgen_terrain::{
-    NO_TOP, SurfaceIds, SurfaceStates, apply_material_surface, fill_column_dense_any,
-    multi_noise_grid, multi_noise_palettes,
+    ColumnCarving, GenerationPlanner, PlanBuffers, PlanCarving, PlanInputs,
+};
+use mcrs_minecraft_worldgen_terrain::{
+    FilledColumn, NO_TOP, SurfaceIds, SurfaceStates, apply_material_surface,
 };
 
 use mcrs_minecraft_registry_fixtures::{biome_id, biomes_of, corpus, registries_over};
@@ -121,7 +127,7 @@ struct Stages {
 
 struct Pipeline<'a> {
     seed: u64,
-    y_sections: &'a [i32],
+    layout: ColumnLayout,
     terrain: &'a NoiseTerrain,
     material: &'a MaterialProgram,
     table: &'a MultiNoiseBiomeTable,
@@ -134,8 +140,8 @@ struct Pipeline<'a> {
 
 struct Buffers {
     column: ColumnBlocks,
-    scratch: MaterialScratch,
-    ws: Workspace,
+    scratch: MaterialBuffers,
+    plan: PlanBuffers,
     cells: AquiferCells,
     planner: GenerationPlanner,
 }
@@ -178,6 +184,32 @@ fn dominant_biome(tops: &[i32; 256], grid: &BiomeGrid) -> u8 {
         .unwrap()
 }
 
+fn fill_bare<'a>(
+    pipeline: &Pipeline<'a>,
+    column: &mut ColumnBlocks,
+    cells: &'a mut AquiferCells,
+    x: i32,
+    z: i32,
+    fluid: &'a mut Workspace,
+) -> FilledColumn<'a> {
+    FillCache::default()
+        .fill_column_dense_any(
+            column,
+            x,
+            z,
+            pipeline.layout,
+            pipeline.terrain,
+            cells,
+            &mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::plains_biomes(),
+            None,
+            None,
+            &mut DensityBuffers::default(),
+            fluid,
+            &mut BiomeBuffers::default(),
+        )
+        .unwrap()
+}
+
 fn run(
     pipeline: &Pipeline,
     buffers: &mut Buffers,
@@ -188,44 +220,35 @@ fn run(
     let Buffers {
         column,
         scratch,
-        ws,
+        plan,
         cells,
         planner,
     } = buffers;
     let mut s = Stages::default();
     let t = thread_time();
-    let mut filled = fill_column_dense_any(
-        column,
-        x,
-        z,
-        pipeline.y_sections,
-        pipeline.terrain,
-        cells,
-        &ColumnBiomes::None,
-        None,
-        None,
-        &mut ColumnCaches::default(),
-    );
+    let mut fluid_ws = Workspace::new();
+    let mut filled = fill_bare(pipeline, column, cells, x, z, &mut fluid_ws);
     s.fill = thread_time() - t;
     let t = thread_time();
     let biomes = multi_noise_palettes(
         &pipeline.terrain.router,
         pipeline.table,
         Some(climate),
-        x * 16,
-        z * 16,
-        pipeline.y_sections,
+        ColumnPos::new(x, z),
+        pipeline.layout,
         &mut FiddleCache::default(),
-    );
+        &mut BiomeBuffers::default(),
+    )
+    .unwrap();
     s.biomes = thread_time() - t;
 
     let grid = multi_noise_grid(
         &pipeline.terrain.router,
         pipeline.table,
         Some(climate),
-        x * 16,
-        z * 16,
-        pipeline.y_sections,
+        ColumnPos::new(x, z),
+        pipeline.layout,
+        &mut BiomeBuffers::default(),
     )
     .unwrap();
     let dominant = dominant_biome(&filled.tops, &grid);
@@ -239,7 +262,7 @@ fn run(
         structures: None,
     };
     let Some(ColumnCarving::Mask(mask)) = planner
-        .plan_now(&inputs, ColumnPos::new(x, z), ws)
+        .plan_now(&inputs, ColumnPos::new(x, z), plan)
         .map(|plan| plan.carving)
     else {
         panic!("a modern carver table plans a mask");
@@ -253,7 +276,7 @@ fn run(
         z,
         &mut filled.tops,
         &biomes,
-        pipeline.y_sections[0],
+        pipeline.layout.min_section_y(),
         &pipeline.terrain.router,
         pipeline.material,
         pipeline.surface_ids,
@@ -264,6 +287,7 @@ fn run(
             pipeline.carver_ids,
             &mut filled.fluid,
             pipeline.terrain,
+            &mut Workspace::new(),
             x,
             z,
         )),
@@ -296,10 +320,11 @@ fn warm_up(pipeline: &Pipeline, buffers: &mut Buffers, offset: i32) {
         &pipeline.terrain.router,
         pipeline.table,
         warm.iter().copied(),
-        pipeline.y_sections,
+        pipeline.layout,
+        &mut BiomeBuffers::default(),
     )
     .unwrap();
-    cover_fill_group(pipeline.terrain, warm.iter().copied(), &mut buffers.cells);
+    cover_fill_group(pipeline.terrain, warm.iter().copied(), &mut buffers.cells).unwrap();
     for col in &warm {
         run(pipeline, buffers, &climate, col.x, col.z);
     }
@@ -341,12 +366,14 @@ fn measure(
                     &pipeline.terrain.router,
                     pipeline.table,
                     group.iter().copied(),
-                    pipeline.y_sections,
+                    pipeline.layout,
+                    &mut BiomeBuffers::default(),
                 )
                 .unwrap();
                 let share = (thread_time() - t) / group.len() as u32;
                 let t = thread_time();
-                cover_fill_group(pipeline.terrain, group.iter().copied(), &mut buffers.cells);
+                cover_fill_group(pipeline.terrain, group.iter().copied(), &mut buffers.cells)
+                    .unwrap();
                 let cover_share = (thread_time() - t) / group.len() as u32;
                 for col in group {
                     let ColumnRun {
@@ -513,11 +540,11 @@ fn main() {
         depth: terrain.router.noise.height.get() as i32,
         sea_level: terrain.router.sea_level,
     };
-    let y_sections: Vec<i32> = (-4..20).collect();
+    let layout = ColumnLayout::new(-4, 24).unwrap();
 
     let pipeline = Pipeline {
         seed,
-        y_sections: &y_sections,
+        layout,
         terrain: &terrain,
         material: &material,
         table: &table,
@@ -528,9 +555,9 @@ fn main() {
         height,
     };
     let mut buffers = Buffers {
-        column: ColumnBlocks::new(&y_sections),
-        scratch: MaterialScratch::default(),
-        ws: Workspace::new(),
+        column: ColumnBlocks::new(layout),
+        scratch: MaterialBuffers::default(),
+        plan: PlanBuffers::default(),
         cells: AquiferCells::default(),
         planner: GenerationPlanner::default(),
     };

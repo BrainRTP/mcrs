@@ -227,14 +227,14 @@ object, which `AGENTS.md` forbids. The point is in "Open questions".
 **The cell world.** The plugin that needs a resource in the cell world adds a cell builder, as
 today. After step 5b the seed map is that resource. The flat plugin adds none.
 
-### The noise pipeline gets two seams
+### The noise pipeline and the decoration value
 
-The scheduler of the noise plugin reaches the feature program and the structure program through
-traits, as the section "Ownership, locks, dispatch and allocation" of `AGENTS.md` shows with
-`BodyView` and `NoBodies`.
+The scheduler of the noise plugin runs the feature program through one concrete value,
+`FeatureDecoration` in `stages.rs` of the generator. The noise plugin names the generator
+directly. No trait and no type parameter is between them.
 
-- `worldgen_staging` owns the trait `Decoration`. The paragraph "The trait `Decoration`" gives
-  its items. The crate owns the one empty host, `NoDecoration`.
+- `FeatureDecoration` holds the feature plan, the structure tables of the dimension and the
+  seed. The feature plan holds the feature program, the world states and the climate table.
 - `worldgen_decoration` owns the trait `StructureStage`: the compiled structures, the steps that
   hold a structure, and the placement of the pieces in one region. The crate owns the one empty
   host, `NoStructures`.
@@ -244,83 +244,30 @@ traits, as the section "Ownership, locks, dispatch and allocation" of `AGENTS.md
   starts and the terrain adaptation from it, as today. The decoration side does not read the
   index. It reads the structure tables and the starts.
 
-**The trait `Decoration`.** The trait is in `column_region.rs` of `worldgen_staging`. This is its
-full list of items:
-
-```rust
-pub trait Decoration: Clone + Send + Sync + 'static {
-    type Tables: Send + Sync;
-    type Scratch: Default + Send + Sync;
-    type Error: core::error::Error;
-
-    fn tables(
-        registries: &Registries,
-        blocks: &Blocks,
-        templates: BTreeMap<ResourceLocationBuf, Template>,
-    ) -> Result<Self::Tables, Self::Error>;
-
-    fn plan(
-        tables: &Self::Tables,
-        registries: &Registries,
-        blocks: &Blocks,
-        seed: u64,
-        dimension: &ResourceLocationBuf,
-        source: &BiomeSource,
-    ) -> Result<Self, Self::Error>;
-
-    fn rung_count(&self) -> usize { 0 }
-    fn structure_steps(&self, _rung: usize) -> Option<Range<usize>> { None }
-    fn structure_tables(&self) -> Option<&DimensionStructureTables> { None }
-    fn world_states(&self) -> Option<&WorldStates> { None }
-    fn climate(&self) -> Option<&[BiomeClimate]> { None }
-    fn would_survive(
-        &self,
-        _state: VoxelId,
-        _at: BlockPos,
-        _get: impl Fn(BlockPos) -> VoxelId,
-    ) -> bool { true }
-    fn run(
-        &self,
-        _region: &mut ColumnRegion<'_, Self>,
-        _rung: usize,
-        _starts: &[(ColumnPos, Start)],
-        _scratch: &mut Self::Scratch,
-    ) {}
-}
-```
+**The value `FeatureDecoration`.** These are its items:
 
 | Item | The reader | Today |
 |---|---|---|
-| `Clone + Send + Sync + 'static` | the scheduler moves a copy of the context into each task | `FillContext` is `Clone` |
-| `Tables`, `tables` | the plan system of the noise plugin, one time for all dimensions | `WorldTables::build` runs one time |
+| `Clone + Send + Sync` | the scheduler moves a copy of the context into each task | `FillContext` is `Clone` |
 | `plan` | the plan system, one time for each dimension | the feature arm and the structure arm of `DimensionPlan::build` |
-| `Scratch` | the run pool of the scheduler | `DecorationScratch`, which names `RunScratch` of `generator.rs` |
-| `Error` | the plan system writes `AppExit::error()` for each error | each feature error and each table error is an invalid data pack today |
 | `rung_count` | the scheduler | `FillContext::rungs` |
 | `structure_steps` | the scheduler, before it asks the planner for the starts | `FillContext::structure_steps` |
-| `structure_tables` | the cell builder of the noise plugin (the index) and `TerrainPlan::build` (the two beardifier checks) | the structure arm of `noise_parts` |
+| the field `structures` | the cell builder of the noise plugin (the index) and `TerrainPlan::build` (the two beardifier checks) | the structure arm of `noise_parts` |
 | `world_states` | the cell builder (the index), `run_region` and `merge_column` | `resolver::world_states` in `noise_parts` |
 | `climate` | the cell builder (the index) | `FeatureProgram::climate` |
-| `would_survive` | `ColumnRegion`, through `WorldGenVolume::would_survive` | `FeatureProgram::would_survive` |
-| `run` | `run_region` | `ColumnRegion::run` |
+| `survive_rules` | `run_region`, which gives the table to `ColumnRegion` | `FeatureProgram::would_survive` |
+| `run` | the closure that the scheduler gives to `run_region` | `ColumnRegion::run` |
 
-`NoDecoration` sets `Tables = ()`, `Scratch = ()` and `Error = core::convert::Infallible`. Its
-`tables` and `plan` ignore the inputs. Each other method keeps its default body.
+The plan system calls `WorldTables::build` one time for all dimensions. A missing registry of
+the features or of the structures is a `WorldTablesError`. The plan system writes
+`AppExit::error()` for each error. Thus a missing table stops the load, and no dimension gets an
+empty value in its place.
 
-The trait names no `Arc`. `structure_tables`, `world_states` and `climate` return a borrow. A
-host can hold the values in the form that it holds today.
+"No features" is data. A dimension with no features has an empty feature program. An empty
+program has no rung, so the scheduler runs no region. "No structures" is also data. Empty
+structure tables place no structure, and `StructureIndex::new` accepts them.
 
-`structure_tables`, `world_states` and `climate` are three methods, not one. Today a dimension
-can have structure tables and no feature program. Then the index gets `WorldStates::default()`
-and an empty climate table. The three methods keep that behaviour. With them, `NoDecoration`
-also gives no structure tables and thus no index.
-
-The types that the trait names are in `worldgen_feature` (`WorldStates`, `Template`), `biome`
-(`BiomeClimate`, `BiomeSource`) and `worldgen_structure` (`DimensionStructureTables`, `Start`).
-No manifest names `worldgen_feature_place` except the generator and `worldgen_feature_place`
-itself (measured). Thus the trait keeps the witness of `vanilla_worldgen_noise`.
-
-**The named templates.** `tables` takes the named templates. They come from one resource,
+**The named templates.** `WorldTables::build` takes the named templates. They come from one resource,
 `WorldgenTemplates`, that `worldgen_staging` defines behind its feature `bevy`. `AGENTS.md` lets
 a `bevy` feature below layer 5 add derives and at most one resource. `WorldgenTemplates` is the
 one resource of the staging. The feature plugin writes the resource from the template assets.
@@ -338,48 +285,46 @@ today. Today `DimensionPlan::build` reports the errors in this order:
 
 The first two checks do not read the structure tables. Thus `terrain_plan` gets two functions.
 `TerrainPlan::carvers` checks the generator and builds the carver table. `TerrainPlan::build`
-takes that carver table and `decoration.structure_tables()`, and does the checks 4 and 5. For
-each dimension the plan system calls `TerrainPlan::carvers`, then `D::plan`, then
-`TerrainPlan::build`. A dimension with a bad carver table and a bad feature reports the carver
-error first, as today.
+takes that carver table and the structure tables of the decoration, and does the checks 4 and
+5. For each dimension the plan system calls `TerrainPlan::carvers`, then
+`FeatureDecoration::plan`, then `TerrainPlan::build`. A dimension with a bad carver table and a
+bad feature reports the carver error first, as today.
 
-**The region and the survival rule.** `ColumnRegion` gets the type parameter `D: Decoration`.
-It holds `&'a RegionInputs`, `&'a WorldStates` and `&'a D`. `RegionInputs` holds the blocks,
+**The region and the survival rule.** `ColumnRegion` has no type parameter. It holds
+`&'a RegionInputs`, `&'a WorldStates` and `&'a SurviveRules`. `RegionInputs` holds the blocks,
 the y sections, the heightmap predicates and the `HeightContext` of the dimension.
-`WorldGenVolume::world` returns the held `WorldStates`. `WorldGenVolume::would_survive` calls
-`D::would_survive`. The default `true` is the result of the generator today for a block with no
-survival rule. `run_region` builds no region when `world_states` gives `None`, and it returns
-no deltas. Today `ColumnRegion::run` returns with no write when there is no feature program.
-Thus the result is the same, and the two `expect` calls of the region go. `merge_column` reads
-`world_states()` directly. A default mask would remove each block entity, so the merge does not
-use one.
+`WorldGenVolume` holds no `WorldStates`. A feature reads the world through a `Site`. A `Site`
+holds the volume, a borrow of the `WorldStates`, the denied accesses and the random source.
+`Site::would_survive` calls `WorldGenVolume::survives` and gives it a reader of the site.
+`ColumnRegion` implements `survives` through the survival table. A block with no survival rule
+survives, as in the generator today. The survival table is in `placer/survive.rs` of
+`worldgen_feature`, so the staging takes it without a new edge.
 
-**Where the structure index is built.** The cell builder of `vanilla_worldgen_noise` builds the
-index. The y sections of a dimension exist only there. It does these steps for each dimension:
+`run_region` builds the region, calls the closure of the caller on it, and returns the deltas.
+The caller gives a closure that calls `FeatureDecoration::run`. `merge_column` takes the block
+entity mask of the world states as a plain parameter.
 
-1. It calls `TerrainPlan::context(min_y, section_count)`. This gives the `TerrainContext`.
-2. When `structure_tables()` gives a value, it calls `TerrainPlan::index_inputs`. This method
-   takes the context, the tables, the world states and the climate table.
-3. It uses `WorldStates::default()` when `world_states()` gives `None`. It uses an empty climate
-   table when `climate()` gives `None`. These are the values that `FillContext::build` uses
-   today.
-4. It calls `StructureIndex::new` and inserts `SeedMap`. For an error it writes an `error!` line
-   and inserts no `SeedMap`, as `FillContext::build` does today.
+**Where the structure index is built.** `DimensionWorldgen::build` of the generator builds the
+index, one time for each dimension. The plan system of `vanilla_worldgen_noise` calls it with the
+y extent of the dimension type. It does these steps:
 
-The noise plugin names `worldgen_staging`, `worldgen_terrain` and `worldgen_seed_map` only. It
-gets the three inputs through `D`, so it names no item of the generator.
+1. It calls `TerrainPlan::carvers`, then `FeatureDecoration::plan`.
+2. It calls `TerrainPlan::build`, then `TerrainPlan::context(min_y, section_count)`. This gives
+   the `TerrainContext`.
+3. It calls `StructureIndex::new` with the context, the structure tables, the world states and
+   the climate table. An error stops the plan of the dimension.
+
+`DimensionWorldgen` holds the `TerrainContext`, the index and the `FeatureDecoration`. The cell
+builder inserts `SeedMap` from the index of the plan.
 
 The decoration side needs no index. `place_structures` takes `&FrozenStructures` in place of
 `&StructureIndex`. `places_in` becomes a method of `DimensionStructureTables` in `frozen.rs` of
-`worldgen_structure`, because it reads only the tables. The host computes `structure_steps`
-from its feature program and its tables. `StructureIndex::places_in` and
+`worldgen_structure`, because it reads only the tables. `FeatureDecoration` computes
+`structure_steps` from its feature program and its tables. `StructureIndex::places_in` and
 `StructureIndex::frozen` then have no caller, and step 5c deletes them.
 
-The plugin type is `NoiseWorldgenPlugin<D: Decoration = NoDecoration>`. In step 6 the feature
-program becomes `FeatureDecoration<S: StructureStage = NoStructures>`. `mcrs_minecraft_server`
-holds the choice. Its plugin group names
-`NoiseWorldgenPlugin<FeatureDecoration<VanillaStructures>>`. A server that removes the
-structures names `FeatureDecoration<NoStructures>`. No `dyn` is necessary.
+The plugin type is `NoiseWorldgenPlugin`, with no type parameter. It always runs the feature
+program. Open question 5 asks how a server removes the structures.
 
 ### The crate map
 
@@ -398,7 +343,7 @@ not close those two files at the level of items. Each step counts again and stop
 |---|---|---|
 | `worldgen_flat` (new) | 4 | `flat_layers` (today `flat.rs`), `flat_settings` (today `flat_world.rs`), `flat_column` (the flat branch of `stages.rs`), `lib` |
 | `worldgen_terrain` (new) | 14 | `beta_caves`, `biome_window`, `climate_box` (also `fill_group_climate`), `modern_carvers`, `surface`, `generation_planner`; from `lib.rs`: `chunk_lattice`, `column_fill`, `column_biomes`; from `stages.rs`: `terrain_column` (`fill_pooled`, `pack`, `build_terrain_heightmaps`, `terrain_maps`, `beta_surface_and_caves`, `TerrainScratch`); `terrain_plan` (`TerrainPlan`, `TerrainContext`, `ColumnProgram` without `features`, `ColumnGenerator`, `GeneratorSetup`, `dimension_y_sections`, the two functions of `routers.rs`); `terrain_tables` (`TerrainTables`, `MissingTerrainTable`, `WorldIds`, `PresetBiomeTables`, `FillIds`); `terrain_plan_error`; `lib`. The section "The column biomes and the terrain" gives the content of each file. |
-| `worldgen_staging` (new) | 8 | `staging` (also `merge_column` and `settle_block_entities`), `task`, `ring_cubes`, `stored_biomes`, `column_blocks`; from `stages.rs`: `column_region` (`ColumnRegion`, `RegionInputs`, `RegionScratch`, `run_region`, `filled_voxel`, the trait, `NoDecoration`); `worldgen_templates` (`WorldgenTemplates`); `lib` |
+| `worldgen_staging` (new) | 8 | `staging` (also `merge_column` and `settle_block_entities`), `task`, `ring_cubes`, `stored_biomes`, `column_blocks`; from `stages.rs`: `column_region` (`ColumnRegion`, `RegionInputs`, `RegionScratch`, `run_region`, `filled_voxel`); `worldgen_templates` (`WorldgenTemplates`); `lib` |
 | `worldgen_decoration` (new) | 13 | `feature_compile`, `feature_program`, `features`, `generator`, `resolver`, `trees`, `beta_ores`, `decoration_scratch`, `template_names`; from `stages.rs`: `region_run`; `feature_plan` (the feature arm of `dimension_plan.rs` and the feature sources of `world_tables.rs`); `structure_stage` (the trait and `NoStructures`); `lib` |
 | `worldgen_structure_program` (new) | 6 | `compiled_structure` (from `feature_program.rs`), `structure_run` (today `structures/place.rs`), `structure_freeze` (today `structures/mod.rs`), `structure_plan` (the structure arm of `dimension_plan.rs` and of `world_tables.rs`), `vanilla_structures` (the host of the trait), `lib` |
 | `worldgen_generator` | 0 | The crate is deleted. `dimension_plan.rs` and `world_tables.rs` split by arm into the plan file of each rules crate, and each crate gets its own error type. `generate_area` and `generate_column` have users only in the example `worldgen_preview` and in benches; step 7 decides their place. |
@@ -439,17 +384,17 @@ The column biome files go into `worldgen_terrain` by the placement rule of RFD 1
 | `PresetBiomeTables`, `require_registry` | `terrain_tables` (the resolve) and `terrain_plan` (the carver table and the climate table) | `terrain_tables` |
 | `FillIds`, `require_tags` | `terrain_tables` (the resolve) and `terrain_plan` (the context and the index inputs) | `terrain_tables` |
 | `require_id` | called by `surface` only | `surface` |
-| `ColumnCaches` | `column_fill` only, as a parameter of `fill_column_dense_any` and `generate_column` | `column_fill` |
+| `FillCache` | `column_fill` only, as a parameter of `fill_column_dense_any` and `generate_column` | `column_fill` |
 | `apply_beta_surface`, `beta_surface_rng` | called by `terrain_column` only | `terrain_column` |
 
 `terrain_plan` holds `TerrainPlan` and `TerrainContext`. `TerrainPlan` is the noise arm of
-`DimensionPlan`. It also holds the carver table and the two functions of `routers.rs`.
+`DimensionWorldgen`. It also holds the carver table and the two functions of `routers.rs`.
 `TerrainPlan::context` replaces `DimensionPlan::fill_context`.
 
 `terrain_tables` holds `TerrainTables`, the terrain arm of `WorldTables`. The plan system builds it
 one time for all dimensions. `TerrainPlan` reads it one time for each dimension. These two lifetimes
-are different, so the two arms get two files. `TerrainScratch` goes into `terrain_column`, because
-`fill_pooled` is its only reader in the terrain. Thus the terrain keeps 14 entries.
+are different, so the two arms get two files. `FillBuffers` and `FillWorker` go into
+`terrain_column`, because `fill_pooled` is their only reader in the terrain. Thus the terrain keeps 14 entries.
 
 `TerrainTables::build(registries, predicates)` returns `Self` and cannot fail. It holds these fields
 of `WorldTables`: the carvers, the preset tables, the ids (`WorldIds`) and the heightmap predicates.
@@ -462,8 +407,8 @@ structures and the feature sources, because only the structure arm and the featu
   `NoiseSettings`. `TerrainTables::missing` returns them.
 - `MissingTable` in the generator keeps `Structures` and `Features`.
 
-`log_missing` of `vanilla_worldgen` and `game_data.rs` of the example `worldgen_preview` read the
-two lists. They log the terrain lines first. The lead accepted this new order.
+`build_dimension_plans` of `vanilla_worldgen_noise` and `game_data.rs` of the example
+`worldgen_preview` read the two lists. They log the terrain lines first. The lead accepted this new order.
 
 `routers.rs` names `PlanError`, so the terrain gets its own error type, `TerrainPlanError`, in
 `terrain_plan_error.rs`. It holds these variants:
@@ -481,10 +426,10 @@ two lists. They log the terrain lines first. The lead accepted this new order.
 gets the variant `Terrain(TerrainPlanError)` with `#[error(transparent)]` and `#[from]`. For that
 variant, `PlanError::is_invalid_data_pack` returns the result of
 `TerrainPlanError::is_invalid_data_pack`. `log_unplanned` matches `PlanError::Terrain` for the
-missing names, the noise settings and the router compile. `DimensionPlan::build` calls
+missing names, the noise settings and the router compile. `DimensionWorldgen::build` calls
 `TerrainPlan::carvers`, then the feature arm, then `TerrainPlan::build`. Thus the errors keep the
 order of today. When `FillContext` goes, the variant `Terrain` also goes. Then the plan system reads
-`TerrainPlanError` and `D::Error` separately.
+`TerrainPlanError` and the `PlanError` of `FeatureDecoration::plan` separately.
 
 `FillContext` is deleted in step 5c. Until that commit, it has this shape:
 
@@ -502,7 +447,7 @@ pub struct FillContext {
 `TerrainContext` is `Clone`. It holds the terrain fields of `FillContext` today: `terrain`,
 `material`, `blocks`, `y_sections`, `biome`, `predicates`, and `program: ColumnProgram` without
 `features`. `TerrainContext` has the methods `height_context` and
-`plan_inputs(&self, index: Option<&StructureIndex>)`. `FillContext` keeps `structure_steps` and
+`plan_inputs(&self, index: &StructureIndex)`. `FillContext` keeps `structure_steps` and
 `rungs`, because they read the features and the index. It has no method that only forwards a call to
 `TerrainContext`.
 
@@ -511,26 +456,27 @@ The terrain functions take `&TerrainContext` and no `FillContext`:
 ```rust
 pub fn fill_pooled(
     ctx: &TerrainContext,
-    index: Option<&StructureIndex>,
+    index: &StructureIndex,
     col: ColumnPos,
     plan: ColumnPlan,
-    climate: Option<&ClimateBox>,
-    cells: &mut AquiferCells,
-    scratch: &mut TerrainScratch,
-) -> Option<FilledSnapshot>;
+    group: &mut FillGroup,
+    column: &mut ColumnBlocks,
+    worker: &mut FillWorker,
+) -> Result<FilledSnapshot, ColumnFillError>;
 fn pack(ctx: &TerrainContext, col: ColumnPos, column: &ColumnBlocks,
         biomes: &[BiomePalette], terrain: Option<TerrainHeightmaps>) -> FilledSnapshot;
-pub fn fill_group_climate<I>(ctx: &TerrainContext, columns: I) -> Option<ClimateBox>;
+pub fn fill_group_climate<I>(ctx: &TerrainContext, columns: I, buffers: &mut BiomeBuffers)
+    -> Result<Option<ClimateBox>, ColumnFillError>;
 ```
 
-`fill_pooled` has seven parameters, so it needs no expectation. `TerrainScratch` holds the column,
-the caches and the material scratch, and it has the method `warm_columns`. `GenerationScratch` keeps
-its own column, `DecorationScratch` and the ring cubes. `vanilla_worldgen` already keeps a pool for
+`fill_pooled` has seven parameters, so it needs no expectation. `FillWorker` holds `FillBuffers`
+and `FillCache`. `FillCache` has the method `warm_columns`. `FillGroup` holds the climate box and
+the aquifer cells of a fill group. `PlaceBuffers` holds `RegionWrites`, `FeatureBuffers` and the
+biome buffers. `RegionWrites` holds the ring cubes. `vanilla_worldgen` already keeps a pool for
 the fills and a pool for the runs, so the memory does not change.
 
-`DimensionPlan` holds a `TerrainPlan`, the structure tables, the world states and the feature
-program. `DimensionPlan::fill_context` calls `TerrainPlan::context` and `TerrainPlan::index_inputs`,
-and then `StructureIndex::new`. It then writes the struct literal of `FillContext`.
+`DimensionWorldgen::build` calls `TerrainPlan::context` and then `StructureIndex::new`. It
+writes the struct literal of `DimensionWorldgen`.
 `FillContext::build` and its expectation `too_many_arguments` are deleted.
 
 The callers change in `generation_dispatch.rs`, `generation_stage.rs` and `generation_tests.rs` of
@@ -541,13 +487,12 @@ When `FillContext` is deleted, its fields go to four owners:
 - the terrain part goes to `TerrainContext`;
 - the region part goes to `RegionInputs`;
 - the index goes to `SeedMap`;
-- the feature program and the world states go to the host of `Decoration`.
+- the feature program and the world states go to `FeatureDecoration`.
 
-`structure_biomes` becomes the constructor `BiomeLookup::new` in `structure_index.rs` of
-`worldgen_seed_map`. It names only items of the seed map and of `biome`. `TerrainScratch` in
-`terrain_column` holds the scratch of a fill: the column, the caches and the material scratch.
-`RegionScratch<S>` holds the scratch of a run: the column, the ring cubes and `S`, the scratch of
-the host.
+`structure_biomes` becomes the constructor `ColumnBiomes::new` in `column_biomes.rs` of
+`worldgen_seed_map`. It names only items of the seed map and of `biome`. `FillWorker` in
+`terrain_column` holds the buffers of a fill. `PlaceBuffers` in `column_region` holds the buffers of
+a run. The caller lends the column, `ColumnBlocks`, to each fill and each run.
 
 `beta_chunk_seed` has two readers with no edge between them: `modern_carvers` of the terrain and
 `beta_ores` of the feature program. It becomes the associated function
@@ -618,17 +563,21 @@ Each test keeps its cases and its expectations.
 |---|---|---|---|
 | `engine_generation` above `engine_host` | determination 13 of RFD 14 | `vanilla_command_set`, `console` and `vanilla_respawn` take `engine_host` without it | the stand-alone tree of `vanilla_command_set` |
 | the flat part (`worldgen_flat`, `vanilla_worldgen_flat`) against the noise part, the features and the structures; no edge | step 4 of RFD 26; determination 14 of RFD 14 | the profile "Minigame server", root `vanilla_worldgen_flat` | the new row of `crates/profiles.json` |
-| `worldgen_staging` below `worldgen_decoration` | determination 13 | `vanilla_worldgen_noise` takes the staging and the terrain without the feature program | its stand-alone tree holds no `worldgen_decoration` and no `worldgen_feature_place` |
 | `worldgen_terrain` against `worldgen_decoration`; no edge after `block_state`, `beta_chunk_seed` and the scratch split | determination 14 | the same crate | the same tree |
 | `worldgen_staging` below `worldgen_terrain`: `terrain_column` makes a `FilledSnapshot` | determination 13 | `worldgen_decoration` and `vanilla_worldgen_features` take the staging without the terrain, after step 6 | the stand-alone tree of `vanilla_worldgen_features` holds `worldgen_staging` and no `worldgen_terrain` |
 | `worldgen_decoration` below `worldgen_structure_program` | determination 13 | `vanilla_worldgen_features` takes the feature program without the structure program | its stand-alone tree holds no `worldgen_structure_place` and no `worldgen_structure_program` |
 | `worldgen_seed_map` below the terrain | determination 13 | `worldgen_structure_program` and `vanilla_worldgen_structures`, after step 7. `structures/place.rs` names the index and no terrain file (measured). The structure arm of the plan is an estimate. | the stand-alone tree of `vanilla_worldgen_structures` holds `worldgen_seed_map` and no `worldgen_terrain` |
-| `worldgen_seed_map` below the structure program | determination 13 | `vanilla_worldgen_noise` takes the terrain and the seed map without the feature program | its stand-alone tree holds `worldgen_seed_map` and no `worldgen_feature_place` |
 | `worldgen_seed_map` and `worldgen_staging`; no edge | determination 14 | `worldgen_decoration` and `vanilla_worldgen_features` take the staging without the seed map | the stand-alone tree of `vanilla_worldgen_features` holds no `worldgen_seed_map` |
 
-The trait `Decoration` names `worldgen_feature`, `biome` and `worldgen_structure`. None of the
-three crates holds `worldgen_feature_place` in its tree. Thus the rows of `worldgen_staging`
-keep their check.
+This RFD drops two cuts of determination 13: `worldgen_staging` below `worldgen_decoration`,
+and `worldgen_seed_map` below the structure program. Their witness was a noise plugin without the
+feature program. The noise plugin always runs the feature program, so no crate takes that
+build. A dimension with no features has an empty program, and a dimension with no structures
+has empty structure tables.
+
+The staging names `worldgen_feature` for the survival table and the world states. That crate
+holds no `worldgen_feature_place` in its tree. Thus the other rows of `worldgen_staging` keep
+their check.
 
 The author measured the lower crates of the flat part: the stand-alone trees of `chunk` and
 `heightmap` hold no worldgen crate, and those of `biome_file`, `region_disk` and `engine_host`
@@ -804,7 +753,7 @@ are merged. Step 5b holds the cut of job 3.
    5c. It reads `Option<Res<SeedMap>>` and names no item of the generator. `beta_chunk_seed`
    becomes `LegacyRandom::beta_chunk_seed`.
 
-   This step does not depend on the answers to the trait `Decoration` or to `ColumnRegion`. It
+   This step does not depend on the answers to `FeatureDecoration` or to `ColumnRegion`. It
    moves no site of the table of step 5a, because job 2 of step A5 already rewrote those items.
 
    Entries: generator 38 to 36; `worldgen_seed_map` 9; `mcrs_minecraft_random` stays at 6. The
@@ -815,13 +764,12 @@ are merged. Step 5b holds the cut of job 3.
    `worldgen_seed_map`, `worldgen_structure`, `block_predicate`, `worldgen_feature`,
    `vanilla_worldgen`, and the fixtures crate of step A4.
 
-   The scheduler gets the type parameter of the trait `Decoration`. Until step 6 the host of
-   the trait is `FeatureDecoration`, with no type parameter, in `stages.rs` of the generator.
-   The body of `run` names only generator items. `WorldGenPlugin` of `vanilla_worldgen` adds
-   `NoiseWorldgenPlugin<FeatureDecoration>`. Step 6 moves the host to `worldgen_decoration` and
-   adds `S: StructureStage`.
+   The scheduler names `FeatureDecoration` in `stages.rs` of the generator. The body of `run`
+   names only generator items. `WorldGenPlugin` of `vanilla_worldgen` adds
+   `NoiseWorldgenPlugin`. Step 6 moves `FeatureDecoration` to `worldgen_decoration`.
 
-   The plan system calls `TerrainPlan::carvers`, then `D::plan`, then `TerrainPlan::build`.
+   The plan system calls `TerrainPlan::carvers`, then `FeatureDecoration::plan`, then
+   `TerrainPlan::build`.
    Thus the errors keep the order of today, as the section "The order of the plan" gives. A
    dimension with a bad carver table and a bad feature reports the carver error first.
 
@@ -896,8 +844,10 @@ witness pair; `grep -c '^wide-directory' .deslop-please.allow` does not go up. A
   name needs `dyn` or `Any`.
 - **A plugin crate for the legacy generator.** It is not a generator type, and no server removes
   it apart from the noise generator.
-- **`dyn Decoration` in the scheduler.** `AGENTS.md` forbids a trait object. The type parameter
-  has the cost that `mcrs_minecraft_server` names the full type.
+- **A trait `Decoration` with an empty host.** The scheduler had a type parameter for the
+  decoration, and the staging had the empty host `NoDecoration`. No crate used the empty host.
+  The concrete value `FeatureDecoration` replaces the trait, and an empty feature program means
+  no features. `dyn Decoration` is not an option: `AGENTS.md` forbids a trait object.
 - **`ColumnBlocks` in `chunk` or in a crate `worldgen_column`.** In `chunk`, the type makes a
   shallow module by the lint, and the flat kernel has no use for it. A crate for one buffer has
   no user of its own.
@@ -925,11 +875,11 @@ witness pair; `grep -c '^wide-directory' .deslop-please.allow` does not go up. A
    `ChunkGenerator`, and the update tool writes the registry.
 4. **The flat settings for structures and features.** The flat branch reads the layers and the
    biome only. If the specification of step 1 says that a flat dimension runs structures or
-   features, `worldgen_flat` gets the two seams of the noise pipeline, with the empty hosts as
-   the default. The profile row stays true.
-5. **The type parameter in the plugin group.** `mcrs_minecraft_server` names
-   `NoiseWorldgenPlugin<FeatureDecoration<VanillaStructures>>`. The alternative is an enum of
-   the stages in the server crate. The author prefers the parameter.
+   features, `worldgen_flat` gets the decoration value of the noise pipeline, with an empty
+   feature program as the default. The profile row stays true.
+5. **The structures in the plugin group.** `NoiseWorldgenPlugin` has no type parameter. Step 6
+   decides how a server removes the structures: a type parameter of `FeatureDecoration`, or an
+   enum of the stages in the server crate.
 6. **`engine_generation` in `crates/engine/host`.** RFD 36 makes that directory. Its count after
    RFD 36 is not measured here.
 
@@ -1054,6 +1004,7 @@ at commit `77cceb3c7`.
   trait `Decoration` gives the tables, the world states and the climate. The cell builder of
   the noise plugin builds the index.
 - `ColumnRegion` takes the host as a type parameter and reads the survival rule through it.
+  The note of 2026-12-15 replaces this answer and the answer above.
 - The maintainer ruled that no new crate takes the panic expectation of the generator. Step 5a
   rewrites 56 sites first; the maintainer counted about 40.
 - The cut of the seed map does not depend on the trait, so it is step 5b.
@@ -1065,12 +1016,12 @@ at commit `77cceb3c7`.
   staging has 8 entries.
 - `WorldgenTemplates` behind the feature `bevy` of the staging is allowed. It is the one
   resource that `AGENTS.md` lets that feature add.
-- The trait names no `Arc`. Its three accessors return a borrow.
+- `world_states` and `climate` of `FeatureDecoration` return a borrow, not an `Arc`.
 - The item-level expectations of clippy and of the ECS lint move unchanged with their items. An
   expectation that moves is not a new use. Step 5a removes an expectation that its rewrite
   makes unfulfilled.
 - Step 5c is a refactor, so it keeps the order of the plan errors of today. The plan system
-  calls the carver part of the terrain before `D::plan`.
+  calls the carver part of the terrain before `FeatureDecoration::plan`.
 - Step 5a merges into `main` alone.
 
 2026-12-10, rulings of the lead on the questions of step 5c:
@@ -1083,7 +1034,8 @@ at commit `77cceb3c7`.
   scheduler moves its context into tasks on the pool, so this is a real seam between threads.
   `SeedMap` is the one owner. A task holds its clone of the handle only for the life of the task.
 - The plan system logs the missing tables in a new order. `D::Tables` is opaque to the noise
-  plugin, so each host logs its own lines. The refactor accepts this change of order.
+  plugin, so each host logs its own lines. The refactor accepts this change of order. The note
+  of 2026-12-15 replaces this ruling: a missing table is a load error.
 - `stored_biomes.rs` goes to the staging after the terrain crate exists. Its test module splits by
   the items that each test reads. The two tests of `real_column` read `upscale_biomes` and
   `multi_noise_grid`. They go to the test module of `column_biomes` in the terrain. The terrain sees
@@ -1130,4 +1082,12 @@ dev-dependency cycle. The sections "The crate map" and "The column biomes and th
 `ColumnRegion` in the signature of `run`, and `ColumnRegion` names the trait in its type parameter.
 Two modules make a module cycle. Thus `column_region.rs` holds the trait, `NoDecoration` and
 `ColumnRegion`. `WorldgenTemplates` goes to `worldgen_templates.rs`, the file of its name.
-`worldgen_staging` has no `decoration.rs`.
+`worldgen_staging` has no `decoration.rs`. The note of 2026-12-15 deletes the trait.
+
+2026-12-15, the trait `Decoration` is deleted. The noise plugin had one production host,
+`FeatureDecoration`, and no crate used `NoDecoration`. The scheduler now takes the concrete
+value `FeatureDecoration`, and `NoiseWorldgenPlugin` has no type parameter. An empty feature
+program means no features, and empty structure tables mean no structures. A missing table of
+the features or of the structures is a load error. `ColumnRegion` holds the survival table of
+`worldgen_feature`. The two cuts of determination 13 that needed a noise plugin without the
+feature program are dropped.

@@ -177,6 +177,7 @@ bevy_asset.workspace = true
 bytes.workspace = true
 mcrs_minecraft_block_entity.workspace = true
 mcrs_minecraft_command.workspace = true
+mcrs_minecraft_biome.workspace = true
 mcrs_minecraft_biome_file.workspace = true
 mcrs_minecraft_item = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_item_key.workspace = true
@@ -210,6 +211,7 @@ mcrs_minecraft_snbt.workspace = true
 mcrs_minecraft_client_jar = { workspace = true, features = ["test-support"] }
 mcrs_minecraft_worldgen_generator = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_worldgen_terrain.workspace = true
+mcrs_minecraft_worldgen_seed_map.workspace = true
 mcrs_minecraft_worldgen_density_router.workspace = true
 mcrs_minecraft_worldgen_density_function.workspace = true
 criterion = { workspace = true }

@@ -1,17 +1,15 @@
 use glam::IVec3;
 use mcrs_minecraft_core::{Direction, Mirror};
-use mcrs_minecraft_random::worldgen::WorldgenRandom;
 use mcrs_minecraft_structure_piece::piece::LiquidSettings;
 use mcrs_minecraft_worldgen_feature::compile::{BlockResolver, FeatureCompileError};
 use mcrs_minecraft_worldgen_feature::placer::WorldGenVolume;
-use mcrs_minecraft_worldgen_feature::template::data_markers;
 use mcrs_minecraft_worldgen_structure::frozen::FrozenStructures;
 use mcrs_minecraft_worldgen_structure::piece::EndCityPiece;
 use mcrs_minecraft_worldgen_template_place::{
-    CompiledChain, EntitySpawning, GeneratedEntity, elytra_frame, ignore_blocks, place_positional,
-    shulker,
+    CompiledChain, EntitySpawning, PieceTarget, PosedTemplate, elytra_frame, ignore_blocks,
+    place_positional, shulker,
 };
-use mcrs_voxel::{BlockPos, BoundingBox};
+use mcrs_voxel::BlockPos;
 
 use crate::template_piece::seed_container_loot;
 use mcrs_minecraft_block_key::block_keys::Block;
@@ -31,22 +29,11 @@ impl EndCityChains {
     }
 }
 
-#[cfg_attr(
-    mcrs_lint,
-    expect(
-        mcrs::too_many_arguments,
-        reason = "independent inputs of one piece's post-process"
-    )
-)]
 pub fn place_end_city_piece<W: WorldGenVolume>(
     chains: &EndCityChains,
     frozen: &FrozenStructures,
     piece: &EndCityPiece,
-    reference: IVec3,
-    clip: BoundingBox,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
-    spawns: &mut Vec<GeneratedEntity>,
+    target: &mut PieceTarget<'_, W>,
 ) {
     let (Some(template), Some(manifest)) = (
         frozen.templates.get(piece.template.0 as usize),
@@ -59,48 +46,42 @@ pub fn place_end_city_piece<W: WorldGenVolume>(
     } else {
         &chains.keep_air
     };
-    let Some(palette) = place_positional(
+    let posed = PosedTemplate {
         template,
-        piece.position,
-        piece.rotation,
-        Mirror::None,
-        IVec3::ZERO,
-        clip,
+        position: piece.position,
+        rotation: piece.rotation,
+        mirror: Mirror::None,
+        pivot: IVec3::ZERO,
+    };
+    let Some(palette) = place_positional(
+        posed,
         chain,
         LiquidSettings::ApplyWaterlogging,
         EntitySpawning::Skip,
-        reference,
-        volume,
-        rng,
-        spawns,
+        target,
     ) else {
         return;
     };
+    let PieceTarget {
+        site, spawns, clip, ..
+    } = target;
     let markers = manifest.markers.get(palette).map_or(&[][..], Vec::as_slice);
-    for (pos, metadata) in data_markers(
-        markers,
-        piece.position,
-        Mirror::None,
-        piece.rotation,
-        IVec3::ZERO,
-        None,
-    ) {
+    for (pos, metadata) in posed.markers(markers, None) {
         if metadata.starts_with("Chest") {
             let chest = BlockPos::from(pos - IVec3::Y);
             if clip.is_inside(chest) {
                 seed_container_loot(
-                    volume,
+                    site,
                     chest,
                     mcrs_minecraft_loot::loot_table_keys::CHESTS_END_CITY_TREASURE,
-                    rng,
                 );
             }
         } else if clip.is_inside(pos.into()) {
             if metadata.starts_with("Sentry") {
-                spawns.push(shulker(pos.into(), rng));
+                spawns.push(shulker(pos.into(), site.rng));
             } else if metadata.starts_with("Elytra") {
                 let facing = piece.rotation.rotate(Direction::South);
-                spawns.push(elytra_frame(pos.into(), facing, rng));
+                spawns.push(elytra_frame(pos.into(), facing, site.rng));
             }
         }
     }

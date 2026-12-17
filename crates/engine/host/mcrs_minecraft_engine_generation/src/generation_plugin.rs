@@ -54,23 +54,15 @@ fn route_column_requests(
 
 fn deliver_generated_columns(
     mut cells: ResMut<DimCells>,
-    mut generation: Query<(&mut ColumnRequests, &mut ColumnAnswers)>,
+    mut generation: Query<(Entity, &mut ColumnRequests, &mut ColumnAnswers)>,
 ) {
-    for (mut requests, mut answers) in &mut generation {
+    for (label, mut requests, mut answers) in &mut generation {
         if answers.is_empty() {
             continue;
         }
         for answer in answers.drain_in_column_order() {
-            let Some(askers) = requests.take_askers(answer.column) else {
-                continue;
-            };
-            let Some((last, rest)) = askers.split_last() else {
-                continue;
-            };
-            for &cell in rest {
-                cells.deliver_generated(cell, answer.clone());
-            }
-            cells.deliver_generated(*last, answer);
+            let askers = requests.take_askers(answer.column);
+            cells.deliver_generated(label, answer, askers.as_deref().unwrap_or(&[]));
         }
     }
 }

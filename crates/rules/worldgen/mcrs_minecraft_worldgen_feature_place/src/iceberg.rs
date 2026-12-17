@@ -2,7 +2,7 @@ use glam::IVec3;
 use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
-use mcrs_minecraft_worldgen_feature::placer::{StateMask, WorldGenVolume};
+use mcrs_minecraft_worldgen_feature::placer::{Site, StateMask, WorldGenVolume};
 use mcrs_voxel::BlockPos;
 
 #[derive(Clone, Debug)]
@@ -28,26 +28,25 @@ struct Iceberg {
 
 pub fn place_iceberg<W: WorldGenVolume>(
     cfg: &CompiledIceberg,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     at: BlockPos,
 ) -> bool {
-    let origin = BlockPos::new(at.x, volume.extent().sea_level, at.z);
-    let snow_on_top = rng.next_f64() > 0.7;
-    let shape_angle = rng.next_f64() * 2.0 * std::f64::consts::PI;
-    let ellipse_a = 11 - rng.next_i32_bound(5);
-    let ellipse_c = 3 + rng.next_i32_bound(3);
-    let is_ellipse = rng.next_f64() > 0.7;
+    let origin = BlockPos::new(at.x, site.volume.extent().sea_level, at.z);
+    let snow_on_top = site.rng.next_f64() > 0.7;
+    let shape_angle = site.rng.next_f64() * 2.0 * std::f64::consts::PI;
+    let ellipse_a = 11 - site.rng.next_i32_bound(5);
+    let ellipse_c = 3 + site.rng.next_i32_bound(3);
+    let is_ellipse = site.rng.next_f64() > 0.7;
     let mut over_water = if is_ellipse {
-        rng.next_i32_bound(6) + 6
+        site.rng.next_i32_bound(6) + 6
     } else {
-        rng.next_i32_bound(15) + 3
+        site.rng.next_i32_bound(15) + 3
     };
-    if !is_ellipse && rng.next_f64() > 0.9 {
-        over_water += rng.next_i32_bound(19) + 7;
+    if !is_ellipse && site.rng.next_f64() > 0.9 {
+        over_water += site.rng.next_i32_bound(19) + 7;
     }
-    let under_water = (over_water + rng.next_i32_bound(11)).min(18);
-    let width = (over_water + rng.next_i32_bound(7) - rng.next_i32_bound(5)).min(11);
+    let under_water = (over_water + site.rng.next_i32_bound(11)).min(18);
+    let width = (over_water + site.rng.next_i32_bound(7) - site.rng.next_i32_bound(5)).min(11);
     let berg = Iceberg {
         origin,
         snow_on_top,
@@ -66,7 +65,7 @@ pub fn place_iceberg<W: WorldGenVolume>(
                 let radius = if is_ellipse {
                     radius_ellipse(y_off, over_water, width)
                 } else {
-                    radius_round(rng, y_off, over_water, width)
+                    radius_round(site.rng, y_off, over_water, width)
                 };
                 if is_ellipse || xo < radius {
                     let local = IVec3::new(xo, y_off, zo);
@@ -74,13 +73,13 @@ pub fn place_iceberg<W: WorldGenVolume>(
                         height: over_water,
                         a,
                     };
-                    generate_block(cfg, volume, rng, &berg, layer, local, radius);
+                    generate_block(cfg, site, &berg, layer, local, radius);
                 }
             }
         }
     }
 
-    smooth(cfg, volume, &berg);
+    smooth(cfg, site, &berg);
 
     for xo in -a..a {
         for zo in -a..a {
@@ -92,14 +91,14 @@ pub fn place_iceberg<W: WorldGenVolume>(
                 } else {
                     a
                 };
-                let radius = radius_steep(rng, -y_off, under_water, width);
+                let radius = radius_steep(site.rng, -y_off, under_water, width);
                 if xo < radius {
                     let local = IVec3::new(xo, y_off, zo);
                     let layer = Layer {
                         height: under_water,
                         a: layer_a,
                     };
-                    generate_block(cfg, volume, rng, &berg, layer, local, radius);
+                    generate_block(cfg, site, &berg, layer, local, radius);
                 }
                 y_off -= 1;
             }
@@ -107,20 +106,19 @@ pub fn place_iceberg<W: WorldGenVolume>(
     }
 
     let cut_out = if is_ellipse {
-        rng.next_f64() > 0.1
+        site.rng.next_f64() > 0.1
     } else {
-        rng.next_f64() > 0.7
+        site.rng.next_f64() > 0.7
     };
     if cut_out {
-        generate_cut_out(cfg, volume, rng, &berg);
+        generate_cut_out(cfg, site, &berg);
     }
     true
 }
 
 fn generate_cut_out<W: WorldGenVolume>(
     cfg: &CompiledIceberg,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     berg: &Iceberg,
 ) {
     let Iceberg {
@@ -131,19 +129,19 @@ fn generate_cut_out<W: WorldGenVolume>(
         shape_angle,
         ..
     } = *berg;
-    let sign_x = if rng.next_bool() { -1 } else { 1 };
-    let sign_z = if rng.next_bool() { -1 } else { 1 };
+    let sign_x = if site.rng.next_bool() { -1 } else { 1 };
+    let sign_z = if site.rng.next_bool() { -1 } else { 1 };
     let near = (width - width / 2 - 1).max(1);
-    let mut x_off = rng.next_i32_bound((width / 2 - 2).max(1));
-    if rng.next_bool() {
-        x_off = width / 2 + 1 - rng.next_i32_bound(near);
+    let mut x_off = site.rng.next_i32_bound((width / 2 - 2).max(1));
+    if site.rng.next_bool() {
+        x_off = width / 2 + 1 - site.rng.next_i32_bound(near);
     }
-    let mut z_off = rng.next_i32_bound((width / 2 - 2).max(1));
-    if rng.next_bool() {
-        z_off = width / 2 + 1 - rng.next_i32_bound(near);
+    let mut z_off = site.rng.next_i32_bound((width / 2 - 2).max(1));
+    if site.rng.next_bool() {
+        z_off = width / 2 + 1 - site.rng.next_i32_bound(near);
     }
     if is_ellipse {
-        x_off = rng.next_i32_bound((ellipse_a - 5).max(1));
+        x_off = site.rng.next_i32_bound((ellipse_a - 5).max(1));
         z_off = x_off;
     }
 
@@ -151,19 +149,19 @@ fn generate_cut_out<W: WorldGenVolume>(
     let angle = if is_ellipse {
         shape_angle + std::f64::consts::FRAC_PI_2
     } else {
-        rng.next_f64() * 2.0 * std::f64::consts::PI
+        site.rng.next_f64() * 2.0 * std::f64::consts::PI
     };
 
     let cut = Cut { local, angle };
     for y_off in 0..height - 3 {
-        let radius = radius_round(rng, y_off, height, width);
-        carve(cfg, volume, berg, cut, radius, y_off, Waterline::Dry);
+        let radius = radius_round(site.rng, y_off, height, width);
+        carve(cfg, site, berg, cut, radius, y_off, Waterline::Dry);
     }
 
     let mut y_off = -1;
-    while y_off > -height + rng.next_i32_bound(5) {
-        let radius = radius_steep(rng, -y_off, height, width);
-        carve(cfg, volume, berg, cut, radius, y_off, Waterline::Underwater);
+    while y_off > -height + site.rng.next_i32_bound(5) {
+        let radius = radius_steep(site.rng, -y_off, height, width);
+        carve(cfg, site, berg, cut, radius, y_off, Waterline::Underwater);
         y_off -= 1;
     }
 }
@@ -188,7 +186,7 @@ struct Layer {
 
 fn carve<W: WorldGenVolume>(
     cfg: &CompiledIceberg,
-    volume: &mut W,
+    site: &mut Site<'_, W>,
     berg: &Iceberg,
     cut: Cut,
     radius: i32,
@@ -205,19 +203,19 @@ fn carve<W: WorldGenVolume>(
                 continue;
             }
             let pos = BlockPos::new(origin.x + xo, origin.y + y_off, origin.z + zo);
-            let state = volume.get(pos);
+            let state = site.get(pos);
             if !cfg.iceberg_mask.contains(state.0 as usize)
                 && !cfg.snow_block_mask.contains(state.0 as usize)
             {
                 continue;
             }
             match waterline {
-                Waterline::Underwater => volume.set(pos, volume.world().water),
+                Waterline::Underwater => site.set(pos, site.states.water),
                 Waterline::Dry => {
-                    volume.set(pos, volume.world().air);
-                    let above = volume.get(pos + IVec3::Y);
+                    site.set(pos, site.states.air);
+                    let above = site.get(pos + IVec3::Y);
                     if cfg.snow_layer_mask.contains(above.0 as usize) {
-                        volume.set(pos + IVec3::Y, volume.world().air);
+                        site.set(pos + IVec3::Y, site.states.air);
                     }
                 }
             }
@@ -227,8 +225,7 @@ fn carve<W: WorldGenVolume>(
 
 fn generate_block<W: WorldGenVolume>(
     cfg: &CompiledIceberg,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     berg: &Iceberg,
     layer: Layer,
     local: IVec3,
@@ -251,7 +248,7 @@ fn generate_block<W: WorldGenVolume>(
             berg.shape_angle,
         )
     } else {
-        signed_distance_circle(rng, xo, zo, radius)
+        signed_distance_circle(site.rng, xo, zo, radius)
     };
     if distance >= 0.0 {
         return;
@@ -259,57 +256,49 @@ fn generate_block<W: WorldGenVolume>(
     let compare = if is_ellipse {
         -0.5
     } else {
-        f64::from(-6 - rng.next_i32_bound(3))
+        f64::from(-6 - site.rng.next_i32_bound(3))
     };
-    if distance > compare && rng.next_f64() > 0.9 {
+    if distance > compare && site.rng.next_f64() > 0.9 {
         return;
     }
-    set_iceberg_block(
-        cfg,
-        volume,
-        rng,
-        berg,
-        berg.origin + local,
-        height - y_off,
-        height,
-    );
+    set_iceberg_block(cfg, site, berg, berg.origin + local, height - y_off, height);
 }
 
 fn set_iceberg_block<W: WorldGenVolume>(
     cfg: &CompiledIceberg,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     berg: &Iceberg,
     pos: BlockPos,
     depth: i32,
     height: i32,
 ) {
     let (is_ellipse, snow_on_top) = (berg.is_ellipse, berg.snow_on_top);
-    let state = volume.get(pos);
+    let state = site.get(pos);
     let index = state.0 as usize;
-    if !(volume.world().air_states.contains(index)
+    if !(site.states.air_states.contains(index)
         || cfg.snow_block_mask.contains(index)
         || cfg.ice_mask.contains(index)
-        || volume.world().water_states.contains(index))
+        || site.states.water_states.contains(index))
     {
         return;
     }
-    let randomness = !is_ellipse || rng.next_f64() > 0.05;
+    let randomness = !is_ellipse || site.rng.next_f64() > 0.05;
     let divisor = if is_ellipse { 3 } else { 2 };
-    let water = volume.world().water_states.contains(index);
+    let water = site.states.water_states.contains(index);
     if snow_on_top
         && !water
         && f64::from(depth)
-            <= f64::from(rng.next_i32_bound((height / divisor).max(1))) + f64::from(height) * 0.6
+            <= f64::from(site.rng.next_i32_bound((height / divisor).max(1)))
+                + f64::from(height) * 0.6
         && randomness
     {
-        volume.set(pos, cfg.snow_block);
+        site.set(pos, cfg.snow_block);
     } else {
-        volume.set(pos, cfg.state);
+        site.set(pos, cfg.state);
     }
 }
 
-fn smooth<W: WorldGenVolume>(cfg: &CompiledIceberg, volume: &mut W, berg: &Iceberg) {
+fn smooth<W: WorldGenVolume>(cfg: &CompiledIceberg, site: &mut Site<'_, W>, berg: &Iceberg) {
     let (origin, height) = (berg.origin, berg.over_water);
     let a = if berg.is_ellipse {
         berg.ellipse_a
@@ -320,28 +309,28 @@ fn smooth<W: WorldGenVolume>(cfg: &CompiledIceberg, volume: &mut W, berg: &Icebe
         for z in -a..=a {
             for y_off in 0..=height {
                 let pos = BlockPos::new(origin.x + x, origin.y + y_off, origin.z + z);
-                let state = volume.get(pos);
+                let state = site.get(pos);
                 let iceberg = cfg.iceberg_mask.contains(state.0 as usize);
                 if !iceberg && !cfg.snow_layer_mask.contains(state.0 as usize) {
                     continue;
                 }
-                let below = volume.get(pos - IVec3::Y);
-                if volume.world().air_states.contains(below.0 as usize) {
-                    volume.set(pos, volume.world().air);
-                    volume.set(pos + IVec3::Y, volume.world().air);
+                let below = site.get(pos - IVec3::Y);
+                if site.states.air_states.contains(below.0 as usize) {
+                    site.set(pos, site.states.air);
+                    site.set(pos + IVec3::Y, site.states.air);
                 } else if iceberg {
                     let sides = [
-                        volume.get(pos - IVec3::X),
-                        volume.get(pos + IVec3::X),
-                        volume.get(pos - IVec3::Z),
-                        volume.get(pos + IVec3::Z),
+                        site.get(pos - IVec3::X),
+                        site.get(pos + IVec3::X),
+                        site.get(pos - IVec3::Z),
+                        site.get(pos + IVec3::Z),
                     ];
                     let exposed = sides
                         .iter()
                         .filter(|&&side| !cfg.iceberg_mask.contains(side.0 as usize))
                         .count();
                     if exposed >= 3 {
-                        volume.set(pos, volume.world().air);
+                        site.set(pos, site.states.air);
                     }
                 }
             }
@@ -402,7 +391,7 @@ mod tests {
     use mcrs_minecraft_random::worldgen::WorldgenRandom;
 
     use super::*;
-    use mcrs_minecraft_worldgen_fixtures::FakeVolume;
+    use mcrs_minecraft_worldgen_feature::placer::{BoxRegion, with_site};
 
     const PACKED_ICE: VoxelId = VoxelId(1);
     const BLUE_ICE: VoxelId = VoxelId(2);
@@ -424,14 +413,14 @@ mod tests {
         }
     }
 
-    fn ocean() -> FakeVolume {
-        let mut volume = FakeVolume::default();
+    fn ocean() -> BoxRegion {
+        let mut volume = BoxRegion::arena();
         volume.world.water = WATER;
         volume.world.water_states = mask_of([WATER.0]);
         for x in ORIGIN.x - 20..=ORIGIN.x + 20 {
             for z in ORIGIN.z - 20..=ORIGIN.z + 20 {
                 for y in SEA_LEVEL - 24..=SEA_LEVEL {
-                    volume.blocks.insert((x, y, z), WATER);
+                    volume.seed(BlockPos::new(x, y, z), WATER);
                 }
             }
         }
@@ -468,7 +457,9 @@ mod tests {
             .expect("a round iceberg without snow");
         let mut volume = ocean();
         let mut rng = WorldgenRandom::new(seed);
-        place_iceberg(&cfg, &mut volume, &mut rng, ORIGIN);
+        with_site(&mut volume, &mut rng, |site| {
+            place_iceberg(&cfg, site, ORIGIN)
+        });
         assert_eq!(
             (seed, rng.next_i64()),
             (PINNED_ROUND_SEED, PINNED_ROUND_TAIL)
@@ -488,10 +479,13 @@ mod tests {
                 let (_, _, over_water, under_water) = prelude(seed);
                 let mut volume = ocean();
                 let mut rng = WorldgenRandom::new(seed);
-                assert!(place_iceberg(&cfg, &mut volume, &mut rng, ORIGIN));
-                for ((x, y, z), _) in &volume.writes {
+                assert!(with_site(&mut volume, &mut rng, |site| place_iceberg(
+                    &cfg, site, ORIGIN
+                )));
+                for (pos, _) in &volume.writes {
+                    let (x, y, z) = (pos.x, pos.y, pos.z);
                     assert!(
-                        *y <= SEA_LEVEL + over_water && *y > SEA_LEVEL - under_water,
+                        y <= SEA_LEVEL + over_water && y > SEA_LEVEL - under_water,
                         "seed {seed} wrote at y {y}, outside {} .. {}",
                         SEA_LEVEL - under_water,
                         SEA_LEVEL + over_water

@@ -2,7 +2,9 @@ use glam::IVec3;
 use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
-use mcrs_minecraft_worldgen_feature::placer::{BiomeMask, Predicate, WorldGenVolume, WorldStates};
+use mcrs_minecraft_worldgen_feature::placer::{
+    BiomeMask, Predicate, Site, WorldGenVolume, WorldStates,
+};
 use mcrs_voxel::BlockPos;
 
 use mcrs_minecraft_worldgen_tree_place::provider::StateProvider;
@@ -47,18 +49,16 @@ fn on_shell(grid: &[bool], x: usize, z: usize, y: usize) -> bool {
 
 pub fn place_lake<W: WorldGenVolume>(
     config: &CompiledLake,
-    world: &WorldStates,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     origin: BlockPos,
 ) -> bool {
-    if origin.y <= volume.extent().min_y + 4 {
+    if origin.y <= site.volume.extent().min_y + 4 {
         return false;
     }
     let origin = origin + IVec3::new(-8, -4, -8);
-    let grid = carve_blobs(rng);
+    let grid = carve_blobs(site.rng);
 
-    let fluid = config.fluid.state(volume, rng, origin);
+    let fluid = config.fluid.state(site, origin);
 
     for x in 0..WIDTH {
         for z in 0..WIDTH {
@@ -67,14 +67,14 @@ pub fn place_lake<W: WorldGenVolume>(
                     continue;
                 }
                 let pos = origin + IVec3::new(x as i32, y as i32, z as i32);
-                let state = volume.get(pos);
-                if y >= 4 && is_liquid(world, state) {
+                let state = site.get(pos);
+                if y >= 4 && is_liquid(site.states, state) {
                     return false;
                 }
-                if y < 4 && !world.solid.contains(state.0 as usize) && state != fluid {
+                if y < 4 && !site.states.solid.contains(state.0 as usize) && state != fluid {
                     return false;
                 }
-                if !config.can_place_feature.test(volume, pos) {
+                if !config.can_place_feature.test(site, pos) {
                     return false;
                 }
             }
@@ -88,46 +88,46 @@ pub fn place_lake<W: WorldGenVolume>(
                     continue;
                 }
                 let pos = origin + IVec3::new(x as i32, y as i32, z as i32);
-                if config.can_replace_with_air_or_fluid.test(volume, pos) {
-                    let state = if y >= 4 { world.cave_air } else { fluid };
-                    volume.set(pos, state);
+                if config.can_replace_with_air_or_fluid.test(site, pos) {
+                    let state = if y >= 4 { site.states.cave_air } else { fluid };
+                    site.set(pos, state);
                 }
             }
         }
     }
 
-    let barrier = config.barrier.state(volume, rng, origin);
-    if !world.air_states.contains(barrier.0 as usize) {
+    let barrier = config.barrier.state(site, origin);
+    if !site.states.air_states.contains(barrier.0 as usize) {
         for x in 0..WIDTH {
             for z in 0..WIDTH {
                 for y in 0..DEPTH {
                     if !on_shell(&grid, x, z, y) {
                         continue;
                     }
-                    if y >= 4 && rng.next_i32_bound(2) == 0 {
+                    if y >= 4 && site.rng.next_i32_bound(2) == 0 {
                         continue;
                     }
                     let pos = origin + IVec3::new(x as i32, y as i32, z as i32);
-                    if volume.holds(&world.solid, pos)
-                        && config.can_replace_with_barrier.test(volume, pos)
+                    if site.holds(&site.states.solid, pos)
+                        && config.can_replace_with_barrier.test(site, pos)
                     {
-                        volume.set(pos, barrier);
+                        site.set(pos, barrier);
                     }
                 }
             }
         }
     }
 
-    if world.water_states.contains(fluid.0 as usize) {
+    if site.states.water_states.contains(fluid.0 as usize) {
         for x in 0..WIDTH {
             for z in 0..WIDTH {
                 let pos = origin + IVec3::new(x as i32, 4, z as i32);
                 let freezes = config
                     .freezing_biomes
-                    .contains(usize::from(volume.biome(pos)))
-                    && volume.holds(&world.freezable_water, pos);
-                if freezes && config.can_replace_with_air_or_fluid.test(volume, pos) {
-                    volume.set(pos, config.ice);
+                    .contains(usize::from(site.biome(pos)))
+                    && site.holds(&site.states.freezable_water, pos);
+                if freezes && config.can_replace_with_air_or_fluid.test(site, pos) {
+                    site.set(pos, config.ice);
                 }
             }
         }
@@ -172,7 +172,7 @@ mod tests {
     use mcrs_minecraft_random::worldgen::WorldgenRandom;
 
     use super::*;
-    use mcrs_minecraft_worldgen_fixtures::FakeVolume;
+    use mcrs_minecraft_worldgen_feature::placer::{BoxRegion, with_site};
 
     const STONE: VoxelId = VoxelId(1);
     const LAVA: VoxelId = VoxelId(2);
@@ -196,8 +196,8 @@ mod tests {
 
     const ORIGIN: BlockPos = BlockPos::new(0, 40, 0);
 
-    fn solid_rock() -> FakeVolume {
-        let mut volume = FakeVolume::default();
+    fn solid_rock() -> BoxRegion {
+        let mut volume = BoxRegion::arena();
         volume.world.cave_air = CAVE_AIR;
         volume.world.water_states = mask_of([WATER, FLOWING_WATER, FALLING_WATER]);
         volume.world.freezable_water = mask_of([WATER]);
@@ -206,7 +206,7 @@ mod tests {
         for x in -16..=16 {
             for z in -16..=16 {
                 for y in 20..=60 {
-                    volume.blocks.insert((x, y, z), STONE);
+                    volume.seed(BlockPos::new(x, y, z), STONE);
                 }
             }
         }
@@ -218,14 +218,11 @@ mod tests {
         let mut volume = solid_rock();
         let mut rng = WorldgenRandom::new(1);
         let before = rng.clone();
-        let world = volume.world.clone();
-        assert!(!place_lake(
+        assert!(!with_site(&mut volume, &mut rng, |site| place_lake(
             &config(LAVA),
-            &world,
-            &mut volume,
-            &mut rng,
+            site,
             BlockPos::new(0, -60, 0)
-        ));
+        )));
         assert_eq!(rng, before);
     }
 
@@ -234,14 +231,11 @@ mod tests {
         let mut volume = solid_rock();
         let mut rng = WorldgenRandom::new(0x1a4e);
         let mut replay = rng.clone();
-        let world = volume.world.clone();
-        assert!(place_lake(
+        assert!(with_site(&mut volume, &mut rng, |site| place_lake(
             &config(LAVA),
-            &world,
-            &mut volume,
-            &mut rng,
+            site,
             ORIGIN
-        ));
+        )));
 
         let spots = replay.next_i32_bound(4) + 4;
         for _ in 0..spots * 6 {
@@ -255,11 +249,11 @@ mod tests {
         let below = volume
             .writes
             .iter()
-            .any(|((_, y, _), state)| *state == LAVA && *y < ORIGIN.y);
+            .any(|(pos, state)| *state == LAVA && pos.y < ORIGIN.y);
         let above = volume
             .writes
             .iter()
-            .any(|((_, y, _), state)| *state == CAVE_AIR && *y >= ORIGIN.y);
+            .any(|(pos, state)| *state == CAVE_AIR && pos.y >= ORIGIN.y);
         assert!(below, "the bottom half is fluid");
         assert!(above, "the top half is cave air");
     }
@@ -285,19 +279,16 @@ mod tests {
         for x in -16..=16 {
             for z in -16..=16 {
                 for y in ORIGIN.y..=ORIGIN.y + 4 {
-                    volume.blocks.insert((x, y, z), WATER);
+                    volume.seed(BlockPos::new(x, y, z), WATER);
                 }
             }
         }
         let mut rng = WorldgenRandom::new(0x1a4e);
-        let world = volume.world.clone();
-        assert!(!place_lake(
+        assert!(!with_site(&mut volume, &mut rng, |site| place_lake(
             &config(LAVA),
-            &world,
-            &mut volume,
-            &mut rng,
+            site,
             ORIGIN
-        ));
+        )));
         assert!(volume.writes.is_empty());
     }
 
@@ -310,17 +301,14 @@ mod tests {
         ] {
             let mut volume = solid_rock();
             let corner = BlockPos::new(ORIGIN.x - 8, ORIGIN.y, ORIGIN.z - 8);
-            volume.blocks.insert((corner.x, corner.y, corner.z), water);
+            volume.seed(BlockPos::new(corner.x, corner.y, corner.z), water);
             let mut rng = WorldgenRandom::new(0x1a4e);
-            let world = volume.world.clone();
-            assert!(place_lake(
+            assert!(with_site(&mut volume, &mut rng, |site| place_lake(
                 &config(WATER),
-                &world,
-                &mut volume,
-                &mut rng,
+                site,
                 ORIGIN
-            ));
-            assert_eq!(volume.get(corner), frozen, "{water:?}");
+            )));
+            assert_eq!(volume.voxel_in_area(corner), frozen, "{water:?}");
         }
     }
 }

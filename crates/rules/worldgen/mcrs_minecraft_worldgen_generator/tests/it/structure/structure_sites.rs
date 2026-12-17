@@ -2,6 +2,7 @@ use super::super::fault::Checked;
 use super::super::fault::Fault;
 use super::super::fault::OrFault;
 use mcrs_minecraft_resource::ResourceLocationBuf;
+use mcrs_minecraft_volume::ColumnLayout;
 use mcrs_minecraft_worldgen_seed_map::HeightProbe;
 use mcrs_voxel::ColumnPos;
 use std::sync::Arc;
@@ -20,9 +21,8 @@ use mcrs_minecraft_registry_fixtures::corpus_climate;
 use mcrs_minecraft_worldgen_corpus_fixtures::support::build_settings_router;
 use mcrs_minecraft_worldgen_generator::structures::live_sets;
 use mcrs_minecraft_worldgen_generator_fixtures::structures::frozen_shared;
-use mcrs_minecraft_worldgen_seed_map::EndBiomes;
+use mcrs_minecraft_worldgen_seed_map::StructureIndex;
 use mcrs_minecraft_worldgen_seed_map::base_height;
-use mcrs_minecraft_worldgen_seed_map::{BiomeLookup, IndexInputs, StructureIndex};
 use mcrs_minecraft_worldgen_structure::frozen::{DimensionStructureTables, StructureKind};
 use mcrs_minecraft_worldgen_structure::site::Site;
 
@@ -190,36 +190,20 @@ pub(crate) fn build_index(dimension: &Dimension, seed: i64) -> Checked<Structure
         frozen: Arc::clone(frozen),
         live: live_sets(frozen, &mask)?,
     };
-    let biomes = match source {
-        BiomeSource::MultiNoise(multi) => BiomeLookup::MultiNoise(
-            mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::preset_tables()
-                .table_of(multi)?,
-        ),
-        BiomeSource::TheEnd => BiomeLookup::TheEnd(
-            EndBiomes::from_lookup(|key| {
-                mcrs_minecraft_registry_fixtures::biome_id(
-                    mcrs_minecraft_registry_fixtures::test_registries(),
-                    &key.location().to_string(),
-                )
-                .ok()
-            })
-            .or_fault("the end biomes")?,
-        ),
-        _ => return Err(Fault::new("the dimension has no structure biome lookup")),
-    };
-    StructureIndex::new(IndexInputs {
-        tables: Arc::new(tables),
-        seed,
-        terrain: Arc::new(build_settings_router(dimension.settings, seed as u64)?),
+    let biomes = mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::column_biomes(source);
+    StructureIndex::new(
+        Arc::new(tables),
+        Arc::new(build_settings_router(dimension.settings, seed as u64)?),
         biomes,
-        predicates: heightmap_predicates(blocks(), block_tags().or_fault("the block tags")?),
-        world: Arc::clone(
-            mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::world_states(),
-        ),
-        climate: Arc::clone(corpus_climate().or_fault("the corpus climate")?),
-        accessor_min_y: dimension.accessor_min_y,
-        accessor_height: dimension.accessor_height,
-    })
+        heightmap_predicates(blocks(), block_tags().or_fault("the block tags")?),
+        Arc::clone(mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::world_states()),
+        Arc::clone(corpus_climate().or_fault("the corpus climate")?),
+        ColumnLayout::new(
+            dimension.accessor_min_y >> 4,
+            (dimension.accessor_height >> 4) as u32,
+        )
+        .or_fault("the dimension spans sections")?,
+    )
     .map_err(|error| Fault::new(format!("the corpus places no set at the origin: {error}")))
 }
 

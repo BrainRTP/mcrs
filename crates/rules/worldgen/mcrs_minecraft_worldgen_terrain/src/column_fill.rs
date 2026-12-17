@@ -1,94 +1,191 @@
-use crate::chunk_lattice::{CellFill, ChunkLattice, FillBuffers, LatticePlanes, chunk_cells};
-use crate::climate_box::ClimateBox;
-use crate::column_biomes::{ColumnBiomes, column_biome_palettes};
+use crate::chunk_lattice::{CellFill, DensityBuffers, KEPT_COLUMNS, LatticePlanes, chunk_cells};
 use glam::IVec3;
 use mcrs_minecraft_biome::zoom::FiddleCache;
 use mcrs_minecraft_chunk::VoxelId;
-use mcrs_minecraft_chunk::voxel_palette::{BiomePalette, BlockPalette};
+use mcrs_minecraft_chunk::voxel_palette::BiomePalette;
 use mcrs_minecraft_noise::sample_grid::SampleGrid;
+use mcrs_minecraft_volume::ColumnLayout;
 use mcrs_minecraft_worldgen::beard::Beard;
 use mcrs_minecraft_worldgen_aquifer::aquifer::FluidField;
 use mcrs_minecraft_worldgen_aquifer::aquifer_cells::AquiferCells;
 use mcrs_minecraft_worldgen_aquifer::aquifer_memory::AquiferMemory;
-use mcrs_minecraft_worldgen_density_router::{NoiseRouter, NoiseTerrain};
+use mcrs_minecraft_worldgen_density::program::Workspace;
+use mcrs_minecraft_worldgen_density_router::{NoiseRouter, NoiseTerrain, RouterKey};
+use mcrs_minecraft_worldgen_seed_map::BiomeBuffers;
+use mcrs_minecraft_worldgen_seed_map::{ClimateBox, ClimateSampleError};
+use mcrs_minecraft_worldgen_seed_map::{ColumnBiomes, column_biome_palettes};
 use mcrs_minecraft_worldgen_seed_map::{column_block, volume_barrier};
 use mcrs_minecraft_worldgen_staging::ColumnBlocks;
 use mcrs_voxel::ColumnPos;
 
-#[derive(Default)]
-pub struct ColumnCaches {
-    pub(crate) planes: LatticePlanes,
-    pub(crate) aquifer: AquiferMemory,
-    pub(crate) fiddle: FiddleCache,
-    pub(crate) fill: FillBuffers,
+pub struct FillCache {
+    owner: Option<RouterKey>,
+    planes: LatticePlanes,
+    aquifer: AquiferMemory,
+    fiddle: FiddleCache,
 }
 
-pub const NO_TOP: i32 = i32::MIN;
-
-pub struct FilledColumn<'a> {
-    pub biomes: Vec<BiomePalette>,
-    pub tops: [i32; 256],
-    pub material_surface: bool,
-    pub fluid: FluidField<'a>,
+impl Default for FillCache {
+    fn default() -> Self {
+        Self::with_capacity(KEPT_COLUMNS)
+    }
 }
 
-#[cfg_attr(
-    mcrs_lint,
-    expect(
-        mcrs::too_many_arguments,
-        reason = "independent inputs of one column fill"
-    )
-)]
-fn fill_column(
-    column: &mut ColumnBlocks,
-    block_x: i32,
-    block_z: i32,
-    terrain: &NoiseTerrain,
-    tops: &mut [i32; 256],
-    fluid: &mut FluidField<'_>,
-    beard: Option<&Beard>,
-    planes: &mut LatticePlanes,
-    fill: &mut FillBuffers,
-) {
-    let noise_router = &terrain.router;
-    let default_block = noise_router.default_block_state;
+impl FillCache {
+    pub fn with_capacity(columns: usize) -> Self {
+        Self {
+            owner: None,
+            planes: LatticePlanes::with_capacity(columns),
+            aquifer: AquiferMemory::default(),
+            fiddle: FiddleCache::default(),
+        }
+    }
 
-    let Some(cells) = chunk_cells(noise_router, block_x, block_z) else {
-        return fill_column_dense(column, block_x, block_z, terrain, tops, fluid, beard, fill);
-    };
-    let mut lattice = ChunkLattice::fill(noise_router, &cells, beard, fill, planes);
-    let cell = cells.step_block();
+    pub fn retarget(&mut self, router: &NoiseRouter) {
+        let owner = router.key();
+        if self.owner != Some(owner) {
+            self.owner = Some(owner);
+            self.planes.clear();
+            self.aquifer.retarget(router);
+        }
+    }
 
-    for cell_z in 0..cells.size().z {
-        for cell_x in 0..cells.size().x {
-            for cell_y in (0..cells.size().y).rev() {
-                let at = IVec3::new(cell_x, cell_y, cell_z);
-                let world = IVec3::new(
-                    cells.block_x(cell_x),
-                    cells.block_y(cell_y),
-                    cells.block_z(cell_z),
-                );
-                let Some(index) = column.section_index(world.y) else {
-                    continue;
-                };
-                let base = IVec3::new(cell_x * cell.x, world.y & 15, cell_z * cell.z);
-                let grid = SampleGrid::dense(cell, world);
-                let verdict = if beard.is_some_and(|beard| beard.reaches(&grid)) {
-                    CellFill::Mixed
-                } else {
-                    lattice.classify(noise_router, at, &grid, fluid, fill)
-                };
-                if verdict == CellFill::Mixed && !lattice.holds(cell_y) {
-                    lattice.extend(noise_router, &cells, fill, planes);
-                }
-                match verdict {
-                    CellFill::Solid => {
-                        fill_cell_box(column, index, base, cell, default_block);
-                        record_tops(tops, base, cell, world.y + cell.y - 1);
+    #[cfg_attr(
+        mcrs_lint,
+        expect(
+            mcrs::too_many_arguments,
+            reason = "independent inputs of one dense fill"
+        )
+    )]
+    pub fn fill_column_dense_any<'a>(
+        &mut self,
+        column: &mut ColumnBlocks,
+        section_x: i32,
+        section_z: i32,
+        layout: ColumnLayout,
+        terrain: &'a NoiseTerrain,
+        cells: &'a mut AquiferCells,
+        biomes: &ColumnBiomes,
+        climate: Option<&ClimateBox>,
+        beard: Option<&Beard>,
+        density: &mut DensityBuffers,
+        fluid: &'a mut Workspace,
+        biome_buffers: &mut BiomeBuffers,
+    ) -> Result<FilledColumn<'a>, ClimateSampleError> {
+        let (biomes, material_surface) = column_biome_palettes(
+            &terrain.router,
+            biomes,
+            climate,
+            ColumnPos::new(section_x, section_z),
+            layout,
+            &mut self.fiddle,
+            biome_buffers,
+        )?;
+        let FilledBlocks { tops, fluid } = self.fill_column_blocks(
+            column, section_x, section_z, layout, terrain, cells, beard, density, fluid,
+        );
+        Ok(FilledColumn {
+            biomes,
+            tops,
+            material_surface,
+            fluid,
+        })
+    }
+
+    #[cfg_attr(
+        mcrs_lint,
+        expect(
+            mcrs::too_many_arguments,
+            reason = "independent inputs of one dense fill"
+        )
+    )]
+    pub fn fill_column_blocks<'a>(
+        &mut self,
+        column: &mut ColumnBlocks,
+        section_x: i32,
+        section_z: i32,
+        layout: ColumnLayout,
+        terrain: &'a NoiseTerrain,
+        cells: &'a mut AquiferCells,
+        beard: Option<&Beard>,
+        density: &mut DensityBuffers,
+        fluid: &'a mut Workspace,
+    ) -> FilledBlocks<'a> {
+        self.retarget(&terrain.router);
+        let block_x = section_x * 16;
+        let block_z = section_z * 16;
+        column.reset(layout);
+
+        let mut tops = [NO_TOP; 256];
+        let mut fluid =
+            column_fluid_field(terrain, cells, fluid, block_x, block_z, &mut self.aquifer);
+        self.fill_column(
+            column, block_x, block_z, terrain, &mut tops, &mut fluid, beard, density,
+        );
+        self.keep_fluid(&fluid);
+        FilledBlocks { tops, fluid }
+    }
+
+    pub(crate) fn keep_fluid(&mut self, fluid: &FluidField<'_>) {
+        fluid.keep_memory(&mut self.aquifer);
+    }
+
+    #[cfg_attr(
+        mcrs_lint,
+        expect(
+            mcrs::too_many_arguments,
+            reason = "independent inputs of one column fill"
+        )
+    )]
+    fn fill_column(
+        &mut self,
+        column: &mut ColumnBlocks,
+        block_x: i32,
+        block_z: i32,
+        terrain: &NoiseTerrain,
+        tops: &mut [i32; 256],
+        fluid: &mut FluidField<'_>,
+        beard: Option<&Beard>,
+        fill: &mut DensityBuffers,
+    ) {
+        let noise_router = &terrain.router;
+        let default_block = noise_router.default_block_state;
+
+        let Some(cells) = chunk_cells(noise_router, block_x, block_z) else {
+            return fill_column_dense(column, block_x, block_z, terrain, tops, fluid, beard, fill);
+        };
+        fill.fill_lattice(noise_router, &cells, beard, &mut self.planes);
+        let cell = cells.step_block();
+
+        for cell_z in 0..cells.size().z {
+            for cell_x in 0..cells.size().x {
+                for cell_y in (0..cells.size().y).rev() {
+                    let at = IVec3::new(cell_x, cell_y, cell_z);
+                    let world = IVec3::new(
+                        cells.block_x(cell_x),
+                        cells.block_y(cell_y),
+                        cells.block_z(cell_z),
+                    );
+                    let Some(index) = column.section_index(world.y) else {
+                        continue;
+                    };
+                    let base = IVec3::new(cell_x * cell.x, world.y & 15, cell_z * cell.z);
+                    let grid = SampleGrid::dense(cell, world);
+                    let verdict = if beard.is_some_and(|beard| beard.reaches(&grid)) {
+                        CellFill::Mixed
+                    } else {
+                        fill.classify_cell(noise_router, at, &grid, fluid)
+                    };
+                    if verdict == CellFill::Mixed && !fill.holds_row(cell_y) {
+                        fill.extend_lattice(noise_router, &cells, &mut self.planes);
                     }
-                    CellFill::Uniform(status) => {
-                        let height = (status.level - world.y).clamp(0, cell.y);
-                        if height > 0 {
+                    match verdict {
+                        CellFill::Solid => {
+                            fill_cell_box(column, index, base, cell, default_block);
+                            record_tops(tops, base, cell, world.y + cell.y - 1);
+                        }
+                        CellFill::Uniform(status) if status.level > world.y => {
+                            let height = (status.level - world.y).clamp(0, cell.y);
                             fill_cell_box(
                                 column,
                                 index,
@@ -98,14 +195,32 @@ fn fill_column(
                             );
                             record_tops(tops, base, cell, world.y + height - 1);
                         }
+                        CellFill::Uniform(_) => {}
+                        CellFill::Mixed => fill_blocks(
+                            column, index, &grid, base, terrain, tops, fluid, beard, fill,
+                        ),
                     }
-                    CellFill::Mixed => fill_blocks(
-                        column, index, &grid, base, terrain, tops, fluid, beard, fill,
-                    ),
                 }
             }
         }
     }
+
+    #[must_use]
+    pub fn warm_columns(&self, columns: impl IntoIterator<Item = ColumnPos>) -> usize {
+        columns
+            .into_iter()
+            .filter(|col| self.planes.holds_corner(*col))
+            .count()
+    }
+}
+
+pub const NO_TOP: i32 = i32::MIN;
+
+pub struct FilledColumn<'a> {
+    pub biomes: Vec<BiomePalette>,
+    pub tops: [i32; 256],
+    pub material_surface: bool,
+    pub fluid: FluidField<'a>,
 }
 
 #[cfg_attr(
@@ -123,15 +238,12 @@ fn fill_column_dense(
     tops: &mut [i32; 256],
     fluid: &mut FluidField<'_>,
     beard: Option<&Beard>,
-    fill: &mut FillBuffers,
+    fill: &mut DensityBuffers,
 ) {
     let noise_router = &terrain.router;
     let noise_min_y = noise_router.noise.min_y;
     let noise_max_y = noise_min_y + noise_router.noise.height.get() as i32;
-    for index in 0..column.y_sections().len() {
-        let Some(&section_y) = column.y_sections().get(index) else {
-            break;
-        };
+    for (index, section_y) in column.layout().section_ys().enumerate() {
         let section_min_y = section_y * 16;
         if section_min_y >= noise_max_y || section_min_y + 16 <= noise_min_y {
             continue;
@@ -203,22 +315,22 @@ fn fill_blocks(
     tops: &mut [i32; 256],
     fluid: &mut FluidField<'_>,
     beard: Option<&Beard>,
-    fill: &mut FillBuffers,
+    fill: &mut DensityBuffers,
 ) {
     let noise_router = &terrain.router;
     let default_block = noise_router.default_block_state;
-    let FillBuffers {
+    let DensityBuffers {
         ws,
         density,
         barrier,
-        beard_scratch,
+        beard_buffers,
         ..
     } = fill;
     density.clear();
     density.resize(volume.len(), 0.0);
     noise_router.fill_final_density(ws, volume, density);
     if let Some(beard) = beard {
-        beard.fill(volume, density, beard_scratch);
+        beard.fill(volume, density, beard_buffers);
     }
     let mut barrier_at = volume_barrier(terrain, ws, volume, barrier);
     let min = volume.min_block();
@@ -252,109 +364,31 @@ fn fill_blocks(
     }
 }
 
-#[cfg_attr(
-    feature = "telemetry-tracy",
-    tracing::instrument(name = "world::column_gen", skip_all)
-)]
-pub fn generate_column(
-    section_x: i32,
-    section_z: i32,
-    y_sections: &[i32],
-    terrain: &NoiseTerrain,
-    biomes: &ColumnBiomes,
-    caches: &mut ColumnCaches,
-) -> Vec<Option<(BlockPalette, BiomePalette)>> {
-    let mut column = ColumnBlocks::new(y_sections);
-    let mut cells = AquiferCells::default();
-    let filled = fill_column_dense_any(
-        &mut column,
-        section_x,
-        section_z,
-        y_sections,
-        terrain,
-        &mut cells,
-        biomes,
-        None,
-        None,
-        caches,
-    );
-
-    column.into_sections(&filled.biomes)
-}
-
-#[cfg_attr(
-    mcrs_lint,
-    expect(
-        mcrs::too_many_arguments,
-        reason = "independent inputs of one dense fill"
-    )
-)]
-pub fn fill_column_dense_any<'a>(
-    column: &mut ColumnBlocks,
-    section_x: i32,
-    section_z: i32,
-    y_sections: &[i32],
-    terrain: &'a NoiseTerrain,
-    cells: &'a mut AquiferCells,
-    biomes: &ColumnBiomes,
-    climate: Option<&ClimateBox>,
-    beard: Option<&Beard>,
-    caches: &mut ColumnCaches,
-) -> FilledColumn<'a> {
-    let block_x = section_x * 16;
-    let block_z = section_z * 16;
-    let (biomes, material_surface) = column_biome_palettes(
-        &terrain.router,
-        biomes,
-        climate,
-        block_x,
-        block_z,
-        y_sections,
-        &mut caches.fiddle,
-    );
-    column.reset(y_sections);
-
-    let mut tops = [NO_TOP; 256];
-    let mut fluid = column_fluid_field(terrain, cells, block_x, block_z, &mut caches.aquifer);
-    fill_column(
-        column,
-        block_x,
-        block_z,
-        terrain,
-        &mut tops,
-        &mut fluid,
-        beard,
-        &mut caches.planes,
-        &mut caches.fill,
-    );
-    fluid.keep_memory(&mut caches.aquifer);
-    FilledColumn {
-        biomes,
-        tops,
-        material_surface,
-        fluid,
-    }
+pub struct FilledBlocks<'a> {
+    pub tops: [i32; 256],
+    pub fluid: FluidField<'a>,
 }
 
 pub fn column_fluid_field<'a>(
     terrain: &'a NoiseTerrain,
     cells: &'a mut AquiferCells,
+    ws: &'a mut Workspace,
     block_x: i32,
     block_z: i32,
     memory: &mut AquiferMemory,
 ) -> FluidField<'a> {
     let (min, max) = fill_bounds(&terrain.router, block_x, block_z, block_x, block_z);
-    FluidField::new(terrain, memory, cells, min, max)
+    FluidField::new(terrain, memory, cells, ws, min, max)
 }
 
 pub fn cover_fill_group(
     terrain: &NoiseTerrain,
     columns: impl IntoIterator<Item = ColumnPos>,
     cells: &mut AquiferCells,
-) {
+) -> Result<(), ClimateSampleError> {
     let mut columns = columns.into_iter();
     let Some(first) = columns.next() else {
-        return;
+        return Ok(());
     };
     let (low, high) = columns.fold((first, first), |(low, high), col| {
         (
@@ -362,14 +396,16 @@ pub fn cover_fill_group(
             ColumnPos::new(high.x.max(col.x), high.z.max(col.z)),
         )
     });
+    let block = |column: i32| column.checked_mul(16).ok_or(ClimateSampleError::OutOfRange);
     let (min, max) = fill_bounds(
         &terrain.router,
-        low.x * 16,
-        low.z * 16,
-        high.x * 16,
-        high.z * 16,
+        block(low.x)?,
+        block(low.z)?,
+        block(high.x)?,
+        block(high.z)?,
     );
     cells.cover(terrain, min, max);
+    Ok(())
 }
 
 fn fill_bounds(

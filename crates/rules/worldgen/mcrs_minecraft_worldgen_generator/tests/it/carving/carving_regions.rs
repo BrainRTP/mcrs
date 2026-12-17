@@ -2,8 +2,7 @@ use crate::fault::Checked;
 use crate::fault::Fault;
 use crate::fault::OrFault;
 use mcrs_minecraft_resource::rl;
-use mcrs_minecraft_worldgen_aquifer::aquifer_cells::AquiferCells;
-use mcrs_minecraft_worldgen_terrain::TerrainScratch;
+use mcrs_minecraft_worldgen_terrain::{FillGroup, FillWorker};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,7 +14,6 @@ use mcrs_minecraft_value_provider::{FloatProvider, HeightContext};
 use mcrs_minecraft_worldgen_carver::config::CarverConfig;
 use mcrs_minecraft_worldgen_carver::mask::CarvingMask;
 use mcrs_minecraft_worldgen_carver::water::WaterMask;
-use mcrs_minecraft_worldgen_density::program::Workspace;
 use mcrs_minecraft_worldgen_density_router::NoiseRouter;
 use mcrs_voxel::ColumnPos;
 
@@ -23,8 +21,8 @@ use mcrs_minecraft_registry_fixtures::corpus;
 use mcrs_minecraft_worldgen_corpus_fixtures::beta_surface::build_beta_biome_source;
 use mcrs_minecraft_worldgen_corpus_fixtures::support::build_settings_router;
 use mcrs_minecraft_worldgen_corpus_fixtures::support::carvers_of;
+use mcrs_minecraft_worldgen_generator::stages::DimensionWorldgen;
 use mcrs_minecraft_worldgen_generator_fixtures::column_plans::plan_alone;
-use mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::DimensionContext;
 use mcrs_minecraft_worldgen_generator_fixtures::surface::fill_context;
 use mcrs_minecraft_worldgen_generator_fixtures::surface::overworld_biome_registry;
 use mcrs_minecraft_worldgen_generator_fixtures::surface::overworld_material_router;
@@ -34,7 +32,8 @@ use mcrs_minecraft_worldgen_terrain::{
     CarverBiomeTable, ColumnSpan, ModernCarverBlockIds, carve_sources, whole_climate_space,
 };
 use mcrs_minecraft_worldgen_terrain::{
-    ColumnCarving, ColumnPlan, GenerationPlanner, PlanCarving, PlanInputs, PlanJob, PlanKey,
+    ColumnCarving, ColumnPlan, GenerationPlanner, PlanBuffers, PlanCarving, PlanInputs, PlanJob,
+    PlanKey,
 };
 use mcrs_minecraft_worldgen_terrain::{ColumnGenerator, fill_pooled};
 
@@ -71,7 +70,7 @@ pub(crate) fn planned_mask(
 ) -> Checked<CarvingMask> {
     let inputs = inputs(router, PlanCarving::Regions(table), height);
     match planner
-        .plan_now(&inputs, ColumnPos::new(x, z), &mut Workspace::new())
+        .plan_now(&inputs, ColumnPos::new(x, z), &mut PlanBuffers::default())
         .map(|plan| plan.carving)
     {
         Some(ColumnCarving::Mask(mask)) => Ok(mask),
@@ -89,7 +88,7 @@ fn per_column(
 ) -> Checked<CarvingMask> {
     let inputs = inputs(router, PlanCarving::Windows(table), height);
     let Some(ColumnCarving::Window(window)) = GenerationPlanner::default()
-        .plan_now(&inputs, ColumnPos::new(x, z), &mut Workspace::new())
+        .plan_now(&inputs, ColumnPos::new(x, z), &mut PlanBuffers::default())
         .map(|plan| plan.carving)
     else {
         return Err(Fault::new("a window plan carries a source window"));
@@ -217,8 +216,7 @@ fn long_canyon_table(width: i32) -> Checked<CarverBiomeTable> {
     shape.distance_factor = FloatProvider::Constant(5.0);
     let entries: Vec<(ParameterPoint, String)> =
         vec![(whole_climate_space(), "minecraft:plains".to_owned())];
-    CarverBiomeTable::from_entries(entries, move |_| Arc::from([canyon.clone()]))
-        .or_fault("one biome")?
+    CarverBiomeTable::from_entries(entries, move |_| Arc::from([canyon.clone()]))?
         .with_region(width)
         .or_fault("a modern table takes a region width")
 }
@@ -251,7 +249,7 @@ fn a_region_asked_for_by_each_of_its_columns_is_built_once(router: &NoiseRouter)
     let inputs = inputs(router, PlanCarving::Regions(&shared), height);
     let columns = square(0, 0, 4);
     let mut planner = GenerationPlanner::default();
-    let mut ws = Workspace::new();
+    let mut buffers = PlanBuffers::default();
     let mut plans = HashMap::new();
     let mut builds = 0;
     while plans.len() < columns.len() {
@@ -277,7 +275,7 @@ fn a_region_asked_for_by_each_of_its_columns_is_built_once(router: &NoiseRouter)
             .filter(|job| matches!(job.key(), PlanKey::Region(_)))
             .count();
         for job in jobs {
-            planner.accept(job.run(&inputs, &mut ws));
+            planner.accept(job.run(&inputs, &mut buffers));
         }
     }
 
@@ -299,9 +297,9 @@ fn retain_drops_the_regions_no_wanted_column_reaches(router: &NoiseRouter) -> Ch
     let kept = table(Preset::Overworld, 2)?;
     let inputs = inputs(router, PlanCarving::Regions(&kept), height);
     let mut planner = GenerationPlanner::default();
-    let mut ws = Workspace::new();
+    let mut buffers = PlanBuffers::default();
     for region in 0..4 {
-        planner.plan_now(&inputs, ColumnPos::new(region * 2, 0), &mut ws);
+        planner.plan_now(&inputs, ColumnPos::new(region * 2, 0), &mut buffers);
     }
     let held = planner.held();
 
@@ -454,7 +452,7 @@ fn a_beta_table_refuses_a_region() {
             .is_none()
     );
 }
-fn overworld_context(seed: u64) -> Checked<DimensionContext> {
+fn overworld_context(seed: u64) -> Checked<DimensionWorldgen> {
     let (registry, ids) = overworld_biome_registry();
     let (terrain, material) = overworld_material_router(seed, &ids);
     let source = BiomeSource::MultiNoise(MultiNoiseBiomeSource::Preset(
@@ -467,28 +465,28 @@ fn overworld_context(seed: u64) -> Checked<DimensionContext> {
         .id_of("minecraft:bedrock")
         .or_fault("the corpus holds bedrock")?;
     if let ColumnGenerator::Modern { carver_blocks, .. } = &mut context.terrain.program.generator {
-        *carver_blocks = Arc::new(ModernCarverBlockIds::resolve(corpus(), [bedrock]));
+        *carver_blocks = ModernCarverBlockIds::resolve(corpus(), [bedrock]);
     }
     Ok(context)
 }
 
 fn fill(
-    context: &DimensionContext,
+    context: &DimensionWorldgen,
     (x, z): (i32, i32),
     plan: ColumnPlan,
 ) -> Checked<(ColumnBlocks, Vec<u16>)> {
-    let mut scratch = TerrainScratch::default();
-    let mut cells = AquiferCells::default();
+    let mut scratch = FillWorker::default();
+    let mut group = FillGroup::default();
+    let mut column = ColumnBlocks::new(context.terrain.layout);
     let snapshot = fill_pooled(
         &context.terrain,
-        context.structures.as_deref(),
+        &context.structures,
         ColumnPos::new(x, z),
         plan,
-        None,
-        &mut cells,
+        &mut group,
+        &mut column,
         &mut scratch,
-    )
-    .or_fault("the dimension has a noise router")?;
+    )?;
     let mut blocks = Vec::new();
     for section in &snapshot.sections {
         match section {
@@ -496,26 +494,23 @@ fn fill(
             None => blocks.push(u16::MAX),
         }
     }
-    let column = ColumnBlocks::from_sections(&snapshot.sections, &snapshot.y_sections);
+    let column = ColumnBlocks::from_sections(&snapshot.sections, snapshot.layout);
     Ok((column, blocks))
 }
 
 fn generate(
-    context: &DimensionContext,
+    context: &DimensionWorldgen,
     order: &[(i32, i32)],
     threads: usize,
 ) -> Checked<HashMap<(i32, i32), Vec<u16>>> {
-    let inputs = context
-        .terrain
-        .plan_inputs(context.structures.as_deref())
-        .or_fault("the context carves")?;
+    let inputs = context.terrain.plan_inputs(&context.structures);
     let mut planner = GenerationPlanner::default();
-    let mut ws = Workspace::new();
+    let mut buffers = PlanBuffers::default();
     let planned: Checked<Vec<_>> = order
         .iter()
         .map(|&(x, z)| {
             let plan = planner
-                .plan_now(&inputs, ColumnPos::new(x, z), &mut ws)
+                .plan_now(&inputs, ColumnPos::new(x, z), &mut buffers)
                 .or_fault("a column is planned")?;
             Ok(((x, z), plan))
         })
@@ -595,7 +590,7 @@ fn assert_blocks_independent_of_region_order_and_cache(
     if !surfaced {
         context.terrain.material = None;
     }
-    let with = |context: &mut DimensionContext, width| -> Checked {
+    let with = |context: &mut DimensionWorldgen, width| -> Checked {
         context.terrain.program.carvers = Some(Arc::new(table(Preset::Overworld, width)?));
         Ok(())
     };
@@ -643,15 +638,10 @@ fn a_columns_blocks_do_not_depend_on_the_region_the_order_or_the_cache() -> Chec
 type Pair = ((i32, i32), (i32, i32));
 
 fn wet_border_pairs(
-    context: &DimensionContext,
+    context: &DimensionWorldgen,
     filled: &HashMap<(i32, i32), ColumnBlocks>,
 ) -> Checked<Vec<Pair>> {
-    let router = &context
-        .terrain
-        .terrain
-        .as_deref()
-        .or_fault("a noise context")?
-        .router;
+    let router = &context.terrain.terrain.router;
     let height = extent(router);
     let table = context
         .terrain
@@ -757,12 +747,7 @@ fn assert_blocks_independent_of_width(
 
         context.terrain.program.carvers = Some(Arc::new(table(Preset::Overworld, width)?));
 
-        let router = &context
-            .terrain
-            .terrain
-            .as_deref()
-            .or_fault("a noise context")?
-            .router;
+        let router = &context.terrain.terrain.router;
         let regional = context
             .terrain
             .program

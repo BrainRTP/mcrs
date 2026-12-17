@@ -1,73 +1,110 @@
 use crate::beta_caves::{BetaCaveBlockIds, apply_beta_carvers};
-use crate::climate_box::ClimateBox;
-use crate::column_biomes::ColumnBiomes;
-use crate::column_fill::{ColumnCaches, fill_column_dense_any};
+use crate::chunk_lattice::DensityBuffers;
+use crate::column_fill::FillCache;
 use crate::generation_planner::{ColumnCarving, ColumnPlan};
 use crate::modern_carvers::{TerrainCarving, carve_unsurfaced};
 use crate::surface::{apply_material_surface, spans_dimension};
 use crate::terrain_plan::{ColumnGenerator, TerrainContext};
-use mcrs_minecraft_biome::source::{BetaLandBiome, BiomeSource, beta_biome_from_climate};
+use mcrs_minecraft_biome::source::{BetaLandBiome, beta_biome_from_climate};
 use mcrs_minecraft_block::definition::BlockDefinitions;
 use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_chunk::VoxelId;
-use mcrs_minecraft_chunk::voxel_palette::BiomePalette;
+use mcrs_minecraft_chunk::voxel_palette::{BiomePalette, BlockPalette};
 use mcrs_minecraft_heightmap::{
-    HeightmapKinds, HeightmapPredicates, build_column_heightmaps, build_dense_heightmaps,
+    HeightmapKinds, HeightmapPredicates, SectionLengthError, build_column_heightmaps,
+    build_dense_heightmaps,
 };
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::legacy::LegacyRandom;
+use mcrs_minecraft_volume::ColumnLayout;
 use mcrs_minecraft_worldgen::beard::Beard;
 use mcrs_minecraft_worldgen_aquifer::aquifer_cells::AquiferCells;
 use mcrs_minecraft_worldgen_density::program::Workspace;
 use mcrs_minecraft_worldgen_density_router::NoiseTerrain;
+use mcrs_minecraft_worldgen_seed_map::ColumnBiomes;
+use mcrs_minecraft_worldgen_seed_map::{BiomeBuffers, ClimateBox, ClimateSampleError};
 use mcrs_minecraft_worldgen_seed_map::{StructureIndex, extent};
-use mcrs_minecraft_worldgen_staging::{
-    ColumnBlocks, ColumnSource, FilledSnapshot, TerrainHeightmaps,
-};
-use mcrs_minecraft_worldgen_surface::MaterialScratch;
+use mcrs_minecraft_worldgen_staging::{ColumnBlocks, FilledSnapshot, TerrainHeightmaps};
+use mcrs_minecraft_worldgen_surface::MaterialBuffers;
 use mcrs_voxel::{BlockStateId, ColumnPos};
-use tracing::{error, info_span};
+use tracing::info_span;
 
-pub struct TerrainScratch {
-    pub(crate) column: ColumnBlocks,
-    pub(crate) caches: ColumnCaches,
-    pub(crate) material: MaterialScratch,
+#[derive(Default)]
+pub struct FillBuffers {
+    pub(crate) density: DensityBuffers,
+    pub(crate) fluid: Workspace,
+    pub(crate) carve: Workspace,
+    pub climate: BiomeBuffers,
+    pub(crate) cells: AquiferCells,
+    pub(crate) surface: MaterialBuffers,
 }
 
-impl Default for TerrainScratch {
-    fn default() -> Self {
-        TerrainScratch {
-            column: ColumnBlocks::new(&[]),
-            caches: ColumnCaches::default(),
-            material: MaterialScratch::default(),
-        }
-    }
+#[derive(Default)]
+pub struct FillWorker {
+    pub buffers: FillBuffers,
+    pub cache: FillCache,
 }
 
-impl TerrainScratch {
-    #[must_use]
-    pub fn warm_columns(&self, columns: impl IntoIterator<Item = ColumnPos>) -> usize {
-        columns
-            .into_iter()
-            .filter(|col| self.caches.planes.holds_corner(*col))
-            .count()
-    }
+#[derive(Default)]
+pub struct FillGroup {
+    pub climate: Option<ClimateBox>,
+    pub cells: AquiferCells,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ColumnFillError {
+    #[error(transparent)]
+    Biomes(#[from] ClimateSampleError),
+    #[error(transparent)]
+    Heightmaps(#[from] SectionLengthError),
+}
+
+#[cfg_attr(
+    feature = "telemetry-tracy",
+    tracing::instrument(name = "world::column_gen", skip_all)
+)]
+pub fn generate_column(
+    section_x: i32,
+    section_z: i32,
+    layout: ColumnLayout,
+    terrain: &NoiseTerrain,
+    biomes: &ColumnBiomes,
+    column: &mut ColumnBlocks,
+    worker: &mut FillWorker,
+) -> Result<Vec<Option<(BlockPalette, BiomePalette)>>, ClimateSampleError> {
+    let FillWorker { buffers, cache } = worker;
+    let FillBuffers {
+        density,
+        fluid,
+        climate,
+        cells,
+        ..
+    } = buffers;
+    let filled = cache.fill_column_dense_any(
+        column, section_x, section_z, layout, terrain, cells, biomes, None, None, density, fluid,
+        climate,
+    )?;
+
+    Ok(column.into_sections(&filled.biomes))
 }
 
 pub fn build_terrain_heightmaps(
     column: &ColumnBlocks,
     predicates: &HeightmapPredicates,
-) -> Option<TerrainHeightmaps> {
+) -> Result<TerrainHeightmaps, SectionLengthError> {
     let set = build_dense_heightmaps(
-        column.y_sections(),
+        column.layout(),
         HeightmapKinds::SURFACE.union(HeightmapKinds::SOLID),
         |index| column.section_cells(index),
         predicates,
     )?;
-    Some(TerrainHeightmaps::new(set.surface.0, set.solid.0))
+    Ok(TerrainHeightmaps::new(set.surface.0, set.solid.0))
 }
 
-fn terrain_maps(ctx: &TerrainContext, column: &ColumnBlocks) -> Option<TerrainHeightmaps> {
+fn terrain_maps(
+    ctx: &TerrainContext,
+    column: &ColumnBlocks,
+) -> Result<TerrainHeightmaps, SectionLengthError> {
     let _span = info_span!("world::column_terrain_maps").entered();
     build_terrain_heightmaps(column, &ctx.predicates)
 }
@@ -76,21 +113,15 @@ fn beta_surface_and_caves(
     ctx: &TerrainContext,
     col: ColumnPos,
     column: &mut ColumnBlocks,
-    terrain: &NoiseTerrain,
     carving: &ColumnCarving,
     ids: &BetaCaveBlockIds,
-    land: &[[BetaLandBiome; 64]; 64],
+    lookup: &[[BetaLandBiome; 64]; 64],
+    biomes: &mut BiomeBuffers,
 ) {
+    let terrain = &*ctx.terrain;
+    let climate = biomes.workspace();
     let mut rng = beta_surface_rng(col.x, col.z);
-    apply_beta_surface(
-        column,
-        col.x * 16,
-        col.z * 16,
-        terrain,
-        land,
-        &ctx.blocks,
-        &mut rng,
-    );
+    apply_beta_surface(column, col, terrain, lookup, &ctx.blocks, &mut rng, climate);
     if let (Some(carvers), ColumnCarving::Window(window)) = (&ctx.program.carvers, carving) {
         let world_seed = terrain.router.world_seed as i64;
         let height = extent(&terrain.router);
@@ -100,59 +131,53 @@ fn beta_surface_and_caves(
     }
 }
 
-fn column_beard(
-    index: Option<&StructureIndex>,
-    col: ColumnPos,
-    plan: &ColumnPlan,
-) -> Option<Beard> {
-    index.and_then(|index| {
-        let _beard = info_span!("world::column_beard").entered();
-        index.beard_from(col, plan.adapting_starts.iter().map(|(_, start)| start))
-    })
+fn column_beard(index: &StructureIndex, col: ColumnPos, plan: &ColumnPlan) -> Option<Beard> {
+    let _beard = info_span!("world::column_beard").entered();
+    index.beard_from(col, plan.adapting_starts.iter().map(|(_, start)| start))
 }
 
 pub fn fill_pooled(
     ctx: &TerrainContext,
-    index: Option<&StructureIndex>,
+    index: &StructureIndex,
     col: ColumnPos,
     plan: ColumnPlan,
-    climate: Option<&ClimateBox>,
-    cells: &mut AquiferCells,
-    scratch: &mut TerrainScratch,
-) -> Option<FilledSnapshot> {
-    let TerrainScratch {
-        column,
-        caches,
-        material: material_scratch,
-    } = scratch;
+    group: &mut FillGroup,
+    column: &mut ColumnBlocks,
+    worker: &mut FillWorker,
+) -> Result<FilledSnapshot, ColumnFillError> {
+    let FillGroup { climate, cells } = group;
+    let FillWorker { buffers, cache } = worker;
+    let FillBuffers {
+        density,
+        fluid,
+        carve,
+        climate: climate_ws,
+        surface: surface_buffers,
+        ..
+    } = buffers;
     let _span = info_span!("world::column_load").entered();
-    let y_sections = &ctx.y_sections;
+    let layout = ctx.layout;
 
-    let Some(terrain) = ctx.terrain.as_deref() else {
-        error!(
-            x = col.x,
-            z = col.z,
-            "a noise dimension has no noise router"
-        );
-        return None;
-    };
+    let terrain = &*ctx.terrain;
 
     let beard = column_beard(index, col, &plan);
     let mut filled = {
         let _gen = info_span!("world::column_gen").entered();
-        fill_column_dense_any(
+        cache.fill_column_dense_any(
             column,
             col.x,
             col.z,
-            y_sections,
+            layout,
             terrain,
             cells,
             &ctx.program.biomes,
-            climate,
+            climate.as_ref(),
             beard.as_ref(),
-            caches,
+            density,
+            fluid,
+            climate_ws,
         )
-    };
+    }?;
 
     let router = &terrain.router;
     let modern_mask = match (&ctx.program.generator, &plan.carving) {
@@ -161,16 +186,8 @@ pub fn fill_pooled(
     };
 
     match &ctx.program.generator {
-        ColumnGenerator::Beta { ids } => {
-            let Some(BiomeSource::Beta { lookup, .. }) = ctx.biome.as_deref() else {
-                error!(
-                    x = col.x,
-                    z = col.z,
-                    "a Beta column generator has no Beta biome source"
-                );
-                return None;
-            };
-            beta_surface_and_caves(ctx, col, column, terrain, &plan.carving, ids, lookup);
+        ColumnGenerator::Beta { ids, lookup } => {
+            beta_surface_and_caves(ctx, col, column, &plan.carving, ids, lookup, climate_ws);
         }
         ColumnGenerator::Modern {
             surface,
@@ -183,6 +200,7 @@ pub fn fill_pooled(
                     carver_blocks,
                     &mut filled.fluid,
                     terrain,
+                    carve,
                     col.x,
                     col.z,
                 )
@@ -191,7 +209,7 @@ pub fn fill_pooled(
                 (Some((ids, states)), Some(material)) if filled.material_surface => {
                     debug_assert!(
                         spans_dimension(
-                            y_sections,
+                            layout,
                             router.noise.min_y,
                             router.noise.height.get() as i32
                         ),
@@ -203,12 +221,12 @@ pub fn fill_pooled(
                         col.z,
                         &mut filled.tops,
                         &filled.biomes,
-                        y_sections.first().copied().unwrap_or(0),
+                        layout.min_section_y(),
                         router,
                         material,
                         ids,
                         states,
-                        material_scratch,
+                        surface_buffers,
                         carving.as_mut(),
                     );
                     true
@@ -220,11 +238,11 @@ pub fn fill_pooled(
             }
         }
     }
-    filled.fluid.keep_memory(&mut caches.aquifer);
+    cache.keep_fluid(&filled.fluid);
 
-    let terrain = terrain_maps(ctx, column);
+    let terrain = terrain_maps(ctx, column)?;
 
-    Some(pack(ctx, col, column, &filled.biomes, terrain))
+    Ok(pack(ctx, col, column, &filled.biomes, terrain))
 }
 
 fn pack(
@@ -232,17 +250,16 @@ fn pack(
     col: ColumnPos,
     column: &ColumnBlocks,
     biomes: &[BiomePalette],
-    terrain: Option<TerrainHeightmaps>,
+    terrain: TerrainHeightmaps,
 ) -> FilledSnapshot {
     let sections = column.into_sections(biomes);
-    let maps = build_column_heightmaps(&sections, &ctx.y_sections, &ctx.predicates);
+    let maps = build_column_heightmaps(&sections, ctx.layout, &ctx.predicates);
     FilledSnapshot {
         col,
-        y_sections: ctx.y_sections.clone(),
+        layout: ctx.layout,
         sections,
         terrain,
         maps,
-        source: ColumnSource::Generated,
         block_entities: Vec::new(),
         entities: Vec::new(),
         ticks: Vec::new(),
@@ -263,16 +280,17 @@ pub fn beta_surface_rng(chunk_x: i32, chunk_z: i32) -> LegacyRandom {
 )]
 pub fn apply_beta_surface(
     column: &mut ColumnBlocks,
-    block_x: i32,
-    block_z: i32,
+    col: ColumnPos,
     terrain: &NoiseTerrain,
     land: &[[BetaLandBiome; 64]; 64],
     blocks: &BlockDefinitions,
     rng: &mut LegacyRandom,
+    ws: &mut Workspace,
 ) {
     let Some(beta) = terrain.beta.as_ref() else {
         return;
     };
+    let (block_x, block_z) = (col.x * 16, col.z * 16);
     let noise_router = &terrain.router;
 
     let sea_level = noise_router.sea_level;
@@ -303,9 +321,7 @@ pub fn apply_beta_surface(
         }
     }
 
-    let mut ws = Workspace::new();
-    let (temperatures, humidities) =
-        noise_router.sample_beta_climate_grids(&mut ws, block_x, block_z);
+    let (temperatures, humidities) = noise_router.sample_beta_climate_grids(ws, block_x, block_z);
 
     for z_local in 0..16i32 {
         for x_local in 0..16i32 {
@@ -413,18 +429,19 @@ fn beta_surface_blocks(
     }
 }
 
-pub fn fill_group_climate<I>(ctx: &TerrainContext, columns: I) -> Option<ClimateBox>
+pub fn fill_group_climate<I>(
+    ctx: &TerrainContext,
+    columns: I,
+    buffers: &mut BiomeBuffers,
+) -> Result<Option<ClimateBox>, ColumnFillError>
 where
     I: IntoIterator<Item = ColumnPos>,
     I::IntoIter: Clone,
 {
     let ColumnBiomes::MultiNoise(table) = &ctx.program.biomes else {
-        return None;
+        return Ok(None);
     };
-    ClimateBox::sample(
-        &ctx.terrain.as_deref()?.router,
-        table,
-        columns,
-        &ctx.y_sections,
-    )
+    let terrain = &*ctx.terrain;
+    let climate = ClimateBox::sample(&terrain.router, table, columns, ctx.layout, buffers)?;
+    Ok(Some(climate))
 }

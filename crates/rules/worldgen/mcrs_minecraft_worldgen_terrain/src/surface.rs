@@ -8,16 +8,18 @@ use mcrs_minecraft_random::Random;
 use mcrs_minecraft_registries::{Diagnostic, Diagnostics, Registries, Resolver};
 use mcrs_minecraft_resource::{Registered, ResourceKey};
 use mcrs_minecraft_resource_id::Id;
-use mcrs_minecraft_worldgen_aquifer::aquifer::WAY_BELOW_MIN_Y;
+use mcrs_minecraft_volume::ColumnLayout;
+use mcrs_minecraft_worldgen_aquifer::fluid_status::WAY_BELOW_MIN_Y;
 use mcrs_minecraft_worldgen_density_router::NoiseRouter;
 use mcrs_minecraft_worldgen_key::registry_keys::Biome;
 use mcrs_minecraft_worldgen_staging::ColumnBlocks;
 use mcrs_minecraft_worldgen_staging::{present_biomes, stored_biome, stored_biomes_between};
 use mcrs_minecraft_worldgen_surface::compile::MaterialProgram;
 use mcrs_minecraft_worldgen_surface::{
-    MaterialEval, MaterialScratch, NO_WATER, SettledState, SurfaceNoise,
+    MaterialBuffers, MaterialEval, NO_WATER, SettledState, SurfaceNoise,
 };
 
+#[derive(Clone, Copy)]
 pub struct SurfaceIds {
     pub eroded_badlands: Id<Biome>,
     pub frozen_ocean: Id<Biome>,
@@ -63,17 +65,10 @@ impl SurfaceStates {
     }
 }
 
-pub fn spans_dimension(y_sections: &[i32], min_y: i32, height: i32) -> bool {
+pub fn spans_dimension(layout: ColumnLayout, min_y: i32, height: i32) -> bool {
     let bottom = min_y >> 4;
     let top = bottom + (height >> 4);
-    let contiguous = (y_sections.iter().enumerate()).all(|(index, &section_y)| {
-        y_sections
-            .first()
-            .is_some_and(|&first| section_y == first + index as i32)
-    });
-    contiguous
-        && y_sections.first().is_some_and(|&first| first <= bottom)
-        && y_sections.last().is_some_and(|&last| last + 1 >= top)
+    layout.min_section_y() <= bottom && layout.max_section_y() + 1 >= top
 }
 
 #[cfg_attr(
@@ -98,7 +93,7 @@ pub fn apply_material_surface(
     program: &MaterialProgram,
     ids: &SurfaceIds,
     states: &SurfaceStates,
-    scratch: &mut MaterialScratch,
+    scratch: &mut MaterialBuffers,
     mut carving: Option<&mut TerrainCarving<'_, '_>>,
 ) {
     let block_x = section_x * 16;
@@ -656,7 +651,7 @@ pub(crate) fn require_id<R: Registered>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcrs_minecraft_worldgen_aquifer::aquifer::WAY_BELOW_MIN_Y;
+    use mcrs_minecraft_worldgen_aquifer::fluid_status::WAY_BELOW_MIN_Y;
 
     const AIR: VoxelId = VoxelId(0);
     const STONE: VoxelId = VoxelId(1);
@@ -689,7 +684,7 @@ mod tests {
 
     #[test]
     fn the_descent_reports_depths_water_and_the_floor_below_a_run() {
-        let mut column = ColumnBlocks::new(&[0, 1]);
+        let mut column = ColumnBlocks::new(ColumnLayout::new(0, 2).expect("two sections"));
         column.fill_strip(0, 0, 3, 9, STONE);
         column.fill_strip(0, 0, 10, 12, WATER);
 
@@ -705,7 +700,7 @@ mod tests {
 
     #[test]
     fn a_run_down_to_the_bottom_of_the_dimension_has_no_floor_under_it() {
-        let mut column = ColumnBlocks::new(&[0, 1]);
+        let mut column = ColumnBlocks::new(ColumnLayout::new(0, 2).expect("two sections"));
         column.fill_strip(0, 0, 0, 31, STONE);
 
         let seen = walk(&mut column, 32, 0);
@@ -716,25 +711,8 @@ mod tests {
     }
 
     #[test]
-    fn a_section_this_dispatch_does_not_carry_is_skipped_rather_than_the_bottom() {
-        let mut column = ColumnBlocks::new(&[0, 2]);
-        column.fill_strip(0, 0, 0, 15, STONE);
-        column.fill_strip(0, 0, 32, 47, STONE);
-
-        let seen = walk(&mut column, 48, 0);
-
-        let below = |y: i32| y - WAY_BELOW_MIN_Y + 1;
-        assert_eq!(seen.first().copied(), Some((47, 1, below(47), NO_WATER)));
-        assert!(
-            seen.iter().any(|(y, _, _, _)| *y == 15),
-            "the descent stopped at the gap instead of skipping it"
-        );
-        assert_eq!(seen.last().copied(), Some((0, 32, below(0), NO_WATER)));
-    }
-
-    #[test]
     fn writing_air_at_the_top_lowers_the_height_and_writing_a_block_raises_it() {
-        let mut column = ColumnBlocks::new(&[0, 1]);
+        let mut column = ColumnBlocks::new(ColumnLayout::new(0, 2).expect("two sections"));
         column.fill_strip(0, 0, 0, 9, STONE);
         column.fill_strip(0, 0, 12, 12, STONE);
         let mut tops = [NO_TOP; 256];

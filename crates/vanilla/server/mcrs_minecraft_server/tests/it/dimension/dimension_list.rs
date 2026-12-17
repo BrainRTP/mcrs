@@ -12,9 +12,10 @@ use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_registries::CurrentRegistries;
 use mcrs_minecraft_registry_fixtures::test_registries;
 use mcrs_minecraft_resource::ResourceKeyBuf;
+use mcrs_minecraft_resource_id::Id;
 use mcrs_minecraft_save::{WorldGenSettings, write_world_gen_settings};
 use mcrs_minecraft_server::MinecraftServerPlugins;
-use mcrs_minecraft_world_preset::chunk_generator::ChunkGenerator;
+use mcrs_minecraft_world_preset::chunk_generator::{ChunkGenerator, NoiseChunkGenerator};
 use mcrs_minecraft_world_preset::dimension::{DimensionEntry, Dimensions};
 
 use crate::support::preset;
@@ -84,6 +85,40 @@ fn a_preset_that_names_no_world_preset_asks_the_app_to_exit_with_an_error() {
     });
     app.update();
     assert_eq!(app.should_exit(), Some(AppExit::error()));
+}
+
+#[test]
+fn a_noise_dimension_that_worldgen_cannot_plan_asks_the_app_to_exit_with_an_error() {
+    let overworld = preset("minecraft:normal")
+        .remove(&key("minecraft:overworld"))
+        .unwrap();
+    let ChunkGenerator::Noise(noise) = overworld.generator else {
+        panic!("the normal overworld is a noise dimension");
+    };
+    let broken = DimensionEntry {
+        dimension_type: overworld.dimension_type,
+        generator: ChunkGenerator::Noise(NoiseChunkGenerator {
+            settings: Id::checked(u16::MAX, usize::MAX).unwrap(),
+            ..noise
+        }),
+    };
+    let mut app = booted(DimensionWorldsPlugin {
+        dimensions: Some(Dimensions::from([(key("test:broken"), broken)])),
+        ..Default::default()
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    while app.should_exit().is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the app never exits on noise settings the registry does not hold"
+        );
+        app.update();
+    }
+    assert_eq!(
+        app.should_exit(),
+        Some(AppExit::error()),
+        "noise settings the registry does not hold must exit with an error"
+    );
 }
 
 fn booted(worlds: DimensionWorldsPlugin) -> App {

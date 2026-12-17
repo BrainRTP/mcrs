@@ -5,9 +5,10 @@ use mcrs_minecraft_chunk::{
     voxel_palette::{BiomePalette, BlockPalette},
 };
 use mcrs_minecraft_heightmap::{
-    ColumnHeightmapSet, HeightmapPredicates, build_column_heightmaps, rebuild_column_heightmaps,
+    ColumnHeightmapSet, HeightmapPredicates, rebuild_column_heightmaps,
 };
 use mcrs_minecraft_scheduled_tick::PendingTick;
+use mcrs_minecraft_volume::ColumnLayout;
 use mcrs_minecraft_worldgen_feature::placer::{GenerationKinds, StateMask};
 use mcrs_minecraft_worldgen_template_place::GeneratedEntity;
 use mcrs_voxel::{ColumnPos, LocalPos, SectionPos};
@@ -44,7 +45,7 @@ impl TerrainHeightmaps {
         }
     }
 
-    pub fn solid_reaches(&self, xs: Range<i32>, zs: Range<i32>, floor: i32) -> bool {
+    pub(crate) fn solid_reaches(&self, xs: Range<i32>, zs: Range<i32>, floor: i32) -> bool {
         if self.solid_highest < floor {
             return false;
         }
@@ -127,6 +128,14 @@ pub const fn cell_index(slot: usize, local: LocalPos) -> u32 {
     (slot * LocalPos::COUNT + local.index()) as u32
 }
 
+pub enum RungMerge {
+    Carried,
+    Pending {
+        base: Arc<FilledSnapshot>,
+        deltas: Vec<Arc<ColumnDelta>>,
+    },
+}
+
 pub struct ColumnDelta {
     pub source_rank: u8,
     pub writes: Vec<(u32, VoxelId)>,
@@ -138,11 +147,10 @@ pub struct ColumnDelta {
 #[derive(Clone)]
 pub struct FilledSnapshot {
     pub col: ColumnPos,
-    pub y_sections: Arc<[i32]>,
+    pub layout: ColumnLayout,
     pub sections: Vec<Option<SectionData>>,
-    pub terrain: Option<TerrainHeightmaps>,
-    pub maps: Option<ColumnHeightmapSet>,
-    pub source: ColumnSource,
+    pub terrain: TerrainHeightmaps,
+    pub maps: ColumnHeightmapSet,
     pub block_entities: Vec<GeneratedBlockEntity>,
     pub entities: Vec<GeneratedEntity>,
     pub ticks: Vec<PendingTick<GenerationKinds>>,
@@ -151,10 +159,7 @@ pub struct FilledSnapshot {
 impl FilledSnapshot {
     #[inline]
     pub fn slot(&self, world_y: i32) -> Option<usize> {
-        let first = *self.y_sections.first()?;
-        usize::try_from((world_y >> 4) - first)
-            .ok()
-            .filter(|slot| *slot < self.y_sections.len())
+        self.layout.index_of(world_y >> 4)
     }
 }
 
@@ -230,26 +235,19 @@ impl StagingStore {
         self.columns.entry(col).or_default().filled = Some(Arc::new(snapshot));
     }
 
-    pub fn filled(&self, col: ColumnPos) -> Option<&Arc<FilledSnapshot>> {
-        self.columns.get(&col)?.filled.as_ref()
-    }
-
-    pub fn insert_saved(&mut self, col: ColumnPos, rungs: usize) {
-        let entry = self.columns.entry(col).or_default();
-        let Some(filled) = entry.filled.clone() else {
-            return;
-        };
-        entry.staged = vec![Some(filled); rungs];
-    }
-
-    pub fn insert_staged(&mut self, col: ColumnPos, rung: usize, staged: Arc<FilledSnapshot>) {
+    pub(crate) fn insert_staged(
+        &mut self,
+        col: ColumnPos,
+        rung: usize,
+        staged: Arc<FilledSnapshot>,
+    ) {
         let entry = self.columns.entry(col).or_default();
         if let Some(held) = ColumnEntry::slot_mut(&mut entry.staged, rung) {
             *held = Some(staged);
         }
     }
 
-    pub fn base(&self, col: ColumnPos, rung: usize) -> Option<&Arc<FilledSnapshot>> {
+    pub(crate) fn base(&self, col: ColumnPos, rung: usize) -> Option<&Arc<FilledSnapshot>> {
         let entry = self.columns.get(&col)?;
         match rung.checked_sub(1) {
             Some(below) => entry.staged.get(below)?.as_ref(),
@@ -257,18 +255,28 @@ impl StagingStore {
         }
     }
 
-    pub fn release_base(&mut self, col: ColumnPos, rung: usize) {
-        let Some(entry) = self.columns.get_mut(&col) else {
-            return;
-        };
-        match rung.checked_sub(1) {
-            Some(below) => {
-                if let Some(staged) = entry.staged.get_mut(below) {
-                    *staged = None;
-                }
-            }
-            None => entry.filled = None,
+    pub fn carry_or_take_merge(&mut self, col: ColumnPos, rung: usize) -> Option<RungMerge> {
+        let base = self.base(col, rung).cloned()?;
+        let deltas = self.deltas(col, rung);
+        let untouched = deltas
+            .iter()
+            .all(|delta| delta.writes.is_empty() && delta.block_entities.is_empty());
+        if untouched {
+            self.commit_merge(col, rung, base);
+            return Some(RungMerge::Carried);
         }
+        Some(RungMerge::Pending { base, deltas })
+    }
+
+    pub fn commit_merge(&mut self, col: ColumnPos, rung: usize, merged: Arc<FilledSnapshot>) {
+        self.insert_staged(col, rung, merged);
+        self.set_stage(col, Stage::Merged(rung as u8));
+    }
+
+    pub fn deliver(&mut self, col: ColumnPos) -> Vec<GeneratedBlockEntity> {
+        self.set_stage(col, Stage::Delivered);
+        self.take_entities(col);
+        self.block_entities(col)
     }
 
     pub fn merged(&self, col: ColumnPos) -> Option<&Arc<FilledSnapshot>> {
@@ -297,7 +305,7 @@ impl StagingStore {
     }
 
     #[must_use]
-    pub fn block_entities(&self, col: ColumnPos) -> Vec<GeneratedBlockEntity> {
+    pub(crate) fn block_entities(&self, col: ColumnPos) -> Vec<GeneratedBlockEntity> {
         self.columns
             .get(&col)
             .and_then(ColumnEntry::top)
@@ -305,7 +313,7 @@ impl StagingStore {
             .unwrap_or_default()
     }
 
-    pub fn take_entities(&mut self, col: ColumnPos) -> Vec<GeneratedEntity> {
+    pub(crate) fn take_entities(&mut self, col: ColumnPos) -> Vec<GeneratedEntity> {
         let Some(entry) = self.columns.get_mut(&col) else {
             return Vec::new();
         };
@@ -372,9 +380,10 @@ impl StagingStore {
         })
     }
 
-    pub fn retain(&mut self, keep: impl Fn(ColumnPos, Stage) -> bool) {
+    pub fn stages(&self) -> impl Iterator<Item = (ColumnPos, Stage)> + '_ {
         self.columns
-            .retain(|col, entry| entry.stage.is_some_and(|stage| keep(*col, stage)));
+            .iter()
+            .filter_map(|(col, entry)| Some((*col, entry.stage?)))
     }
 
     pub fn len(&self) -> usize {
@@ -390,7 +399,7 @@ pub fn merge_column(
     mut merged: FilledSnapshot,
     deltas: &[Arc<ColumnDelta>],
     predicates: &HeightmapPredicates,
-    has_block_entity: Option<&StateMask>,
+    has_block_entity: &StateMask,
 ) -> FilledSnapshot {
     let _span = info_span!("world::column_merge").entered();
     let block_entities = std::mem::take(&mut merged.block_entities);
@@ -422,19 +431,13 @@ pub fn merge_column(
         }
     }
     if any_touched {
-        match &mut merged.maps {
-            Some(maps) => rebuild_column_heightmaps(
-                maps,
-                &merged.sections,
-                &merged.y_sections,
-                predicates,
-                &touched,
-            ),
-            None => {
-                merged.maps =
-                    build_column_heightmaps(&merged.sections, &merged.y_sections, predicates);
-            }
-        }
+        rebuild_column_heightmaps(
+            &mut merged.maps,
+            &merged.sections,
+            merged.layout,
+            predicates,
+            &touched,
+        );
     }
     merged.block_entities = settle_block_entities(
         block_entities
@@ -455,7 +458,7 @@ pub fn merge_column(
 fn settle_block_entities<'a>(
     entities: impl Iterator<Item = &'a GeneratedBlockEntity>,
     merged: &FilledSnapshot,
-    has_block_entity: Option<&StateMask>,
+    has_block_entity: &StateMask,
 ) -> Vec<GeneratedBlockEntity> {
     let mut settled: Vec<GeneratedBlockEntity> = Vec::new();
     for entity in entities {
@@ -467,16 +470,16 @@ fn settle_block_entities<'a>(
             None => settled.push(entity.clone()),
         }
     }
-    if let Some(mask) = has_block_entity {
-        settled.retain(|entity| {
-            let at = entity.position();
-            let local = LocalPos::from(at);
-            merged
-                .slot(at.y)
-                .and_then(|slot| merged.sections.get(slot)?.as_ref())
-                .is_some_and(|(blocks, _)| mask.contains(blocks.0.get_local(local).0 as usize))
-        });
-    }
+    settled.retain(|entity| {
+        let at = entity.position();
+        let local = LocalPos::from(at);
+        merged
+            .slot(at.y)
+            .and_then(|slot| merged.sections.get(slot)?.as_ref())
+            .is_some_and(|(blocks, _)| {
+                has_block_entity.contains(blocks.0.get_local(local).0 as usize)
+            })
+    });
     settled
 }
 
@@ -503,13 +506,14 @@ mod tests {
     }
 
     fn bare(col: ColumnPos) -> FilledSnapshot {
+        let layout = ColumnLayout::new(0, 1).expect("one section at zero");
+        let heights = ColumnHeights::new(layout.height(), layout.min_y());
         FilledSnapshot {
             col,
-            y_sections: Arc::from(vec![0i32]),
+            layout,
             sections: vec![None],
-            terrain: None,
-            maps: None,
-            source: ColumnSource::Generated,
+            terrain: TerrainHeightmaps::new(heights.clone(), heights),
+            maps: ColumnHeightmapSet::new(layout),
             block_entities: Vec::new(),
             entities: Vec::new(),
             ticks: Vec::new(),
@@ -531,7 +535,12 @@ mod tests {
         assert!(store.neighbourhood_reached(centre, Stage::Filled));
         assert!(!store.neighbourhood_reached(centre, Stage::Ran(0)));
 
-        store.retain(|col, _| col == centre);
+        for slot in 0..9 {
+            let col = region_column(centre, slot);
+            if col != centre {
+                store.forget(col);
+            }
+        }
         assert!(store.region(centre, 0).is_none());
         assert_eq!(store.len(), 1);
     }
@@ -659,11 +668,10 @@ mod tests {
     }
 
     #[test]
-    fn eviction_drops_a_saved_column_s_block_entities() {
+    fn eviction_drops_a_column_s_block_entities() {
         let mut store = StagingStore::default();
         let col = ColumnPos::new(100, 0);
         let mut merged = bare(col);
-        merged.source = ColumnSource::Saved;
         merged.block_entities = vec![GeneratedBlockEntity::Beehive {
             x: 1600,
             y: 70,
@@ -673,17 +681,11 @@ mod tests {
         store.insert_staged(col, 0, Arc::new(merged));
         store.set_stage(col, Stage::Merged(0));
 
-        store.retain(|_, _| false);
+        store.forget(col);
 
         assert!(
             store.block_entities(col).is_empty(),
-            "eviction left a halo column's saved block entities behind"
+            "eviction left a halo column's block entities behind"
         );
     }
-}
-
-#[derive(Copy, Clone, Debug)]
-pub enum ColumnSource {
-    Saved,
-    Generated,
 }

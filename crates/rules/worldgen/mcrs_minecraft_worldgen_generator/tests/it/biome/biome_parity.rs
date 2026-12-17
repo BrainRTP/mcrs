@@ -5,11 +5,14 @@ use mcrs_minecraft_chunk::voxel_palette::BiomePalette;
 use mcrs_minecraft_fixtures::fixture;
 use mcrs_minecraft_registry_fixtures::biomes_of;
 use mcrs_minecraft_registry_fixtures::{preset_ids, registry_numbered_as};
+use mcrs_minecraft_volume::ColumnLayout;
 use mcrs_minecraft_worldgen_fixtures::dump_string;
+use mcrs_minecraft_worldgen_seed_map::BiomeBuffers;
 use mcrs_minecraft_worldgen_seed_map::MultiNoiseBiomeTable;
+use mcrs_voxel::ColumnPos;
 
 use mcrs_minecraft_worldgen_corpus_fixtures::support::build_settings_router;
-use mcrs_minecraft_worldgen_terrain::multi_noise_palettes;
+use mcrs_minecraft_worldgen_seed_map::multi_noise_palettes;
 
 use crate::fault::Checked;
 use crate::fault::OrFault;
@@ -27,8 +30,9 @@ struct Column {
 }
 
 impl Column {
-    fn section_ys(&self) -> Vec<i32> {
-        (self.min_section..self.min_section + self.sections.len() as i32).collect()
+    fn layout(&self) -> Checked<ColumnLayout> {
+        ColumnLayout::new(self.min_section, self.sections.len() as u32)
+            .or_fault("a dumped column holds sections")
     }
 
     fn at(&self, section: usize, x: usize, y: usize, z: usize) -> Option<&str> {
@@ -125,20 +129,26 @@ mod exhaustive {
             let router = build_settings_router("overworld", column.seed)
                 .unwrap()
                 .router;
-            let sections = column.section_ys();
+            let layout = column.layout()?;
             let containers = multi_noise_palettes(
                 &router,
                 &table,
                 None,
-                column.chunk_x * 16,
-                column.chunk_z * 16,
-                &sections,
+                ColumnPos::new(column.chunk_x, column.chunk_z),
+                layout,
                 &mut FiddleCache::default(),
-            );
-            assert_eq!(containers.len(), sections.len());
+                &mut BiomeBuffers::default(),
+            )?;
+            assert_eq!(containers.len(), layout.sections().get() as usize);
 
             for (index, container) in containers.iter().enumerate() {
-                checked += compare_section(column, index, sections[index], container, &names)?;
+                checked += compare_section(
+                    column,
+                    index,
+                    layout.section_ys().start + index as i32,
+                    container,
+                    &names,
+                )?;
             }
         }
         assert_eq!(

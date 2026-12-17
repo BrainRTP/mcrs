@@ -1,6 +1,7 @@
 use glam::IVec3;
-use mcrs_minecraft_biome::climate::{ParameterList, ParameterPoint, TargetPoint};
-use mcrs_minecraft_biome::source::{BetaLandBiome, BiomeSource, beta_biome_from_climate};
+use mcrs_minecraft_biome::climate::{
+    EmptyParameterList, ParameterList, ParameterPoint, TargetPoint,
+};
 use mcrs_minecraft_block::definition::BlockDefinitions;
 use mcrs_minecraft_block_key::block_keys::Block;
 use mcrs_minecraft_chunk::VoxelId;
@@ -21,7 +22,7 @@ use mcrs_minecraft_worldgen_density::program::Workspace;
 use mcrs_minecraft_worldgen_density_function::{CLIMATE_ROOTS, TEMPERATURE, VEGETATION};
 use mcrs_minecraft_worldgen_density_router::NoiseRouter;
 use mcrs_minecraft_worldgen_density_router::NoiseTerrain;
-use mcrs_minecraft_worldgen_key::registry_keys::Biome;
+use mcrs_minecraft_worldgen_seed_map::BetaBiomes;
 use mcrs_minecraft_worldgen_staging::ColumnBlocks;
 use mcrs_voxel::ColumnPos;
 use std::collections::HashMap;
@@ -37,7 +38,7 @@ pub struct CarverBiomeTable {
 enum SourceBiomes {
     Climate(Box<ParameterList<Arc<[CarverConfig]>>>),
     Beta {
-        lookup: Arc<[[BetaLandBiome; 64]; 64]>,
+        biomes: BetaBiomes,
         land: Box<[Arc<[CarverConfig]>]>,
     },
 }
@@ -202,10 +203,7 @@ impl CarverBiomeTable {
     pub fn from_entries<B: Clone + Eq + Hash>(
         entries: Vec<(ParameterPoint, B)>,
         lookup: impl Fn(&B) -> Arc<[CarverConfig]>,
-    ) -> Option<CarverBiomeTable> {
-        if entries.is_empty() {
-            return None;
-        }
+    ) -> Result<CarverBiomeTable, EmptyParameterList> {
         let mut resolved = HashMap::new();
         let values = entries
             .into_iter()
@@ -217,30 +215,20 @@ impl CarverBiomeTable {
                 (point, carvers)
             })
             .collect();
-        Some(CarverBiomeTable {
-            biomes: SourceBiomes::Climate(Box::new(ParameterList::new(values))),
+        Ok(CarverBiomeTable {
+            biomes: SourceBiomes::Climate(Box::new(ParameterList::try_new(values)?)),
             width: REGION_CELLS,
         })
     }
 
-    pub fn beta(
-        source: &BiomeSource,
-        lookup: impl Fn(Id<Biome>) -> Arc<[CarverConfig]>,
-    ) -> Option<CarverBiomeTable> {
-        let BiomeSource::Beta {
-            land_biomes,
-            lookup: grid,
-        } = source
-        else {
-            return None;
-        };
-        Some(CarverBiomeTable {
+    pub fn beta(biomes: &BetaBiomes, lookup: impl Fn(u8) -> Arc<[CarverConfig]>) -> Self {
+        CarverBiomeTable {
             biomes: SourceBiomes::Beta {
-                lookup: grid.clone(),
-                land: land_biomes.iter().map(|id| lookup(*id)).collect(),
+                biomes: biomes.clone(),
+                land: biomes.land().into_iter().map(lookup).collect(),
             },
             width: Divisor::ONE,
-        })
+        }
     }
 
     #[must_use]
@@ -318,8 +306,7 @@ impl CarverBiomeTable {
                         let root = |index: usize| root_at(&values, index * points + at);
                         let target =
                             TargetPoint::new(root(0), root(1), root(2), root(3), root(4), root(5));
-                        if let Some(slot) = cursor.find_slot(target)
-                            && let Ok(slot) = u16::try_from(slot)
+                        if let Ok(slot) = u16::try_from(cursor.find_slot(target))
                             && let Some(cell) = slots.get_mut((dx * TILE + dz) as usize)
                         {
                             *cell = slot;
@@ -327,7 +314,7 @@ impl CarverBiomeTable {
                     }
                 }
             }
-            SourceBiomes::Beta { lookup, .. } => {
+            SourceBiomes::Beta { biomes, .. } => {
                 let roots = [TEMPERATURE, VEGETATION];
                 let mut values = vec![0.0f32; roots.len() * points];
                 router.fill_roots(ws, &volume, &roots, &mut values);
@@ -336,9 +323,9 @@ impl CarverBiomeTable {
                         let at = volume.index_unchecked(dx, 0, dz);
                         let (temperature, rain) =
                             (root_at(&values, at), root_at(&values, points + at));
-                        let biome = beta_biome_from_climate(lookup, temperature, rain);
+                        let land = biomes.land_at(temperature, rain);
                         if let Some(cell) = slots.get_mut((dx * TILE + dz) as usize) {
-                            *cell = biome as u16;
+                            *cell = land as u16;
                         }
                     }
                 }
@@ -352,9 +339,7 @@ impl CarverBiomeTable {
         let SourceBiomes::Climate(table) = &self.biomes else {
             panic!("only a climate table answers a climate target");
         };
-        table
-            .find_value(target)
-            .expect("a climate table answers every target")
+        table.find_value(target)
     }
 
     #[cfg(test)]
@@ -372,6 +357,7 @@ impl CarverBiomeTable {
     }
 }
 
+#[derive(Clone)]
 pub struct ModernCarverBlockIds {
     uncarvable: Box<[VoxelId]>,
 }
@@ -500,7 +486,7 @@ pub struct TerrainCarving<'a, 'f> {
     pub ids: &'a ModernCarverBlockIds,
     pub fluid: &'a mut FluidField<'f>,
     pub terrain: &'a NoiseTerrain,
-    pub ws: Workspace,
+    pub ws: &'a mut Workspace,
     pub block_x: i32,
     pub block_z: i32,
 }
@@ -511,6 +497,7 @@ impl<'a, 'f> TerrainCarving<'a, 'f> {
         ids: &'a ModernCarverBlockIds,
         fluid: &'a mut FluidField<'f>,
         terrain: &'a NoiseTerrain,
+        ws: &'a mut Workspace,
         chunk_x: i32,
         chunk_z: i32,
     ) -> Self {
@@ -519,7 +506,7 @@ impl<'a, 'f> TerrainCarving<'a, 'f> {
             ids,
             fluid,
             terrain,
-            ws: Workspace::new(),
+            ws,
             block_x: chunk_x * 16,
             block_z: chunk_z * 16,
         }
@@ -540,7 +527,7 @@ impl<'a, 'f> TerrainCarving<'a, 'f> {
         if !self.is_carved(x, y, z) || block.is_some_and(|block| self.ids.is_uncarvable(block)) {
             return None;
         }
-        let mut barrier = point_barrier(self.terrain, &mut self.ws);
+        let mut barrier = point_barrier(self.terrain, self.ws);
         self.fluid
             .substance_settled(self.block_x + x, y, self.block_z + z, 0.0, &mut barrier)
     }
@@ -560,7 +547,7 @@ pub fn apply_modern_carvers(
     chunk_z: i32,
     world_seed: i64,
     terrain: &NoiseTerrain,
-    ws: &mut Workspace,
+    buffers: &mut crate::generation_planner::PlanBuffers,
     biomes: &CarverBiomeTable,
     height: HeightContext,
     ids: &ModernCarverBlockIds,
@@ -574,14 +561,23 @@ pub fn apply_modern_carvers(
         carving: PlanCarving::Regions(biomes),
         structures: None,
     };
-    let plan = GenerationPlanner::default().plan_now(&inputs, ColumnPos::new(chunk_x, chunk_z), ws);
+    let plan =
+        GenerationPlanner::default().plan_now(&inputs, ColumnPos::new(chunk_x, chunk_z), buffers);
     let mask = match plan.map(|plan| plan.carving) {
         Some(ColumnCarving::Mask(mask)) => mask,
         _ => carving_mask(height),
     };
     carve_unsurfaced(
         column,
-        &mut TerrainCarving::new(&mask, ids, fluid, terrain, chunk_x, chunk_z),
+        &mut TerrainCarving::new(
+            &mask,
+            ids,
+            fluid,
+            terrain,
+            &mut buffers.ws,
+            chunk_x,
+            chunk_z,
+        ),
     );
 }
 
@@ -625,6 +621,7 @@ pub fn whole_climate_space() -> ParameterPoint {
 #[cfg(test)]
 mod tests {
     use mcrs_minecraft_noise::sample_grid::GridStep;
+    use mcrs_minecraft_volume::ColumnLayout;
     use mcrs_minecraft_worldgen_aquifer::aquifer_memory::AquiferMemory;
     use mcrs_minecraft_worldgen_fixtures::worldgen_dir;
     use std::sync::Arc;
@@ -637,6 +634,7 @@ mod tests {
     use mcrs_minecraft_worldgen_density::program::Workspace;
 
     use crate::column_fluid_field;
+    use crate::generation_planner::PlanBuffers;
     use crate::modern_carvers::{CarverBiomeTable, ModernCarverBlockIds, apply_modern_carvers};
     use mcrs_minecraft_biome::parameter_list::Preset;
     use mcrs_minecraft_registry_fixtures::corpus;
@@ -655,8 +653,8 @@ mod tests {
         }
     }
 
-    fn y_sections() -> Vec<i32> {
-        (-4..20).collect()
+    fn layout() -> ColumnLayout {
+        ColumnLayout::new(-4, 24).expect("the overworld extent")
     }
 
     fn horizontal() -> impl Iterator<Item = (i32, i32)> {
@@ -664,8 +662,7 @@ mod tests {
     }
 
     fn stone_column() -> (ColumnBlocks, VoxelId, VoxelId) {
-        let sections = y_sections();
-        let mut column = ColumnBlocks::new(&sections);
+        let mut column = ColumnBlocks::new(layout());
         let stone: VoxelId = corpus()
             .default_state("minecraft:stone")
             .unwrap()
@@ -676,7 +673,7 @@ mod tests {
             .unwrap()
             .number()
             .into();
-        for (index, &section_y) in sections.iter().enumerate() {
+        for (index, section_y) in layout().section_ys().enumerate() {
             for y in 0..16 {
                 for (x, z) in horizontal() {
                     let world_y = section_y * 16 + y;
@@ -722,9 +719,10 @@ mod tests {
             carvers_of(biome).unwrap()
         });
         let block_ids = ids();
-        let sections = y_sections();
-        let mut ws = Workspace::new();
+        let sections = layout();
+        let mut plan_buffers = PlanBuffers::default();
 
+        let mut fluid_ws = Workspace::new();
         let mut carved_columns = 0;
         for chunk_x in 0..3 {
             let (mut column, stone, bedrock) = stone_column();
@@ -735,13 +733,14 @@ mod tests {
                 0,
                 12345,
                 &terrain,
-                &mut ws,
+                &mut plan_buffers,
                 &table,
                 overworld_height(),
                 &block_ids,
                 &mut column_fluid_field(
                     &terrain,
                     &mut cells,
+                    &mut fluid_ws,
                     chunk_x * 16,
                     0,
                     &mut AquiferMemory::default(),
@@ -749,9 +748,11 @@ mod tests {
             );
 
             let mut oracle_cells = AquiferCells::default();
+            let mut oracle_fluid_ws = Workspace::new();
             let mut oracle = column_fluid_field(
                 &terrain,
                 &mut oracle_cells,
+                &mut oracle_fluid_ws,
                 chunk_x * 16,
                 0,
                 &mut AquiferMemory::default(),
@@ -760,9 +761,9 @@ mod tests {
             let mut barrier = point_barrier(&terrain, &mut oracle_ws);
             let mut freed = 0;
             let heights = sections
-                .iter()
+                .section_ys()
                 .enumerate()
-                .flat_map(|(index, &section_y)| (0..16).map(move |y| (index, section_y * 16 + y)));
+                .flat_map(|(index, section_y)| (0..16).map(move |y| (index, section_y * 16 + y)));
             for (index, world_y) in heights {
                 for (x, z) in horizontal() {
                     let state = column.get(x, world_y, z).unwrap();
@@ -907,16 +908,22 @@ mod tests {
             &std::fs::read(worldgen_dir().join("carver/cave.json")).unwrap(),
         )
         .unwrap();
-        let table = CarverBiomeTable::beta(&source, |biome| {
-            let index = land_biomes.iter().position(|id| *id == biome).unwrap();
+        let BiomeSource::Beta { lookup, .. } = &source else {
+            panic!("the helper builds a Beta source");
+        };
+        let beta = mcrs_minecraft_worldgen_seed_map::BetaBiomes::new(land_biomes, lookup).unwrap();
+        let table = CarverBiomeTable::beta(&beta, |biome| {
+            let index = land_biomes
+                .iter()
+                .position(|id| id.number() == u16::from(biome))
+                .unwrap();
             let mut config = cave.clone();
             let CarverConfig::Cave { probability, .. } = &mut config else {
                 panic!("cave.json holds a cave carver");
             };
             *probability = index as f32 / 16.0;
             Arc::from([config])
-        })
-        .unwrap();
+        });
 
         let mut ws = Workspace::new();
         let mut seen = std::collections::BTreeSet::new();

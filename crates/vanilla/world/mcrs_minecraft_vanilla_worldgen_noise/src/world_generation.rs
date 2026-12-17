@@ -9,23 +9,21 @@ use bevy_ecs::world::World;
 use mcrs_engine_link::{Link, Placement};
 use mcrs_minecraft_engine_generation::{ColumnAnswers, ColumnRequests, claim_generation};
 use mcrs_minecraft_engine_world::DimensionBuild;
-use mcrs_minecraft_worldgen_seed_map::SeedMap;
-use mcrs_minecraft_worldgen_staging::Decoration;
 use mcrs_voxel::SectionPos;
 use tracing::error;
 
-use crate::generation_input::{GenerationInput, NoiseContext};
+use crate::generation_input::GenerationInput;
 use crate::generation_stage::{
     GenerationStage, IN_FLIGHT_PER_THREAD, SchedulerConfig, available_threads,
 };
 use crate::plan_dimensions::DimensionPlans;
 
 #[derive(Component)]
-pub struct WorldGeneration<D: Decoration> {
-    link: Link<GenerationStage<D>>,
+pub struct WorldGeneration {
+    link: Link<GenerationStage>,
 }
 
-impl<D: Decoration> WorldGeneration<D> {
+impl WorldGeneration {
     pub async fn answered(&mut self) {
         self.link.answered().await;
     }
@@ -34,26 +32,18 @@ impl<D: Decoration> WorldGeneration<D> {
 #[derive(Resource, Clone, Copy)]
 pub(crate) struct GenerationThreads(pub(crate) NonZeroUsize);
 
-pub(crate) fn build_world_generation<D: Decoration>(
+pub(crate) fn build_world_generation(
     host: &mut World,
     label: Entity,
     build: &DimensionBuild<'_>,
-    cell: &World,
+    _cell: &World,
 ) {
-    let Some(plan) = host
-        .get_resource::<DimensionPlans<D>>()
+    let Some(worldgen) = host
+        .get_resource::<DimensionPlans>()
         .and_then(|plans| plans.0.get(build.dimension.location()))
+        .cloned()
     else {
         return;
-    };
-    let terrain = plan
-        .terrain
-        .context(build.type_config.min_y, build.type_config.section_count);
-    let context = NoiseContext {
-        region: terrain.region_inputs(),
-        terrain,
-        structures: cell.get_resource::<SeedMap>().map(SeedMap::shared),
-        decoration: plan.decoration.clone(),
     };
     let first = build.type_config.min_y >> SectionPos::BITS;
     let count = i32::try_from(build.type_config.section_count).unwrap_or(0);
@@ -75,7 +65,7 @@ pub(crate) fn build_world_generation<D: Decoration>(
         return;
     }
     let mut link = Link::new(GenerationStage::new(config, rows), Placement::Thread);
-    link.send(GenerationInput::Context(Box::new(context)));
+    link.send(GenerationInput::Context(Box::new(worldgen)));
     entity.insert(WorldGeneration { link });
 }
 
@@ -87,8 +77,8 @@ pub(crate) fn build_world_generation<D: Decoration>(
     )
 )]
 #[cfg_attr(mcrs_lint, mcrs::alloc_sites(1))]
-pub(crate) fn request_world_columns<D: Decoration>(
-    mut generation: Query<(&mut WorldGeneration<D>, &mut ColumnRequests)>,
+pub(crate) fn request_world_columns(
+    mut generation: Query<(&mut WorldGeneration, &mut ColumnRequests)>,
 ) {
     for (mut generation, mut requests) in &mut generation {
         for want in requests.take_wanted() {
@@ -105,8 +95,8 @@ pub(crate) fn request_world_columns<D: Decoration>(
     }
 }
 
-pub(crate) fn collect_world_columns<D: Decoration>(
-    mut generation: Query<(&mut WorldGeneration<D>, &mut ColumnAnswers)>,
+pub(crate) fn collect_world_columns(
+    mut generation: Query<(&mut WorldGeneration, &mut ColumnAnswers)>,
 ) {
     for (mut generation, mut answers) in &mut generation {
         answers.extend(generation.link.outputs());

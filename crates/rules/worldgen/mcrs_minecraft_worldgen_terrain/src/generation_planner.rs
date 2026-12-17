@@ -13,7 +13,9 @@ use crate::modern_carvers::{
     CarverBiomeTable, CarverRegionPos, ColumnSpan, SourceTile, SourceTileKey, SourceWindow,
     carve_region, carving_mask,
 };
-use mcrs_minecraft_worldgen_seed_map::{MAX_STRUCTURE_DISTANCE, StartTile, StructureIndex};
+use mcrs_minecraft_worldgen_seed_map::{
+    MAX_STRUCTURE_DISTANCE, StartBuffers, StartTile, StructureIndex,
+};
 
 #[derive(Clone, Copy)]
 pub enum PlanCarving<'a> {
@@ -69,6 +71,12 @@ enum PlanWork {
     StartTile(StartTile),
 }
 
+#[derive(Default)]
+pub struct PlanBuffers {
+    pub(crate) ws: Workspace,
+    starts: StartBuffers,
+}
+
 pub struct PlanJob {
     epoch: u32,
     work: PlanWork,
@@ -103,7 +111,8 @@ impl PlanJob {
         }
     }
 
-    pub fn run(self, inputs: &PlanInputs<'_>, ws: &mut Workspace) -> PlanResult {
+    pub fn run(self, inputs: &PlanInputs<'_>, buffers: &mut PlanBuffers) -> PlanResult {
+        let PlanBuffers { ws, starts } = buffers;
         let planned = match self.work {
             PlanWork::SourceTile(key) => {
                 let tile = match inputs.carving {
@@ -124,11 +133,11 @@ impl PlanJob {
                 Planned::Region(region, masks)
             }
             PlanWork::StartTile(tile) => {
-                let starts = inputs
+                let tile_starts = inputs
                     .structures
-                    .map(|index| index.tile_starts(tile))
+                    .map(|index| index.tile_starts(tile, starts))
                     .unwrap_or_default();
-                Planned::StartTile(tile, starts.into_boxed_slice())
+                Planned::StartTile(tile, tile_starts.into_boxed_slice())
             }
         };
         PlanResult {
@@ -428,7 +437,7 @@ impl GenerationPlanner {
         &mut self,
         inputs: &PlanInputs<'_>,
         column: ColumnPos,
-        ws: &mut Workspace,
+        buffers: &mut PlanBuffers,
     ) -> Option<ColumnPlan> {
         let mut jobs = Vec::new();
         let group = ColumnSpan::around(column, 0);
@@ -436,7 +445,7 @@ impl GenerationPlanner {
             if let Some(plan) = self.fill(inputs, column, group, &mut jobs) {
                 return Some(plan);
             }
-            self.run_now(inputs, &mut jobs, ws);
+            self.run_now(inputs, &mut jobs, buffers);
         }
         self.fill(inputs, column, group, &mut jobs)
     }
@@ -446,19 +455,24 @@ impl GenerationPlanner {
         inputs: &PlanInputs<'_>,
         column: ColumnPos,
         steps: &Range<usize>,
-        ws: &mut Workspace,
+        buffers: &mut PlanBuffers,
     ) -> Option<Vec<(ColumnPos, Start)>> {
         let mut jobs = Vec::new();
         if let Some(starts) = self.starts(inputs, column, steps, &mut jobs) {
             return Some(starts);
         }
-        self.run_now(inputs, &mut jobs, ws);
+        self.run_now(inputs, &mut jobs, buffers);
         self.starts(inputs, column, steps, &mut jobs)
     }
 
-    fn run_now(&mut self, inputs: &PlanInputs<'_>, jobs: &mut Vec<PlanJob>, ws: &mut Workspace) {
+    fn run_now(
+        &mut self,
+        inputs: &PlanInputs<'_>,
+        jobs: &mut Vec<PlanJob>,
+        buffers: &mut PlanBuffers,
+    ) {
         for job in jobs.drain(..) {
-            let result = job.run(inputs, ws);
+            let result = job.run(inputs, buffers);
             self.accept(result);
         }
     }

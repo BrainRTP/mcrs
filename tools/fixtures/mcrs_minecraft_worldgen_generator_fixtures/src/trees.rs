@@ -1,4 +1,5 @@
 use mcrs_minecraft_resource::ResourceLocationBuf;
+use mcrs_minecraft_volume::ColumnLayout;
 
 use std::sync::Arc;
 
@@ -14,12 +15,12 @@ use mcrs_minecraft_worldgen_generator::features::FeatureTables;
 
 use mcrs_minecraft_worldgen_terrain::ModernCarverBlockIds;
 
-use crate::fill_contexts::DimensionContext;
+use mcrs_minecraft_worldgen_generator::stages::DimensionWorldgen;
 use mcrs_minecraft_worldgen_terrain::{
-    ColumnGenerator, ColumnProgram, TerrainContext, dimension_y_sections,
+    ColumnGenerator, ColumnProgram, TerrainContext, dimension_layout,
 };
 
-use mcrs_minecraft_worldgen_terrain::{ColumnBiomes, SurfaceStates};
+use mcrs_minecraft_worldgen_terrain::SurfaceStates;
 
 use mcrs_minecraft_heightmap::heightmap_predicates;
 
@@ -76,7 +77,11 @@ pub fn tree_tables(biome: &str, placed_id: &str) -> FeatureTables {
     )
 }
 
-pub fn tree_dimension(biome: &str, placed_id: &str, seed: u64) -> (DimensionContext, Arc<[i32]>) {
+pub fn tree_dimension(
+    biome: &str,
+    placed_id: &str,
+    seed: u64,
+) -> (DimensionWorldgen, ColumnLayout) {
     dimension_over(biome, Arc::new(tree_tables(biome, placed_id)), seed)
 }
 
@@ -84,7 +89,7 @@ pub fn dimension_over(
     biome: &str,
     tables: Arc<FeatureTables>,
     seed: u64,
-) -> (DimensionContext, Arc<[i32]>) {
+) -> (DimensionWorldgen, ColumnLayout) {
     dimension_with(
         biome,
         |registry| build_program(&tables, corpus_features(), registry, seed as i64),
@@ -96,7 +101,7 @@ pub fn dimension_with(
     biome: &str,
     program: impl FnOnce(&Registries) -> FeatureProgram,
     seed: u64,
-) -> (DimensionContext, Arc<[i32]>) {
+) -> (DimensionWorldgen, ColumnLayout) {
     let registry = biome_registry();
     let (terrain, material) = mcrs_minecraft_worldgen_corpus_fixtures::support::material_router(
         "overworld",
@@ -105,17 +110,16 @@ pub fn dimension_with(
     )
     .unwrap();
     let terrain = Arc::new(terrain);
-    let y_sections = dimension_y_sections(&terrain.router, -64, 24);
+    let layout = dimension_layout(&terrain.router, -64, 24).expect("a column extent");
     let program = program(&registry);
     let source = Arc::new(BiomeSource::Fixed {
         biome: mcrs_minecraft_registry_fixtures::biome_id(&registry, biome).unwrap(),
     });
-    let biomes = ColumnBiomes::new(Some(&source), None, None).unwrap();
+    let biomes = crate::fill_contexts::column_biomes(&source);
     let decoration = crate::fill_contexts::feature_decoration(&terrain, Some(Arc::new(program)));
-    let ctx = DimensionContext {
-        terrain: TerrainContext {
+    let ctx = crate::fill_contexts::dimension_worldgen(
+        TerrainContext {
             blocks: blocks().0.clone(),
-            biome: Some(source),
             predicates: heightmap_predicates(blocks(), block_tags().unwrap()),
             program: ColumnProgram {
                 generator: ColumnGenerator::Modern {
@@ -123,20 +127,19 @@ pub fn dimension_with(
                         crate::fill_contexts::surface_ids_over(&registry),
                         SurfaceStates::new(&blocks().0),
                     )),
-                    carver_blocks: Arc::new(ModernCarverBlockIds::resolve(
+                    carver_blocks: ModernCarverBlockIds::resolve(
                         &mcrs_minecraft_registry_fixtures::blocks().0,
                         [],
-                    )),
+                    ),
                 },
                 biomes,
                 carvers: None,
             },
-            terrain: Some(terrain),
+            terrain,
             material: Some(Arc::new(material)),
-            y_sections: y_sections.clone(),
+            layout,
         },
-        structures: None,
         decoration,
-    };
-    (ctx, y_sections)
+    );
+    (ctx, layout)
 }

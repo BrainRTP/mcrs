@@ -6,8 +6,8 @@
 use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_scheduled_tick::{PendingTick, ScheduleTicks};
 use mcrs_minecraft_volume::{
-    Access, BiomeVolume, BlockEntityVolume, BlockEntityVolumeMut, BoxVolume, Denied, HeightVolume,
-    Unavailable, Volume, VoxelStore, VoxelStoreMut,
+    Access, BlockEntityVolume, BlockEntityVolumeMut, BoxVolume, Denied, HeightVolume, Unavailable,
+    Volume, VoxelStore, VoxelStoreMut,
 };
 use mcrs_voxel::{BlockPos, BlockStateId, BoundingBox, SectionPos};
 
@@ -16,7 +16,15 @@ use mcrs_minecraft_value_provider::HeightContext;
 
 use mcrs_minecraft_block_entity::GeneratedBlockEntity;
 
-use super::{DeniedAccesses, GenerationKinds, StateCount, WorldGenVolume, WorldStates, set_held};
+use std::collections::HashMap;
+
+use super::{
+    DeniedAccesses, GenerationKinds, Site, StateCount, WorldGenVolume, WorldStates, mask_of,
+    set_held,
+};
+
+const ARENA_RADIUS: i32 = 4;
+const ARENA_TOP: i32 = 399;
 
 fn test_state(voxel: VoxelId) -> BlockStateId {
     BlockStateId::checked(voxel.0, StateCount::default().0).expect("a test world has no table")
@@ -28,12 +36,12 @@ pub struct BoxRegion {
     pub blocks: BoxVolume,
     pub world: WorldStates,
     pub extent: HeightContext,
-    pub biome: u16,
+    pub biome: u8,
     pub height: HeightFn,
+    pub column_heights: HashMap<(i32, i32), i32>,
     pub writes: Vec<(BlockPos, VoxelId)>,
     pub ticks: Vec<PendingTick<GenerationKinds>>,
     pub block_entities: Vec<GeneratedBlockEntity>,
-    pub denied_accesses: DeniedAccesses,
 }
 
 impl BoxRegion {
@@ -49,10 +57,10 @@ impl BoxRegion {
             },
             biome: 0,
             height: Box::new(move |_, _, _, _| max.y + 1),
+            column_heights: HashMap::new(),
             writes: Vec::new(),
             ticks: Vec::new(),
             block_entities: Vec::new(),
-            denied_accesses: DeniedAccesses::default(),
         }
     }
 
@@ -62,6 +70,38 @@ impl BoxRegion {
             BlockPos::new(radius * 16 + 15, max_y, radius * 16 + 15),
             fill,
         )
+    }
+
+    pub fn arena() -> Self {
+        let mut region = Self::columns(ARENA_RADIUS, -64, ARENA_TOP, VoxelId(0))
+            .with_height(|_, _, _, _| i32::MIN);
+        region.extent = HeightContext {
+            min_y: -64,
+            depth: 384,
+            sea_level: 63,
+        };
+        region.world.air = VoxelId(0);
+        region.world.air_states = mask_of([0u16]);
+        region
+    }
+
+    pub fn arena_with(blocks: impl IntoIterator<Item = ((i32, i32, i32), VoxelId)>) -> Self {
+        let mut region = Self::arena();
+        for ((x, y, z), voxel) in blocks {
+            region.seed(BlockPos::new(x, y, z), voxel);
+        }
+        region
+    }
+
+    pub fn clear(&mut self) {
+        let air = test_state(self.world.air);
+        for y in self.blocks.bounds().min.y..=self.blocks.bounds().max.y {
+            self.blocks.fill_layer(y, air);
+        }
+    }
+
+    pub fn set_height(&mut self, x: i32, z: i32, height: i32) {
+        self.column_heights.insert((x, z), height);
     }
 
     pub fn floor(mut self, top: i32, id: VoxelId) -> Self {
@@ -115,13 +155,11 @@ impl VoxelStoreMut for BoxRegion {
 
 impl HeightVolume for BoxRegion {
     fn heightmap(&self, kind: HeightmapName, x: i32, z: i32) -> Result<i32, Unavailable> {
-        Ok((self.height)(&self.blocks, kind, x, z))
-    }
-}
-
-impl BiomeVolume for BoxRegion {
-    fn biome_at(&self, _: BlockPos) -> Result<u16, Unavailable> {
-        Ok(self.biome)
+        Ok(self
+            .column_heights
+            .get(&(x, z))
+            .copied()
+            .unwrap_or_else(|| (self.height)(&self.blocks, kind, x, z)))
     }
 }
 
@@ -176,19 +214,30 @@ impl BlockEntityVolumeMut for BoxRegion {
 }
 
 impl WorldGenVolume for BoxRegion {
-    fn world(&self) -> &WorldStates {
-        &self.world
-    }
-
-    fn denied_accesses(&mut self) -> &mut DeniedAccesses {
-        &mut self.denied_accesses
+    fn biome(&mut self, _: BlockPos) -> u8 {
+        self.biome
     }
 
     fn extent(&self) -> HeightContext {
         self.extent
     }
 
-    fn would_survive(&mut self, _: VoxelId, _: BlockPos) -> bool {
+    fn survives(&self, _: VoxelId, _: BlockPos, _: impl FnMut(BlockPos) -> VoxelId) -> bool {
         true
     }
+}
+
+pub fn with_site<R, T>(
+    volume: &mut BoxRegion,
+    rng: &mut R,
+    run: impl FnOnce(&mut Site<'_, BoxRegion, R>) -> T,
+) -> T {
+    let states = volume.world.clone();
+    let mut denied = DeniedAccesses::default();
+    run(&mut Site {
+        volume,
+        states: &states,
+        denied: &mut denied,
+        rng,
+    })
 }

@@ -1,8 +1,7 @@
 use glam::IVec3;
 use mcrs_minecraft_random::Random;
-use mcrs_minecraft_random::worldgen::WorldgenRandom;
 use mcrs_minecraft_value_provider::IntProvider;
-use mcrs_minecraft_worldgen_feature::placer::{Predicate, WorldGenVolume};
+use mcrs_minecraft_worldgen_feature::placer::{Predicate, Site, WorldGenVolume};
 use mcrs_voxel::BlockPos;
 
 use mcrs_minecraft_worldgen_tree_place::provider::StateProvider;
@@ -17,31 +16,30 @@ pub struct CompiledProjectedPatchySquare {
 
 pub fn place_projected_random_patchy_square<W>(
     config: &CompiledProjectedPatchySquare,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     origin: BlockPos,
 ) -> bool
 where
     W: WorldGenVolume,
 {
-    let size = config.size.sample(rng);
+    let size = config.size.sample(site.rng);
     let bound = size * size + 1;
     for dx in -size..=size {
         for dz in -size..=size {
-            if rng.next_i32_bound(bound) >= bound - dx.abs() * dz.abs() {
+            if site.rng.next_i32_bound(bound) >= bound - dx.abs() * dz.abs() {
                 continue;
             }
             let mut pos = origin + IVec3::new(dx, 0, dz);
             let mut drop = config.max_projection_height;
-            while config.project_through.test(volume, pos - IVec3::Y) {
+            while config.project_through.test(site, pos - IVec3::Y) {
                 pos -= IVec3::Y;
                 drop -= 1;
                 if drop <= 0 {
                     break;
                 }
             }
-            if let Some(state) = config.block.optional_state(volume, rng, pos) {
-                volume.set(pos, state);
+            if let Some(state) = config.block.optional_state(site, pos) {
+                site.set(pos, state);
             }
         }
     }
@@ -56,7 +54,8 @@ mod tests {
     use mcrs_minecraft_worldgen_feature::placer::single_state;
 
     use super::*;
-    use mcrs_minecraft_worldgen_fixtures::{AIR, FakeVolume};
+    use mcrs_minecraft_worldgen_feature::placer::{BoxRegion, with_site};
+    use mcrs_minecraft_worldgen_fixtures::AIR;
 
     const BASALT: VoxelId = VoxelId(6);
     const STONE: VoxelId = VoxelId(7);
@@ -77,15 +76,12 @@ mod tests {
     #[test]
     fn every_cell_of_the_square_costs_one_draw() {
         let config = config(3, 0);
-        let mut volume = FakeVolume::default();
+        let mut volume = BoxRegion::arena();
         let mut rng = WorldgenRandom::new(31);
 
-        assert!(place_projected_random_patchy_square(
-            &config,
-            &mut volume,
-            &mut rng,
-            AT
-        ));
+        assert!(with_site(&mut volume, &mut rng, |site| {
+            place_projected_random_patchy_square(&config, site, AT)
+        }));
 
         let mut replay = WorldgenRandom::new(31);
         for _ in 0..49 {
@@ -100,34 +96,28 @@ mod tests {
     #[test]
     fn a_square_of_one_cell_writes_the_origin() {
         let config = config(0, 3);
-        let mut volume = FakeVolume::with([((AT.x, AT.y - 1, AT.z), STONE)]);
+        let mut volume = BoxRegion::arena_with([((AT.x, AT.y - 1, AT.z), STONE)]);
         let mut rng = WorldgenRandom::new(8);
 
-        assert!(place_projected_random_patchy_square(
-            &config,
-            &mut volume,
-            &mut rng,
-            AT
-        ));
-        assert_eq!(volume.writes, vec![((AT.x, AT.y, AT.z), BASALT)]);
+        assert!(with_site(&mut volume, &mut rng, |site| {
+            place_projected_random_patchy_square(&config, site, AT)
+        }));
+        assert_eq!(volume.writes, vec![(AT, BASALT)]);
     }
 
     #[test]
     fn a_cell_falls_through_air_up_to_its_allowance() {
         for (allowance, expected) in [(1, AT.y - 1), (3, AT.y - 3), (9, AT.y - 5)] {
             let config = config(0, allowance);
-            let mut volume = FakeVolume::with([((AT.x, AT.y - 6, AT.z), STONE)]);
+            let mut volume = BoxRegion::arena_with([((AT.x, AT.y - 6, AT.z), STONE)]);
             let mut rng = WorldgenRandom::new(8);
 
-            assert!(place_projected_random_patchy_square(
-                &config,
-                &mut volume,
-                &mut rng,
-                AT
-            ));
+            assert!(with_site(&mut volume, &mut rng, |site| {
+                place_projected_random_patchy_square(&config, site, AT)
+            }));
             assert_eq!(
                 volume.writes,
-                vec![((AT.x, expected, AT.z), BASALT)],
+                vec![(BlockPos::new(AT.x, expected, AT.z), BASALT)],
                 "allowance {allowance}"
             );
         }

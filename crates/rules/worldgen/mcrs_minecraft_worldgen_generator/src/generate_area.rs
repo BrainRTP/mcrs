@@ -2,57 +2,54 @@ use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use mcrs_minecraft_worldgen_aquifer::aquifer_cells::AquiferCells;
-use mcrs_minecraft_worldgen_density::program::Workspace;
 use mcrs_voxel::ColumnPos;
 
 use mcrs_minecraft_worldgen_seed_map::StructureIndex;
+
+use crate::stages::FeatureDecoration;
 use mcrs_minecraft_worldgen_staging::{
-    Decoration, FilledSnapshot, RegionScratch, StagingStore, ladder_reach, merge_column, run_region,
+    ColumnBlocks, FilledSnapshot, PlaceBuffers, RungMerge, StagingStore, ladder_reach,
+    merge_column, run_region,
 };
 use mcrs_minecraft_worldgen_terrain::{
-    ColumnPlan, GenerationPlanner, TerrainContext, TerrainScratch, fill_pooled,
+    ColumnFillError, FillGroup, FillWorker, GenerationPlanner, PlanBuffers, TerrainContext,
+    fill_pooled,
 };
 
-#[must_use]
-pub fn generate_area<D: Decoration>(
+pub fn generate_area(
     terrain: &TerrainContext,
-    index: Option<&StructureIndex>,
-    decoration: &D,
+    index: &StructureIndex,
+    decoration: &FeatureDecoration,
     min: ColumnPos,
     max: ColumnPos,
-) -> BTreeMap<ColumnPos, FilledSnapshot> {
+) -> Result<BTreeMap<ColumnPos, FilledSnapshot>, ColumnFillError> {
     if min.x > max.x || min.z > max.z {
-        return BTreeMap::new();
+        return Ok(BTreeMap::new());
     }
     let mut store = StagingStore::default();
     let rungs = decoration.rung_count();
     let region_inputs = terrain.region_inputs();
-    let mut fill_scratch = TerrainScratch::default();
-    let mut scratch = RegionScratch::<D::Scratch>::default();
-    let mut cells = AquiferCells::default();
+    let mut worker = FillWorker::default();
+    let mut plan_buffers = PlanBuffers::default();
+    let mut place_buffers = PlaceBuffers::default();
+    let mut fill_group = FillGroup::default();
+    let mut column = ColumnBlocks::new(terrain.layout);
     let mut planner = GenerationPlanner::default();
-    let mut ws = Workspace::new();
     let inputs = terrain.plan_inputs(index);
     for col in Bounds::around(min, max, ladder_reach(rungs)).columns() {
-        let plan = match &inputs {
-            Some(inputs) => planner.plan_now(inputs, col, &mut ws),
-            None => Some(ColumnPlan::default()),
-        };
-        let Some(plan) = plan else {
+        let Some(plan) = planner.plan_now(&inputs, col, &mut plan_buffers) else {
             continue;
         };
-        if let Some(snapshot) = fill_pooled(
+        let snapshot = fill_pooled(
             terrain,
             index,
             col,
             plan,
-            None,
-            &mut cells,
-            &mut fill_scratch,
-        ) {
-            store.insert_filled(snapshot);
-        }
+            &mut fill_group,
+            &mut column,
+            &mut worker,
+        )?;
+        store.insert_filled(snapshot);
     }
     let mut kept = ladder_reach(rungs);
     for rung in 0..rungs {
@@ -61,38 +58,36 @@ pub fn generate_area<D: Decoration>(
             let Some(region) = store.region(col, rung) else {
                 continue;
             };
-            let starts = match (&inputs, decoration.structure_steps(rung)) {
-                (Some(inputs), Some(steps)) => planner
-                    .starts_now(inputs, col, &steps, &mut ws)
+            let starts = match decoration.structure_steps(rung) {
+                Some(steps) => planner
+                    .starts_now(&inputs, col, &steps, &mut plan_buffers)
                     .unwrap_or_default(),
-                _ => Vec::new(),
+                None => Vec::new(),
             };
             for (target, delta) in run_region(
                 &region_inputs,
-                decoration,
+                decoration.survive_rules(),
+                decoration.world_states(),
                 &region,
-                rung,
-                &starts,
-                &mut scratch,
+                &mut column,
+                &mut place_buffers,
+                |region, feature| decoration.run(region, rung, &starts, feature),
             ) {
                 store.push_delta(col, rung, target, delta);
             }
         }
         for col in Bounds::around(min, max, reach).columns() {
-            let deltas = store.deltas(col, rung);
-            let Some(base) = store.base(col, rung).cloned() else {
+            let Some(RungMerge::Pending { base, deltas }) = store.carry_or_take_merge(col, rung)
+            else {
                 continue;
             };
-            store.release_base(col, rung);
             let merged = merge_column(
                 Arc::unwrap_or_clone(base),
                 &deltas,
                 &terrain.predicates,
-                decoration
-                    .world_states()
-                    .map(|world| &world.has_block_entity),
+                &decoration.world_states().has_block_entity,
             );
-            store.insert_staged(col, rung, Arc::new(merged));
+            store.commit_merge(col, rung, Arc::new(merged));
         }
         let merged = Bounds::around(min, max, reach);
         for col in Bounds::around(min, max, kept).columns() {
@@ -104,10 +99,10 @@ pub fn generate_area<D: Decoration>(
         }
         kept = reach;
     }
-    Bounds::around(min, max, 0)
+    Ok(Bounds::around(min, max, 0)
         .columns()
         .filter_map(|col| Some((col, Arc::unwrap_or_clone(store.take_merged(col)?))))
-        .collect()
+        .collect())
 }
 
 struct Bounds {

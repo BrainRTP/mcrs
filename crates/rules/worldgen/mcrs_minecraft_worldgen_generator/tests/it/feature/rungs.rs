@@ -13,12 +13,12 @@ use mcrs_minecraft_worldgen_feature::proto::PlacedFeature;
 use mcrs_voxel::ColumnPos;
 
 use mcrs_minecraft_worldgen_generator::features::FeatureTables;
-use mcrs_minecraft_worldgen_staging::{Decoration, FilledSnapshot};
+use mcrs_minecraft_worldgen_staging::FilledSnapshot;
 
 use mcrs_minecraft_registry_fixtures::blocks;
 use mcrs_minecraft_registry_fixtures::corpus_state_of;
 use mcrs_minecraft_worldgen_generator::generate_area;
-use mcrs_minecraft_worldgen_generator_fixtures::feature_programs::TEMPERATE;
+use mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::TEMPERATE;
 
 const BIOME: &str = "minecraft:badlands";
 const SEED: u64 = 0x1a2e;
@@ -144,19 +144,19 @@ fn a_plant_never_grows_on_a_lake_a_neighbour_dug() -> Checked {
 
     let region = generate_area(
         &ctx.terrain,
-        ctx.structures.as_deref(),
+        &ctx.structures,
         &ctx.decoration,
         ColumnPos::new(-1, -1),
         ColumnPos::new(1, 1),
-    );
+    )?;
     let lava = state_of("minecraft:lava")?;
     let plant = state_of("minecraft:dead_bush")?;
 
     let supports = super::trees::tag_states("minecraft:supports_dry_vegetation")?;
     let (mut lakes, mut plants, mut unsupported) = (0usize, 0usize, Vec::new());
     for column in region.values() {
-        let bottom = column.y_sections[0] * 16;
-        let top = bottom + column.y_sections.len() as i32 * 16;
+        let bottom = column.layout.min_section_y() * 16;
+        let top = bottom + column.layout.height().get() as i32;
         for y in bottom..top {
             for x in 0..16 {
                 for z in 0..16 {

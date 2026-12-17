@@ -6,25 +6,26 @@
 )]
 
 use mcrs_minecraft_chunk::voxel_palette::BiomePalette;
-use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocationBuf};
+use mcrs_minecraft_volume::ColumnLayout;
 use mcrs_minecraft_worldgen_aquifer::aquifer_cells::AquiferCells;
-use mcrs_minecraft_worldgen_terrain::ColumnBiomes;
-use mcrs_minecraft_worldgen_terrain::ColumnCaches;
+use mcrs_minecraft_worldgen_density::program::Workspace;
+use mcrs_minecraft_worldgen_seed_map::BiomeBuffers;
+use mcrs_minecraft_worldgen_seed_map::ColumnBiomes;
+use mcrs_minecraft_worldgen_terrain::DensityBuffers;
+use mcrs_minecraft_worldgen_terrain::FillCache;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mcrs_minecraft_biome::parameter_list::Preset;
-use mcrs_minecraft_biome::source::{BiomeSource, MultiNoiseBiomeSource};
-use mcrs_minecraft_registries::{Diagnostics, Registries, Resolver};
+use mcrs_minecraft_biome::source::BiomeSource;
+use mcrs_minecraft_registries::{Diagnostics, Registries};
 use mcrs_minecraft_worldgen_density_router::NoiseTerrain;
 use mcrs_minecraft_worldgen_seed_map::MultiNoiseBiomeTable;
 use mcrs_minecraft_worldgen_staging::ColumnBlocks;
-use mcrs_minecraft_worldgen_surface::MaterialScratch;
+use mcrs_minecraft_worldgen_surface::MaterialBuffers;
 use mcrs_minecraft_worldgen_surface::compile::MaterialProgram;
-use mcrs_minecraft_worldgen_terrain::{
-    SurfaceIds, SurfaceStates, apply_material_surface, fill_column_dense_any,
-};
+use mcrs_minecraft_worldgen_terrain::{SurfaceIds, SurfaceStates, apply_material_surface};
 
 use mcrs_minecraft_registry_fixtures::{
     biome_id, biomes_of, corpus, corpus_biomes, test_registries,
@@ -74,11 +75,11 @@ struct Bench<'a> {
     names: &'a [String],
     ids: &'a Ids,
     registry: &'a Registries,
-    y_sections: &'a [i32],
+    layout: ColumnLayout,
 }
 
 struct Ids {
-    surface: std::sync::Arc<SurfaceIds>,
+    surface: SurfaceIds,
     states: SurfaceStates,
 }
 
@@ -86,7 +87,7 @@ fn surface_ids(registries: &Registries) -> Ids {
     let surface = SurfaceIds::resolve(registries, &mut Diagnostics::default())
         .expect("the corpus holds the surface biomes");
     Ids {
-        surface: std::sync::Arc::new(surface),
+        surface,
         states: SurfaceStates::new(corpus()),
     }
 }
@@ -111,7 +112,7 @@ fn main() {
     let registry = test_registries();
     let (terrain, material) = material_router("overworld", seed, registry).unwrap();
     let ids = surface_ids(registry);
-    let y_sections: Vec<i32> = (-4..20).collect();
+    let layout = ColumnLayout::new(-4, 24).expect("a column extent");
 
     let bench = Bench {
         terrain: &terrain,
@@ -119,7 +120,7 @@ fn main() {
         names: &names,
         ids: &ids,
         registry,
-        y_sections: &y_sections,
+        layout,
     };
     match mode.as_str() {
         "natural" => {
@@ -137,13 +138,13 @@ fn run_pinned(
     offset: i32,
     source: &BiomeSource,
     column: &mut ColumnBlocks,
-    scratch: &mut MaterialScratch,
+    scratch: &mut MaterialBuffers,
 ) -> Duration {
     let Bench {
         terrain,
         material,
         ids,
-        y_sections,
+        layout,
         ..
     } = *bench;
     let mut total = Duration::ZERO;
@@ -151,18 +152,25 @@ fn run_pinned(
         for x in 0..side {
             let (cx, cz) = (offset + x, offset + z);
             let mut cells = AquiferCells::default();
-            let mut filled = fill_column_dense_any(
-                column,
-                cx,
-                cz,
-                y_sections,
-                terrain,
-                &mut cells,
-                &ColumnBiomes::new(Some(source), None, None).unwrap(),
-                None,
-                None,
-                &mut ColumnCaches::default(),
-            );
+            let mut fluid_ws = Workspace::new();
+            let mut filled = FillCache::default()
+                .fill_column_dense_any(
+                    column,
+                    cx,
+                    cz,
+                    layout,
+                    terrain,
+                    &mut cells,
+                    &mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::column_biomes(
+                        source,
+                    ),
+                    None,
+                    None,
+                    &mut DensityBuffers::default(),
+                    &mut fluid_ws,
+                    &mut BiomeBuffers::default(),
+                )
+                .expect("the column samples its biomes");
             let t = Instant::now();
             apply_material_surface(
                 column,
@@ -170,7 +178,7 @@ fn run_pinned(
                 cz,
                 &mut filled.tops,
                 &filled.biomes,
-                y_sections[0],
+                layout.min_section_y(),
                 &terrain.router,
                 material,
                 &ids.surface,
@@ -189,13 +197,13 @@ fn matrix(bench: &Bench, side: i32, offsets: &[i32]) {
         terrain,
         names,
         registry,
-        y_sections,
+        layout,
         ..
     } = *bench;
     let overworld = overworld_subset(names);
 
-    let mut column = ColumnBlocks::new(y_sections);
-    let mut scratch = MaterialScratch::default();
+    let mut column = ColumnBlocks::new(layout);
+    let mut scratch = MaterialBuffers::default();
     let columns = f64::from(side * side) * offsets.len() as f64;
 
     run_pinned(
@@ -251,36 +259,37 @@ fn natural(bench: &Bench, side: i32, offset: i32) {
         names,
         ids,
         registry,
-        y_sections,
+        layout,
     } = *bench;
-    let overworld =
-        ResourceKeyBuf::from_location(ResourceLocationBuf::read("minecraft:overworld").unwrap());
-    let multi = MultiNoiseBiomeSource::Preset(Resolver::id(registry, &overworld).unwrap());
     let table = MultiNoiseBiomeTable::of_preset(Preset::Overworld, biomes_of(registry).unwrap())
         .expect("the overworld preset resolves");
-    let natural_source = BiomeSource::MultiNoise(multi.clone());
-    let natural = ColumnBiomes::new(Some(&natural_source), Some(Arc::new(table)), None).unwrap();
+    let natural = ColumnBiomes::MultiNoise(Arc::new(table));
 
-    let mut column = ColumnBlocks::new(y_sections);
-    let mut scratch = MaterialScratch::default();
+    let mut column = ColumnBlocks::new(layout);
+    let mut scratch = MaterialBuffers::default();
     let mut per: BTreeMap<u8, (u32, f64, f64)> = BTreeMap::new();
 
     for z in 0..side {
         for x in 0..side {
             let (cx, cz) = (offset + x, offset + z);
             let mut cells = AquiferCells::default();
-            let filled = fill_column_dense_any(
-                &mut column,
-                cx,
-                cz,
-                y_sections,
-                terrain,
-                &mut cells,
-                &natural,
-                None,
-                None,
-                &mut ColumnCaches::default(),
-            );
+            let mut fluid_ws = Workspace::new();
+            let filled = FillCache::default()
+                .fill_column_dense_any(
+                    &mut column,
+                    cx,
+                    cz,
+                    layout,
+                    terrain,
+                    &mut cells,
+                    &natural,
+                    None,
+                    None,
+                    &mut DensityBuffers::default(),
+                    &mut fluid_ws,
+                    &mut BiomeBuffers::default(),
+                )
+                .expect("the column samples its biomes");
             let dominant = dominant_biome(&filled.biomes);
 
             let mut tops = filled.tops;
@@ -291,7 +300,7 @@ fn natural(bench: &Bench, side: i32, offset: i32) {
                 cz,
                 &mut tops,
                 &filled.biomes,
-                y_sections[0],
+                layout.min_section_y(),
                 &terrain.router,
                 material,
                 &ids.surface,
@@ -303,18 +312,25 @@ fn natural(bench: &Bench, side: i32, offset: i32) {
 
             let source = fixed_source(registry, &names[dominant as usize]);
             let mut cells = AquiferCells::default();
-            let pinned_fill = fill_column_dense_any(
-                &mut column,
-                cx,
-                cz,
-                y_sections,
-                terrain,
-                &mut cells,
-                &ColumnBiomes::new(Some(&source), None, None).unwrap(),
-                None,
-                None,
-                &mut ColumnCaches::default(),
-            );
+            let mut fluid_ws = Workspace::new();
+            let pinned_fill = FillCache::default()
+                .fill_column_dense_any(
+                    &mut column,
+                    cx,
+                    cz,
+                    layout,
+                    terrain,
+                    &mut cells,
+                    &mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::column_biomes(
+                        &source,
+                    ),
+                    None,
+                    None,
+                    &mut DensityBuffers::default(),
+                    &mut fluid_ws,
+                    &mut BiomeBuffers::default(),
+                )
+                .expect("the column samples its biomes");
             let mut tops = filled.tops;
             let t = Instant::now();
             apply_material_surface(
@@ -323,7 +339,7 @@ fn natural(bench: &Bench, side: i32, offset: i32) {
                 cz,
                 &mut tops,
                 &pinned_fill.biomes,
-                y_sections[0],
+                layout.min_section_y(),
                 &terrain.router,
                 material,
                 &ids.surface,

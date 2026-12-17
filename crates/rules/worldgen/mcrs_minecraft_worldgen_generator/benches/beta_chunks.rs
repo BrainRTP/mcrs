@@ -6,9 +6,12 @@
     reason = "a benchmark has no caller to return an error to"
 )]
 
+use mcrs_minecraft_volume::ColumnLayout;
 use mcrs_minecraft_worldgen_aquifer::aquifer_cells::AquiferCells;
-use mcrs_minecraft_worldgen_terrain::ColumnBiomes;
-use mcrs_minecraft_worldgen_terrain::ColumnCaches;
+use mcrs_minecraft_worldgen_seed_map::BiomeBuffers;
+use mcrs_minecraft_worldgen_seed_map::{BetaBiomes, ColumnBiomes};
+use mcrs_minecraft_worldgen_terrain::DensityBuffers;
+use mcrs_minecraft_worldgen_terrain::FillCache;
 use std::sync::{Arc, Barrier};
 use std::time::Instant;
 
@@ -21,10 +24,11 @@ use mcrs_minecraft_worldgen_seed_map::extent;
 use mcrs_minecraft_worldgen_staging::ColumnBlocks;
 use mcrs_minecraft_worldgen_terrain::{
     BetaCaveBlockIds, apply_beta_carvers, apply_beta_surface, beta_surface_rng,
-    fill_column_dense_any,
 };
 use mcrs_minecraft_worldgen_terrain::{CarverBiomeTable, SourceWindow};
-use mcrs_minecraft_worldgen_terrain::{ColumnCarving, GenerationPlanner, PlanCarving, PlanInputs};
+use mcrs_minecraft_worldgen_terrain::{
+    ColumnCarving, GenerationPlanner, PlanBuffers, PlanCarving, PlanInputs,
+};
 use mcrs_voxel::ColumnPos;
 
 use mcrs_minecraft_registry_fixtures::corpus;
@@ -66,7 +70,7 @@ fn window_of(
         .plan_now(
             &inputs,
             ColumnPos::new(chunk_x, chunk_z),
-            &mut Workspace::new(),
+            &mut PlanBuffers::default(),
         )
         .map(|plan| plan.carving)
     {
@@ -75,8 +79,21 @@ fn window_of(
     }
 }
 
+fn beta_biomes(source: &BiomeSource) -> BetaBiomes {
+    let BiomeSource::Beta {
+        land_biomes,
+        lookup,
+    } = source
+    else {
+        panic!("a Beta source");
+    };
+    BetaBiomes::new(land_biomes, lookup).unwrap()
+}
+
 fn beta_carvers(source: &BiomeSource) -> CarverBiomeTable {
-    CarverBiomeTable::beta(source, |_| Arc::from([CarverConfig::BetaCave])).expect("a Beta source")
+    CarverBiomeTable::beta(&beta_biomes(source), |_| {
+        Arc::from([CarverConfig::BetaCave])
+    })
 }
 
 #[derive(Default, Clone, Copy)]
@@ -98,7 +115,7 @@ impl Stages {
 
 fn generate_chunk(
     column: &mut ColumnBlocks,
-    y_sections: &[i32],
+    layout: ColumnLayout,
     (chunk_x, chunk_z): (i32, i32),
     terrain: &NoiseTerrain,
     biome_source: &BiomeSource,
@@ -113,31 +130,36 @@ fn generate_chunk(
 
     let t = Instant::now();
     let mut cells = AquiferCells::default();
-    let biome_palette = fill_column_dense_any(
-        column,
-        chunk_x,
-        chunk_z,
-        y_sections,
-        terrain,
-        &mut cells,
-        &ColumnBiomes::new(Some(biome_source), None, None).unwrap(),
-        None,
-        None,
-        &mut ColumnCaches::default(),
-    )
-    .biomes;
+    let mut fluid_ws = Workspace::new();
+    let biome_palette = FillCache::default()
+        .fill_column_dense_any(
+            column,
+            chunk_x,
+            chunk_z,
+            layout,
+            terrain,
+            &mut cells,
+            &ColumnBiomes::Beta(beta_biomes(biome_source)),
+            None,
+            None,
+            &mut DensityBuffers::default(),
+            &mut fluid_ws,
+            &mut BiomeBuffers::default(),
+        )
+        .expect("the column samples its biomes")
+        .biomes;
     stages.terrain = t.elapsed().as_secs_f64() * 1000.0;
 
     let t = Instant::now();
     let mut rng = beta_surface_rng(chunk_x, chunk_z);
     apply_beta_surface(
         column,
-        chunk_x * 16,
-        chunk_z * 16,
+        ColumnPos::new(chunk_x, chunk_z),
         terrain,
         land,
         corpus(),
         &mut rng,
+        &mut Workspace::new(),
     );
     stages.surface = t.elapsed().as_secs_f64() * 1000.0;
 
@@ -168,7 +190,7 @@ fn generate_range(
     side: i32,
     from: i32,
     to: i32,
-    y_sections: &[i32],
+    layout: ColumnLayout,
     start: Option<&Barrier>,
 ) -> (Vec<f64>, Stages, f64) {
     let terrain = build_settings_router("beta", seed).unwrap();
@@ -176,7 +198,7 @@ fn generate_range(
     let carvers = beta_carvers(&biome_source);
     let mut times = Vec::with_capacity((to - from).max(0) as usize * side.max(0) as usize);
     let mut stages = Stages::default();
-    let mut column = ColumnBlocks::new(y_sections);
+    let mut column = ColumnBlocks::new(layout);
     if let Some(start) = start {
         start.wait();
     }
@@ -185,7 +207,7 @@ fn generate_range(
         for cz in 0..side {
             let (ms, s) = generate_chunk(
                 &mut column,
-                y_sections,
+                layout,
                 (cx, cz),
                 &terrain,
                 &biome_source,
@@ -198,32 +220,37 @@ fn generate_range(
     (times, stages, loop_start.elapsed().as_secs_f64() * 1000.0)
 }
 
-fn report_content(y_sections: &[i32], seed: u64) {
+fn report_content(layout: ColumnLayout, seed: u64) {
     let terrain = build_settings_router("beta", seed).unwrap();
     let biome_source = build_beta_biome_source();
-    let mut column = ColumnBlocks::new(y_sections);
+    let mut column = ColumnBlocks::new(layout);
     let mut cells = AquiferCells::default();
-    let _ = fill_column_dense_any(
-        &mut column,
-        0,
-        0,
-        y_sections,
-        &terrain,
-        &mut cells,
-        &ColumnBiomes::new(Some(&biome_source), None, None).unwrap(),
-        None,
-        None,
-        &mut ColumnCaches::default(),
-    );
+    let mut fluid_ws = Workspace::new();
+    let _ = FillCache::default()
+        .fill_column_dense_any(
+            &mut column,
+            0,
+            0,
+            layout,
+            &terrain,
+            &mut cells,
+            &ColumnBiomes::Beta(beta_biomes(&biome_source)),
+            None,
+            None,
+            &mut DensityBuffers::default(),
+            &mut fluid_ws,
+            &mut BiomeBuffers::default(),
+        )
+        .expect("the column samples its biomes");
     let mut rng = beta_surface_rng(0, 0);
     apply_beta_surface(
         &mut column,
-        0,
-        0,
+        ColumnPos::new(0, 0),
         &terrain,
         &build_beta_lookup_table(),
         corpus(),
         &mut rng,
+        &mut Workspace::new(),
     );
     let world_seed = terrain.router.world_seed as i64;
     let carvers = beta_carvers(&biome_source);
@@ -240,7 +267,7 @@ fn report_content(y_sections: &[i32], seed: u64) {
 
     let mut non_air = 0u64;
     let mut per_section = Vec::new();
-    for (section, &section_y) in y_sections.iter().enumerate() {
+    for (section, section_y) in layout.section_ys().enumerate() {
         let mut count = 0u32;
         for cell in column.section_cells(section) {
             if *cell != mcrs_minecraft_chunk::VoxelId::default() {
@@ -255,8 +282,8 @@ fn report_content(y_sections: &[i32], seed: u64) {
     println!("  non-empty sections: {per_section:?}");
     println!(
         "sections {:?}: {non_air} non-air blocks of {}",
-        y_sections,
-        y_sections.len() * 4096
+        layout,
+        layout.sections().get() as usize * 4096
     );
 }
 
@@ -279,16 +306,19 @@ fn main() {
 
     if args.first().map(String::as_str) == Some("content") {
         let seed: u64 = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(12345);
-        report_content(&(0..8).collect::<Vec<_>>(), seed);
-        report_content(&(-4..20).collect::<Vec<_>>(), seed);
+        report_content(ColumnLayout::new(0, 8).expect("a column extent"), seed);
+        report_content(
+            ColumnLayout::new(-4, 24).expect("the overworld extent"),
+            seed,
+        );
         return;
     }
 
     let min_section: i32 = args.get(3).and_then(|a| a.parse().ok()).unwrap_or(0);
-    let section_count: i32 = args.get(4).and_then(|a| a.parse().ok()).unwrap_or(8);
-    let y_sections: Vec<i32> = (min_section..min_section + section_count).collect();
+    let section_count: u32 = args.get(4).and_then(|a| a.parse().ok()).unwrap_or(8);
+    let layout = ColumnLayout::new(min_section, section_count).expect("a non-empty column extent");
 
-    let _ = generate_range(seed, 4, -4, 0, &y_sections, None);
+    let _ = generate_range(seed, 4, -4, 0, layout, None);
 
     let mut times: Vec<f64> = Vec::new();
     let mut stages = Stages::default();
@@ -299,9 +329,8 @@ fn main() {
             .map(|t| {
                 let from = side * t / threads;
                 let to = side * (t + 1) / threads;
-                let y_sections = y_sections.as_slice();
                 let start = &start;
-                scope.spawn(move || generate_range(seed, side, from, to, y_sections, Some(start)))
+                scope.spawn(move || generate_range(seed, side, from, to, layout, Some(start)))
             })
             .collect();
         for h in handles {
@@ -320,7 +349,7 @@ fn main() {
 
     println!(
         "mcrs beta worldgen: {n} chunks, {threads} thread(s), seed {seed}, {} sections from {min_section}",
-        y_sections.len()
+        layout.sections()
     );
     println!(
         "  wall        {wall:.1} ms (slowest worker; mean {mean_thread_wall:.1} ms, imbalance {:.1}%)",

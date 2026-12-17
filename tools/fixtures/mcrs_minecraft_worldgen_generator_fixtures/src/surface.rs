@@ -59,49 +59,37 @@ pub fn fill_context(
     material: MaterialProgram,
     registry: Registries,
     source: mcrs_minecraft_biome::source::BiomeSource,
-) -> crate::fill_contexts::DimensionContext {
-    use mcrs_minecraft_biome::source::{BiomeSource, MultiNoiseBiomeSource};
+) -> mcrs_minecraft_worldgen_generator::stages::DimensionWorldgen {
+    use mcrs_minecraft_biome::source::MultiNoiseBiomeSource;
 
     use mcrs_minecraft_registry_fixtures::blocks;
     let surface = (
         crate::fill_contexts::surface_ids_over(&registry),
         SurfaceStates::new(&blocks().0),
     );
-    let multi_noise = match &source {
-        BiomeSource::MultiNoise(multi) => {
-            let table = match multi {
-                MultiNoiseBiomeSource::Preset(list) => {
-                    let preset = crate::fill_contexts::parameter_lists()
-                        .get(list.index())
-                        .expect("the source names a shipped list")
-                        .preset;
-                    MultiNoiseBiomeTable::of_preset(
-                        preset,
-                        mcrs_minecraft_registry_fixtures::biomes_of(&registry).unwrap(),
-                    )
-                    .map(std::sync::Arc::new)
-                }
-                MultiNoiseBiomeSource::Biomes(_) => PresetBiomeTables::default().table_of(multi),
-            };
-            Some(table.expect("the source resolves a table"))
+    let biomes = crate::fill_contexts::column_biomes_with(&source, |multi| match multi {
+        MultiNoiseBiomeSource::Preset(list) => {
+            let preset = crate::fill_contexts::parameter_lists()
+                .get(list.index())
+                .expect("the source names a shipped list")
+                .preset;
+            MultiNoiseBiomeTable::of_preset(
+                preset,
+                mcrs_minecraft_registry_fixtures::biomes_of(&registry).unwrap(),
+            )
+            .map(std::sync::Arc::new)
         }
-        _ => None,
-    };
-    let biomes =
-        mcrs_minecraft_worldgen_terrain::ColumnBiomes::new(Some(&source), multi_noise, None)
-            .unwrap();
+        MultiNoiseBiomeSource::Biomes(_) => PresetBiomeTables::default().table_of(multi),
+    });
     let bare = crate::fill_contexts::bare_fill_context(terrain);
-    crate::fill_contexts::DimensionContext {
-        terrain: mcrs_minecraft_worldgen_terrain::TerrainContext {
-            biome: Some(std::sync::Arc::new(source)),
+    crate::fill_contexts::dimension_worldgen(
+        mcrs_minecraft_worldgen_terrain::TerrainContext {
             program: mcrs_minecraft_worldgen_terrain::ColumnProgram {
                 generator: mcrs_minecraft_worldgen_terrain::ColumnGenerator::Modern {
                     surface: Some(surface),
-                    carver_blocks: std::sync::Arc::new(
-                        mcrs_minecraft_worldgen_terrain::ModernCarverBlockIds::resolve(
-                            &mcrs_minecraft_registry_fixtures::blocks().0,
-                            [],
-                        ),
+                    carver_blocks: mcrs_minecraft_worldgen_terrain::ModernCarverBlockIds::resolve(
+                        &mcrs_minecraft_registry_fixtures::blocks().0,
+                        [],
                     ),
                 },
                 biomes,
@@ -110,6 +98,6 @@ pub fn fill_context(
             material: Some(std::sync::Arc::new(material)),
             ..bare.terrain
         },
-        ..bare
-    }
+        bare.decoration,
+    )
 }

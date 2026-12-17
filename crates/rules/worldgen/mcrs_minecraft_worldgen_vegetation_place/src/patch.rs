@@ -1,14 +1,14 @@
 use glam::IVec3;
 use mcrs_minecraft_core::CaveSurface;
 use mcrs_minecraft_random::Random;
-use mcrs_minecraft_random::worldgen::WorldgenRandom;
 use mcrs_minecraft_value_provider::IntProvider;
-use mcrs_minecraft_worldgen_feature::placer::{StateMask, WorldGenVolume};
+use mcrs_minecraft_worldgen_feature::placer::{
+    DecoratorBuffers, Site, StateMask, TreeBuffers, WorldGenVolume,
+};
 use mcrs_voxel::BlockPos;
 
 use std::sync::Arc;
 
-use mcrs_minecraft_worldgen_tree_place::decorator::java_set_order;
 use mcrs_minecraft_worldgen_tree_place::provider::StateProvider;
 use mcrs_minecraft_worldgen_tree_place::tables::BlockTables;
 
@@ -35,20 +35,20 @@ pub struct CompiledVegetationPatch {
 
 pub fn place_vegetation_patch<W>(
     config: &CompiledVegetationPatch,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
+    buffers: &mut TreeBuffers,
     origin: BlockPos,
-    mut place_vegetation: impl FnMut(&mut W, &mut WorldgenRandom, BlockPos) -> bool,
+    mut place_vegetation: impl FnMut(&mut Site<'_, W>, BlockPos) -> bool,
 ) -> bool
 where
     W: WorldGenVolume,
 {
-    let x_radius = config.xz_radius.sample(rng) + 1;
-    let z_radius = config.xz_radius.sample(rng) + 1;
-    let surface = place_ground_patch(config, volume, rng, origin, x_radius, z_radius);
-    for position in &surface {
-        if config.vegetation_chance > 0.0 && rng.next_f32() < config.vegetation_chance {
-            grow(config, volume, rng, *position, &mut place_vegetation);
+    let x_radius = config.xz_radius.sample(site.rng) + 1;
+    let z_radius = config.xz_radius.sample(site.rng) + 1;
+    let surface = place_ground_patch(config, site, buffers, origin, x_radius, z_radius);
+    for position in surface {
+        if config.vegetation_chance > 0.0 && site.rng.next_f32() < config.vegetation_chance {
+            grow(config, site, *position, &mut place_vegetation);
         }
     }
     !surface.is_empty()
@@ -61,19 +61,26 @@ fn inwards(surface: CaveSurface) -> IVec3 {
     }
 }
 
-fn place_ground_patch<W>(
+fn place_ground_patch<'b, W>(
     config: &CompiledVegetationPatch,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
+    buffers: &'b mut TreeBuffers,
     origin: BlockPos,
     x_radius: i32,
     z_radius: i32,
-) -> Vec<BlockPos>
+) -> &'b [BlockPos]
 where
     W: WorldGenVolume,
 {
+    let TreeBuffers {
+        logs: found,
+        leaves: surface,
+        roots: flooded,
+        decorator: DecoratorBuffers { order, .. },
+        ..
+    } = buffers;
     let inwards = inwards(config.surface);
-    let mut found = Vec::new();
+    found.clear();
     for dx in -x_radius..=x_radius {
         let x_edge = dx == -x_radius || dx == x_radius;
         for dz in -z_radius..=z_radius {
@@ -83,62 +90,58 @@ where
             }
             if (x_edge || z_edge)
                 && (config.extra_edge_column_chance == 0.0
-                    || rng.next_f32() > config.extra_edge_column_chance)
+                    || site.rng.next_f32() > config.extra_edge_column_chance)
             {
                 continue;
             }
 
             let mut pos = origin + IVec3::new(dx, 0, dz);
             let mut steps = 0;
-            while volume.is_air(pos) && steps < config.vertical_range {
+            while site.is_air(pos) && steps < config.vertical_range {
                 pos += inwards;
                 steps += 1;
             }
             let mut steps = 0;
-            while !volume.is_air(pos) && steps < config.vertical_range {
+            while !site.is_air(pos) && steps < config.vertical_range {
                 pos -= inwards;
                 steps += 1;
             }
 
             let below = pos + inwards;
-            if !volume.is_air(pos) || {
-                let support = volume.get(below);
-                !volume.world().sturdy_up.contains(support.0 as usize)
+            if !site.is_air(pos) || {
+                let support = site.get(below);
+                !site.states.sturdy_up.contains(support.0 as usize)
             } {
                 continue;
             }
-            let mut depth = config.depth.sample(rng);
+            let mut depth = config.depth.sample(site.rng);
             if config.extra_bottom_block_chance > 0.0
-                && rng.next_f32() < config.extra_bottom_block_chance
+                && site.rng.next_f32() < config.extra_bottom_block_chance
             {
                 depth += 1;
             }
-            if place_ground(config, volume, rng, below, depth) {
+            if place_ground(config, site, below, depth) {
                 found.push(below);
             }
         }
     }
 
-    let surface = java_set_order(&found);
+    order.java_order(found, surface);
     if config.water == PatchWater::Dry {
         return surface;
     }
     let waterlogging = &config.tables.waterlogging;
-    let dry: Vec<BlockPos> = surface
-        .into_iter()
-        .filter(|pos| !exposed(volume, *pos))
-        .collect();
-    let flooded = java_set_order(&dry);
-    for pos in &flooded {
-        volume.set(*pos, waterlogging.water);
+    surface.retain(|pos| !exposed(site, *pos));
+    order.java_order(surface, flooded);
+    for pos in flooded.iter() {
+        site.set(*pos, waterlogging.water);
     }
     flooded
 }
 
 fn place_ground<W>(
     config: &CompiledVegetationPatch,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     start: BlockPos,
     depth: i32,
 ) -> bool
@@ -148,15 +151,15 @@ where
     let inwards = inwards(config.surface);
     let mut at = start;
     for placed in 0..depth {
-        let to_place = config.ground_state.state(volume, rng, at);
-        let current = volume.get(at);
-        if volume.world().block_of(to_place) == volume.world().block_of(current) {
+        let to_place = config.ground_state.state(site, at);
+        let current = site.get(at);
+        if site.states.block_of(to_place) == site.states.block_of(current) {
             continue;
         }
         if !config.replaceable.contains(current.0 as usize) {
             return placed != 0;
         }
-        volume.set(at, to_place);
+        site.set(at, to_place);
         at += inwards;
     }
     true
@@ -170,46 +173,45 @@ const EXPOSED_SIDES: [IVec3; 5] = [
     IVec3::new(0, -1, 0),
 ];
 
-fn exposed<W: WorldGenVolume>(volume: &mut W, pos: BlockPos) -> bool {
+fn exposed<W: WorldGenVolume>(site: &mut Site<'_, W>, pos: BlockPos) -> bool {
     EXPOSED_SIDES.iter().any(|side| {
-        let state = volume.get(pos + *side);
-        !volume.world().sturdy_up.contains(state.0 as usize)
+        let state = site.get(pos + *side);
+        !site.states.sturdy_up.contains(state.0 as usize)
     })
 }
 
 fn grow<W>(
     config: &CompiledVegetationPatch,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     position: BlockPos,
-    mut place_vegetation: impl FnMut(&mut W, &mut WorldgenRandom, BlockPos) -> bool,
+    mut place_vegetation: impl FnMut(&mut Site<'_, W>, BlockPos) -> bool,
 ) where
     W: WorldGenVolume,
 {
     let outwards = -inwards(config.surface);
     if config.water == PatchWater::Dry {
-        place_vegetation(volume, rng, position + outwards);
+        place_vegetation(site, position + outwards);
         return;
     }
     let waterlogging = &config.tables.waterlogging;
-    if !place_vegetation(volume, rng, position - IVec3::Y + outwards) {
+    if !place_vegetation(site, position - IVec3::Y + outwards) {
         return;
     }
-    if let Some(&flooded) = waterlogging.flooded.get(&volume.get(position).0) {
-        volume.set(position, flooded);
+    if let Some(&flooded) = waterlogging.flooded.get(&site.get(position).0) {
+        site.set(position, flooded);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use mcrs_minecraft_worldgen_feature::placer::mask_of;
+    use mcrs_minecraft_worldgen_feature::placer::{DeniedAccesses, mask_of};
 
     use mcrs_minecraft_block_key::block_keys::Block;
     use mcrs_minecraft_random::worldgen::WorldgenRandom;
 
     use super::*;
     use mcrs_minecraft_chunk::VoxelId;
-    use mcrs_minecraft_worldgen_fixtures::FakeVolume;
+    use mcrs_minecraft_worldgen_feature::placer::BoxRegion;
     use mcrs_minecraft_worldgen_tree_place::tables::Waterlogging;
     use rustc_hash::FxHashMap as HashMap;
 
@@ -239,18 +241,42 @@ mod tests {
         }
     }
 
-    fn flat_world() -> FakeVolume {
-        let mut volume = FakeVolume::default();
+    fn flat_world() -> BoxRegion {
+        let mut volume = BoxRegion::arena();
         volume.world.sturdy_up = mask_of([STONE, MOSS, DRY, WET]);
         volume.world.block_of_state = Block::ALL.iter().take(64).map(|block| block.id()).collect();
         for x in -12..=12 {
             for z in -12..=12 {
                 for y in 0..=FLOOR_TOP {
-                    volume.blocks.insert((x, y, z), STONE);
+                    volume.seed(BlockPos::new(x, y, z), STONE);
                 }
             }
         }
         volume
+    }
+
+    fn patch(
+        config: &CompiledVegetationPatch,
+        volume: &mut BoxRegion,
+        rng: &mut WorldgenRandom,
+        origin: BlockPos,
+        place_vegetation: impl FnMut(&mut Site<'_, BoxRegion>, BlockPos) -> bool,
+    ) -> bool {
+        let world = volume.world.clone();
+        let mut denied = DeniedAccesses::default();
+        let mut site = Site {
+            volume,
+            states: &world,
+            denied: &mut denied,
+            rng,
+        };
+        place_vegetation_patch(
+            config,
+            &mut site,
+            &mut TreeBuffers::default(),
+            origin,
+            place_vegetation,
+        )
     }
 
     fn radii(rng: &mut WorldgenRandom, config: &CompiledVegetationPatch) -> (i32, i32) {
@@ -267,16 +293,10 @@ mod tests {
         let mut rng = WorldgenRandom::new(SEED);
         let mut seeded: Vec<BlockPos> = Vec::new();
 
-        assert!(place_vegetation_patch(
-            &config,
-            &mut volume,
-            &mut rng,
-            ORIGIN,
-            |_, _, at| {
-                seeded.push(at);
-                true
-            }
-        ));
+        assert!(patch(&config, &mut volume, &mut rng, ORIGIN, |_, at| {
+            seeded.push(at);
+            true
+        }));
 
         let mut replay = WorldgenRandom::new(SEED);
         let (x_radius, z_radius) = radii(&mut replay, &config);
@@ -296,14 +316,11 @@ mod tests {
         );
         assert_eq!(seeded.len(), grown);
 
-        let moss: Vec<_> = volume
-            .writes
-            .iter()
-            .filter(|(_, state)| *state == MOSS)
-            .collect();
+        let written = volume.writes;
+        let moss: Vec<_> = written.iter().filter(|(_, state)| *state == MOSS).collect();
         assert_eq!(moss.len(), interior, "one ground block per accepted column");
         assert!(
-            moss.iter().all(|((_, y, _), _)| *y == FLOOR_TOP),
+            moss.iter().all(|(pos, _)| pos.y == FLOOR_TOP),
             "the patch sits on the floor's top layer: {moss:?}"
         );
         assert!(
@@ -321,13 +338,7 @@ mod tests {
         config.vegetation_chance = 0.0;
         let mut volume = flat_world();
         let mut rng = WorldgenRandom::new(SEED);
-        assert!(place_vegetation_patch(
-            &config,
-            &mut volume,
-            &mut rng,
-            ORIGIN,
-            |_, _, _| true
-        ));
+        assert!(patch(&config, &mut volume, &mut rng, ORIGIN, |_, _| true));
 
         let mut replay = WorldgenRandom::new(SEED);
         let (x_radius, z_radius) = radii(&mut replay, &config);
@@ -364,12 +375,12 @@ mod tests {
         let mut volume = flat_world();
         let mut rng = WorldgenRandom::new(SEED);
 
-        assert!(!place_vegetation_patch(
+        assert!(!patch(
             &config,
             &mut volume,
             &mut rng,
             ORIGIN,
-            |_, _, _| panic!("nothing was seeded")
+            |_, _| panic!("nothing was seeded")
         ));
 
         let mut replay = WorldgenRandom::new(SEED);
@@ -387,17 +398,11 @@ mod tests {
         let mut volume = flat_world();
         for x in -12..=12 {
             for z in -12..=12 {
-                volume.blocks.insert((x, FLOOR_TOP, z), MOSS);
+                volume.seed(BlockPos::new(x, FLOOR_TOP, z), MOSS);
             }
         }
         let mut rng = WorldgenRandom::new(SEED);
-        assert!(place_vegetation_patch(
-            &config,
-            &mut volume,
-            &mut rng,
-            ORIGIN,
-            |_, _, _| true
-        ));
+        assert!(patch(&config, &mut volume, &mut rng, ORIGIN, |_, _| true));
         assert!(volume.writes.is_empty(), "{:?}", volume.writes);
     }
 
@@ -419,14 +424,14 @@ mod tests {
         let mut volume = flat_world();
         let mut rng = WorldgenRandom::new(SEED);
         let mut seeded: Vec<BlockPos> = Vec::new();
-        assert!(place_vegetation_patch(
+        assert!(patch(
             &config,
             &mut volume,
             &mut rng,
             ORIGIN,
-            |volume: &mut FakeVolume, _: &mut WorldgenRandom, at: BlockPos| {
+            |site: &mut Site<'_, BoxRegion>, at: BlockPos| {
                 seeded.push(at);
-                volume.set(at, DRY);
+                site.set(at, DRY);
                 true
             }
         ));
@@ -435,7 +440,7 @@ mod tests {
             .writes
             .iter()
             .filter(|(_, state)| *state == WATER)
-            .map(|((x, y, z), _)| BlockPos::new(*x, *y, *z))
+            .map(|(pos, _)| *pos)
             .collect();
         assert!(!water.is_empty());
         assert!(
@@ -464,28 +469,28 @@ mod tests {
         config.vegetation_chance = 0.0;
 
         let mut volume = flat_world();
-        volume.blocks.clear();
+        volume.clear();
         const ROOF: i32 = 50;
         for x in -12..=12 {
             for z in -12..=12 {
                 for y in ROOF..=ROOF + 3 {
-                    volume.blocks.insert((x, y, z), STONE);
+                    volume.seed(BlockPos::new(x, y, z), STONE);
                 }
             }
         }
         let mut rng = WorldgenRandom::new(SEED);
-        assert!(place_vegetation_patch(
+        assert!(patch(
             &config,
             &mut volume,
             &mut rng,
             BlockPos::new(0, ROOF - 4, 0),
-            |_, _, _| true
+            |_, _| true
         ));
         assert!(
             volume
                 .writes
                 .iter()
-                .all(|((_, y, _), state)| *state == MOSS && *y == ROOF),
+                .all(|(pos, state)| *state == MOSS && pos.y == ROOF),
             "{:?}",
             volume.writes
         );

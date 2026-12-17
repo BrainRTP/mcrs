@@ -3,48 +3,58 @@ use mcrs_minecraft_registry_fixtures::block_tags;
 use mcrs_minecraft_registry_fixtures::blocks;
 use mcrs_minecraft_registry_fixtures::test_registries;
 use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocationBuf};
+use mcrs_minecraft_volume::ColumnLayout;
 use std::sync::{Arc, LazyLock};
 
 use mcrs_minecraft_chunk::voxel_palette::{BiomePalette, BlockPalette};
 use mcrs_minecraft_chunk::{ColumnHeights, VoxelId};
 use mcrs_minecraft_registries::Registries;
-use mcrs_minecraft_worldgen_generator::stages::{FeatureDecoration, FeaturePlan};
+use mcrs_minecraft_worldgen_generator::stages::{
+    DimensionWorldgen, FeatureDecoration, FeaturePlan,
+};
 use mcrs_voxel::ColumnPos;
 
-use mcrs_minecraft_worldgen_staging::ColumnSource;
 use mcrs_minecraft_worldgen_staging::{
     FilledSnapshot, RegionSnapshots, TerrainHeightmaps, region_column,
 };
 
-pub fn surface_ids_over(
-    registries: &Registries,
-) -> std::sync::Arc<mcrs_minecraft_worldgen_terrain::SurfaceIds> {
+pub fn surface_ids_over(registries: &Registries) -> mcrs_minecraft_worldgen_terrain::SurfaceIds {
     let mut diagnostics = mcrs_minecraft_registries::Diagnostics::default();
-    let ids = mcrs_minecraft_worldgen_terrain::SurfaceIds::resolve(registries, &mut diagnostics)
-        .unwrap_or_else(|| panic!("the registries hold the surface biomes: {diagnostics}"));
-    std::sync::Arc::new(ids)
+    mcrs_minecraft_worldgen_terrain::SurfaceIds::resolve(registries, &mut diagnostics)
+        .unwrap_or_else(|| panic!("the registries hold the surface biomes: {diagnostics}"))
 }
 
-#[derive(Clone)]
-pub struct DimensionContext {
-    pub terrain: mcrs_minecraft_worldgen_terrain::TerrainContext,
-    pub structures: Option<Arc<mcrs_minecraft_worldgen_seed_map::StructureIndex>>,
-    pub decoration: FeatureDecoration,
+pub fn dimension_worldgen(
+    terrain: mcrs_minecraft_worldgen_terrain::TerrainContext,
+    decoration: FeatureDecoration,
+) -> DimensionWorldgen {
+    let structures = mcrs_minecraft_worldgen_seed_map::StructureIndex::new(
+        Arc::clone(&decoration.structures),
+        Arc::clone(&terrain.terrain),
+        terrain.program.biomes.clone(),
+        terrain.predicates.clone(),
+        Arc::clone(&decoration.features.world),
+        Arc::from([]),
+        terrain.layout,
+    )
+    .unwrap_or_else(|error| panic!("the fixture tables place no set at the origin: {error}"));
+    DimensionWorldgen {
+        terrain,
+        structures: Arc::new(structures),
+        decoration,
+    }
 }
 
-impl DimensionContext {
-    pub fn with_program(
-        &self,
-        program: Arc<mcrs_minecraft_worldgen_generator::feature_program::FeatureProgram>,
-    ) -> FeatureDecoration {
-        FeatureDecoration {
-            features: Some(FeaturePlan {
-                program,
-                world: Arc::clone(world_states()),
-                climate: Arc::from([]),
-            }),
-            ..self.decoration.clone()
-        }
+pub fn with_program(
+    worldgen: &DimensionWorldgen,
+    program: Arc<mcrs_minecraft_worldgen_generator::feature_program::FeatureProgram>,
+) -> FeatureDecoration {
+    FeatureDecoration {
+        features: FeaturePlan {
+            program,
+            world: Arc::clone(world_states()),
+        },
+        ..worldgen.decoration.clone()
     }
 }
 
@@ -53,19 +63,23 @@ pub fn feature_decoration(
     features: Option<Arc<mcrs_minecraft_worldgen_generator::feature_program::FeatureProgram>>,
 ) -> FeatureDecoration {
     FeatureDecoration {
-        features: features.map(|program| FeaturePlan {
-            program,
+        features: FeaturePlan {
+            program: features.unwrap_or_else(empty_program),
             world: Arc::clone(world_states()),
-            climate: Arc::from([]),
-        }),
-        structures: None,
+        },
+        structures: Arc::new(
+            mcrs_minecraft_worldgen_structure::frozen::DimensionStructureTables {
+                frozen: Arc::default(),
+                live: Vec::new(),
+            },
+        ),
         seed: terrain.router.world_seed,
     }
 }
 
 pub fn bare_fill_context(
     terrain: impl Into<std::sync::Arc<mcrs_minecraft_worldgen_density_router::NoiseTerrain>>,
-) -> DimensionContext {
+) -> DimensionWorldgen {
     fill_context_with(terrain, None)
 }
 
@@ -74,41 +88,68 @@ pub fn fill_context_with(
     features: Option<
         std::sync::Arc<mcrs_minecraft_worldgen_generator::feature_program::FeatureProgram>,
     >,
-) -> DimensionContext {
+) -> DimensionWorldgen {
     let terrain = terrain.into();
-    DimensionContext {
-        decoration: feature_decoration(&terrain, features),
-        terrain: mcrs_minecraft_worldgen_terrain::TerrainContext {
-            y_sections: mcrs_minecraft_worldgen_terrain::dimension_y_sections(
-                &terrain.router,
-                -64,
-                24,
-            ),
-            terrain: Some(terrain),
+    let decoration = feature_decoration(&terrain, features);
+    dimension_worldgen(
+        mcrs_minecraft_worldgen_terrain::TerrainContext {
+            layout: mcrs_minecraft_worldgen_terrain::dimension_layout(&terrain.router, -64, 24)
+                .expect("a column extent"),
+            terrain,
             material: None,
             blocks: blocks().0.clone(),
-            biome: None,
             predicates: mcrs_minecraft_heightmap::heightmap_predicates(
                 blocks(),
                 block_tags().unwrap(),
             ),
             program: modern_program(),
         },
-        structures: None,
-    }
+        decoration,
+    )
 }
 
 pub fn modern_program() -> mcrs_minecraft_worldgen_terrain::ColumnProgram {
     mcrs_minecraft_worldgen_terrain::ColumnProgram {
         generator: mcrs_minecraft_worldgen_terrain::ColumnGenerator::Modern {
             surface: None,
-            carver_blocks: Arc::new(
-                mcrs_minecraft_worldgen_terrain::ModernCarverBlockIds::resolve(&blocks().0, []),
+            carver_blocks: mcrs_minecraft_worldgen_terrain::ModernCarverBlockIds::resolve(
+                &blocks().0,
+                [],
             ),
         },
-        biomes: mcrs_minecraft_worldgen_terrain::ColumnBiomes::None,
+        biomes: plains_biomes(),
         carvers: None,
     }
+}
+
+pub fn plains_biomes() -> mcrs_minecraft_worldgen_seed_map::ColumnBiomes {
+    column_biomes(&mcrs_minecraft_biome::source::BiomeSource::Fixed {
+        biome: mcrs_minecraft_registry_fixtures::biome_id(test_registries(), "minecraft:plains")
+            .unwrap(),
+    })
+}
+
+pub fn column_biomes(
+    source: &mcrs_minecraft_biome::source::BiomeSource,
+) -> mcrs_minecraft_worldgen_seed_map::ColumnBiomes {
+    column_biomes_with(source, |multi| preset_tables().table_of(multi))
+}
+
+pub(crate) fn column_biomes_with(
+    source: &mcrs_minecraft_biome::source::BiomeSource,
+    multi_noise: impl FnOnce(
+        &mcrs_minecraft_biome::source::MultiNoiseBiomeSource,
+    ) -> Result<
+        Arc<mcrs_minecraft_worldgen_seed_map::MultiNoiseBiomeTable>,
+        mcrs_minecraft_worldgen_seed_map::BiomeTableError,
+    >,
+) -> mcrs_minecraft_worldgen_seed_map::ColumnBiomes {
+    let end = mcrs_minecraft_worldgen_seed_map::EndBiomes::from_lookup(|key| {
+        mcrs_minecraft_registries::Resolver::id(test_registries(), &key.into()).ok()
+    })
+    .expect("the corpus holds the End biomes");
+    mcrs_minecraft_worldgen_seed_map::ColumnBiomes::new(source, multi_noise, end)
+        .expect("the source resolves a biome sampler")
 }
 
 pub fn parameter_lists() -> &'static mcrs_minecraft_biome::parameter_list::ParameterLists {
@@ -148,36 +189,40 @@ pub fn parameter_list_id(
 
 pub fn flat_snapshot(
     col: ColumnPos,
-    y_sections: &Arc<[i32]>,
+    layout: ColumnLayout,
     section_block: impl Fn(i32) -> Option<VoxelId>,
     top: Option<i32>,
 ) -> FilledSnapshot {
-    let terrain = top.map(|top| {
-        let mut heights =
-            ColumnHeights::new(y_sections.len() as u32 * 16, y_sections[0] * 16).unwrap();
-        for x in 0..16 {
-            for z in 0..16 {
-                heights.set(x, z, top);
+    let sections: Vec<_> = layout
+        .section_ys()
+        .map(|section_y| {
+            let block = section_block(section_y)?;
+            Some((
+                BlockPalette::homogeneous(block),
+                BiomePalette::homogeneous(0),
+            ))
+        })
+        .collect();
+    let maps =
+        mcrs_minecraft_heightmap::build_column_heightmaps(&sections, layout, flat_predicates());
+    let terrain = match top {
+        Some(top) => {
+            let mut heights = ColumnHeights::new(layout.height(), layout.min_y());
+            for x in 0..16 {
+                for z in 0..16 {
+                    heights.set(x, z, top);
+                }
             }
+            TerrainHeightmaps::new(heights.clone(), heights)
         }
-        TerrainHeightmaps::new(heights.clone(), heights)
-    });
+        None => TerrainHeightmaps::new(maps.surface.0.clone(), maps.solid.0.clone()),
+    };
     FilledSnapshot {
         col,
-        y_sections: y_sections.clone(),
-        sections: y_sections
-            .iter()
-            .map(|&section_y| {
-                let block = section_block(section_y)?;
-                Some((
-                    BlockPalette::homogeneous(block),
-                    BiomePalette::homogeneous(0),
-                ))
-            })
-            .collect(),
+        layout,
+        sections,
         terrain,
-        maps: None,
-        source: ColumnSource::Generated,
+        maps,
         block_entities: Vec::new(),
         entities: Vec::new(),
         ticks: Vec::new(),
@@ -194,10 +239,20 @@ pub fn region_of(
 pub fn beta_carver_table(
     source: &mcrs_minecraft_biome::source::BiomeSource,
 ) -> mcrs_minecraft_worldgen_terrain::CarverBiomeTable {
-    mcrs_minecraft_worldgen_terrain::CarverBiomeTable::beta(source, |_| {
+    let mcrs_minecraft_worldgen_seed_map::ColumnBiomes::Beta(beta) = column_biomes(source) else {
+        panic!("a Beta biome source");
+    };
+    mcrs_minecraft_worldgen_terrain::CarverBiomeTable::beta(&beta, |_| {
         Arc::from([mcrs_minecraft_worldgen_carver::config::CarverConfig::BetaCave])
     })
-    .expect("a Beta biome source")
+}
+
+fn flat_predicates() -> &'static mcrs_minecraft_heightmap::HeightmapPredicates {
+    static PREDICATES: LazyLock<mcrs_minecraft_heightmap::HeightmapPredicates> =
+        LazyLock::new(|| {
+            mcrs_minecraft_heightmap::heightmap_predicates(blocks(), block_tags().unwrap())
+        });
+    &PREDICATES
 }
 
 pub fn world_states() -> &'static Arc<mcrs_minecraft_worldgen_feature::placer::WorldStates> {
@@ -211,3 +266,42 @@ pub fn world_states() -> &'static Arc<mcrs_minecraft_worldgen_feature::placer::W
         });
     &STATES
 }
+
+fn empty_program() -> Arc<mcrs_minecraft_worldgen_generator::feature_program::FeatureProgram> {
+    static EMPTY: LazyLock<
+        Arc<mcrs_minecraft_worldgen_generator::feature_program::FeatureProgram>,
+    > = LazyLock::new(|| {
+        let tables = mcrs_minecraft_worldgen_generator::features::FeatureTables {
+            features: mcrs_minecraft_worldgen_feature::compile::FeatureSteps {
+                token: Vec::new(),
+                steps: Vec::new(),
+                per_biome: Vec::new(),
+            },
+            biome_order: Vec::new(),
+            climate: mcrs_minecraft_registry_fixtures::biomes_of(test_registries())
+                .unwrap()
+                .iter()
+                .map(|(_, name, _)| (name.clone(), TEMPERATE))
+                .collect(),
+        };
+        let program = mcrs_minecraft_worldgen_generator::feature_program::FeatureProgram::build(
+            &tables,
+            &mcrs_minecraft_worldgen_feature::compile::LoadedFeatures::default(),
+            &blocks().0,
+            test_registries(),
+            0,
+            None,
+            world_states(),
+        )
+        .unwrap_or_else(|error| panic!("the empty feature program does not resolve: {error}"));
+        Arc::new(program)
+    });
+    Arc::clone(&EMPTY)
+}
+
+pub const TEMPERATE: mcrs_minecraft_biome::biome_climate::BiomeClimate =
+    mcrs_minecraft_biome::biome_climate::BiomeClimate {
+        base_temperature: 1.0,
+        frozen: false,
+        has_precipitation: false,
+    };

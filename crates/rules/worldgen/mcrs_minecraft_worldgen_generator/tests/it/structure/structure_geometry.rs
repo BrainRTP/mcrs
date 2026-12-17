@@ -1,4 +1,5 @@
 use mcrs_minecraft_resource::ResourceLocationBuf;
+use mcrs_minecraft_volume::ColumnLayout;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -40,7 +41,8 @@ use mcrs_minecraft_registry_fixtures::blocks;
 use mcrs_minecraft_registry_fixtures::corpus;
 use mcrs_minecraft_registry_fixtures::corpus_climate;
 use mcrs_minecraft_registry_fixtures::corpus_state_of;
-use mcrs_minecraft_worldgen_generator::generator::RunScratch;
+use mcrs_minecraft_worldgen_feature::placer::FeatureBuffers;
+use mcrs_minecraft_worldgen_feature::placer::{DeniedAccesses, Site};
 use mcrs_minecraft_worldgen_generator::structure_place::{column_clip, place_start};
 use mcrs_minecraft_worldgen_generator_fixtures::structures::frozen_shared;
 use mcrs_minecraft_worldgen_generator_fixtures::structures::parse_state;
@@ -236,7 +238,7 @@ struct FlatSiteWorld<'a> {
     min_y: i32,
     max_y: i32,
     layers: Vec<VoxelId>,
-    biome: u16,
+    biome: u8,
     climate: &'a BiomeClimate,
     states: &'a WorldStates,
     predicates: &'a HeightmapPredicates,
@@ -259,8 +261,8 @@ impl FlatSiteWorld<'_> {
 }
 
 impl SiteWorld for FlatSiteWorld<'_> {
-    fn biome_at(&mut self, _: IVec3) -> Option<u16> {
-        Some(self.biome)
+    fn biome_at(&mut self, _: IVec3) -> u8 {
+        self.biome
     }
 
     fn column_admits(&mut self, _: i32, _: i32, _: i32, _: i32, biomes: &BiomeMask) -> bool {
@@ -304,11 +306,13 @@ fn flat_start(frozen: &FrozenStructures, case: &DumpCase) -> Checked<Option<Star
         .structure_ids
         .get(&ResourceLocationBuf::read(&case.structure)?)
         .or_fault(format!("{} is a frozen structure", case.structure))?;
-    let biome = mcrs_minecraft_registry_fixtures::biome_id(
-        mcrs_minecraft_registry_fixtures::test_registries(),
-        &case.biome,
-    )?
-    .number();
+    let biome = u8::try_from(
+        mcrs_minecraft_registry_fixtures::biome_id(
+            mcrs_minecraft_registry_fixtures::test_registries(),
+            &case.biome,
+        )?
+        .number(),
+    )?;
     let climate = corpus_climate()
         .and_then(|climate| climate.get(usize::from(biome)))
         .or_fault(format!("the corpus has the climate of {}", case.biome))?;
@@ -371,11 +375,13 @@ fn region(case: &DumpCase, bounds: BoundingBox) -> Checked<BoxRegion> {
     }
     region.world = world;
     region.extent.sea_level = sea_level;
-    region.biome = mcrs_minecraft_registry_fixtures::biome_id(
-        mcrs_minecraft_registry_fixtures::test_registries(),
-        &case.biome,
-    )?
-    .number();
+    region.biome = u8::try_from(
+        mcrs_minecraft_registry_fixtures::biome_id(
+            mcrs_minecraft_registry_fixtures::test_registries(),
+            &case.biome,
+        )?
+        .number(),
+    )?;
     let predicates = predicates()?.clone();
     Ok(
         region.with_height(move |blocks: &BoxVolume, kind: HeightmapName, _, _| {
@@ -654,7 +660,8 @@ mod exhaustive {
             assert_eq!(structure.step as u8, expected.step, "{label}: step");
             assert_eq!(structure.step_index, expected.index, "{label}: step index");
             let (min_y, height, _) = dimension(&case.dimension)?;
-            let y_sections: Vec<i32> = (min_y >> 4..(min_y + height) >> 4).collect();
+            let layout = ColumnLayout::new(min_y >> 4, (height >> 4) as u32)
+                .expect("the dimension spans sections");
             let liquid = match &structure.kind {
                 StructureKind::Jigsaw { config, .. } => config.liquid_settings,
                 _ => LiquidSettings::default(),
@@ -663,16 +670,22 @@ mod exhaustive {
             for chunk in &expected.chunks {
                 region.writes.clear();
                 let world = region.world.clone();
-                let mut run = program.run(&world, RunScratch::default());
+                let mut buffers = FeatureBuffers::default();
+                let mut run = program.run(&mut buffers.nested, &mut buffers.ore, &mut buffers.tree);
                 let mut rng = WorldgenRandom::new(chunk.stream_seed as u64);
+                let mut denied = DeniedAccesses::default();
                 place_start(
                     frozen,
                     program,
                     &mut run,
-                    &mut region,
+                    &mut Site {
+                        volume: &mut region,
+                        states: &world,
+                        denied: &mut denied,
+                        rng: &mut rng,
+                    },
                     &start,
-                    column_clip(chunk.chunk, &y_sections),
-                    &mut rng,
+                    column_clip(chunk.chunk, layout),
                     liquid,
                 )?;
                 let spawns = run.spawns;

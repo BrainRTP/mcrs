@@ -8,6 +8,7 @@ use mcrs_minecraft_worldgen_carver::water::WaterMask;
 use crate::modern_carvers::{CarverBiomeTable, SourceWindow, carve_sources};
 use mcrs_minecraft_worldgen_staging::ColumnBlocks;
 
+#[derive(Clone, Copy)]
 pub struct BetaCaveBlockIds {
     pub air: VoxelId,
     pub lava: VoxelId,
@@ -35,7 +36,7 @@ impl BetaCaveBlockIds {
 
 fn water_mask(column: &ColumnBlocks, water: VoxelId) -> WaterMask {
     let mut mask = WaterMask::default();
-    for (slot, &section_y) in column.y_sections().iter().enumerate() {
+    for (slot, section_y) in column.layout().section_ys().enumerate() {
         let base_y = section_y * 16;
         if base_y >= 128 || base_y + 16 <= 0 {
             continue;
@@ -112,6 +113,7 @@ pub fn apply_beta_carvers(
 mod tests {
     use super::*;
     use mcrs_minecraft_registry_fixtures::corpus;
+    use mcrs_minecraft_volume::ColumnLayout;
 
     #[test]
     fn the_fill_frees_only_what_beta_carves_and_floors_it_with_lava() {
@@ -120,8 +122,7 @@ mod tests {
             .default_state_of(mcrs_minecraft_block_key::block_keys::Block::Sand.id())
             .number()
             .into();
-        let sections: Vec<i32> = (0..8).collect();
-        let mut column = ColumnBlocks::new(&sections);
+        let mut column = ColumnBlocks::new(ColumnLayout::new(0, 8).expect("eight sections"));
         let mut mask = CarvingMask::new(1, 120);
         for (x, y, state) in [
             (0, 10, ids.stone),

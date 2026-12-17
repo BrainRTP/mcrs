@@ -1,8 +1,7 @@
 use glam::IVec3;
 use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_random::Random;
-use mcrs_minecraft_random::worldgen::WorldgenRandom;
-use mcrs_minecraft_worldgen_feature::placer::{Predicate, WorldGenVolume};
+use mcrs_minecraft_worldgen_feature::placer::{Predicate, Site, WorldGenVolume};
 use mcrs_voxel::BlockPos;
 
 #[derive(Clone, Debug)]
@@ -16,24 +15,23 @@ const ROOT_FLOOR: i32 = 50;
 
 pub fn place_spike<W: WorldGenVolume>(
     cfg: &CompiledSpike,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     at: BlockPos,
 ) -> bool {
-    let floor = volume.extent().min_y + 2;
+    let floor = site.volume.extent().min_y + 2;
     let mut origin = at;
-    while volume.is_air(origin) && origin.y > floor {
+    while site.is_air(origin) && origin.y > floor {
         origin.y -= 1;
     }
-    if !cfg.can_place_on.test(volume, origin) {
+    if !cfg.can_place_on.test(site, origin) {
         return false;
     }
 
-    origin.y += rng.next_i32_bound(4);
-    let height = rng.next_i32_bound(4) + 7;
-    let width = height / 4 + rng.next_i32_bound(2);
-    if width > 1 && rng.next_i32_bound(60) == 0 {
-        origin.y += 10 + rng.next_i32_bound(30);
+    origin.y += site.rng.next_i32_bound(4);
+    let height = site.rng.next_i32_bound(4) + 7;
+    let width = height / 4 + site.rng.next_i32_bound(2);
+    if width > 1 && site.rng.next_i32_bound(60) == 0 {
+        origin.y += 10 + site.rng.next_i32_bound(30);
     }
 
     for y_off in 0..height {
@@ -46,15 +44,15 @@ pub fn place_spike<W: WorldGenVolume>(
                 let inside = (xo == 0 && zo == 0) || dx * dx + dz * dz <= scale * scale;
                 let kept = inside
                     && ((xo != -edge && xo != edge && zo != -edge && zo != edge)
-                        || rng.next_f32() <= 0.75);
+                        || site.rng.next_f32() <= 0.75);
                 if !kept {
                     continue;
                 }
-                replace(cfg, volume, origin + IVec3::new(xo, y_off, zo));
+                replace(cfg, site, origin + IVec3::new(xo, y_off, zo));
                 if y_off != 0 && edge > 1 {
                     replace(
                         cfg,
-                        volume,
+                        site,
                         BlockPos::new(origin.x + xo, origin.y - y_off, origin.z + zo),
                     );
                 }
@@ -67,24 +65,24 @@ pub fn place_spike<W: WorldGenVolume>(
         for zo in -root_width..=root_width {
             let mut cursor = BlockPos::new(origin.x + xo, origin.y - 1, origin.z + zo);
             let mut run = if xo.abs() == 1 && zo.abs() == 1 {
-                rng.next_i32_bound(5)
+                site.rng.next_i32_bound(5)
             } else {
                 50
             };
             while cursor.y > ROOT_FLOOR {
-                let state = volume.get(cursor);
-                if !volume.world().air_states.contains(state.0 as usize)
-                    && !cfg.can_replace.test(volume, cursor)
+                let state = site.get(cursor);
+                if !site.states.air_states.contains(state.0 as usize)
+                    && !cfg.can_replace.test(site, cursor)
                     && state != cfg.state
                 {
                     break;
                 }
-                volume.set(cursor, cfg.state);
+                site.set(cursor, cfg.state);
                 cursor.y -= 1;
                 run -= 1;
                 if run <= 0 {
-                    cursor.y -= rng.next_i32_bound(5) + 1;
-                    run = rng.next_i32_bound(5);
+                    cursor.y -= site.rng.next_i32_bound(5) + 1;
+                    run = site.rng.next_i32_bound(5);
                 }
             }
         }
@@ -92,9 +90,9 @@ pub fn place_spike<W: WorldGenVolume>(
     true
 }
 
-fn replace<W: WorldGenVolume>(cfg: &CompiledSpike, volume: &mut W, pos: BlockPos) {
-    if volume.is_air(pos) || cfg.can_replace.test(volume, pos) {
-        volume.set(pos, cfg.state);
+fn replace<W: WorldGenVolume>(cfg: &CompiledSpike, site: &mut Site<'_, W>, pos: BlockPos) {
+    if site.is_air(pos) || cfg.can_replace.test(site, pos) {
+        site.set(pos, cfg.state);
     }
 }
 
@@ -105,7 +103,7 @@ mod tests {
     use mcrs_minecraft_random::worldgen::WorldgenRandom;
 
     use super::*;
-    use mcrs_minecraft_worldgen_fixtures::FakeVolume;
+    use mcrs_minecraft_worldgen_feature::placer::{BoxRegion, with_site};
 
     const SNOW: VoxelId = VoxelId(1);
     const PACKED_ICE: VoxelId = VoxelId(2);
@@ -126,13 +124,13 @@ mod tests {
         }
     }
 
-    fn snowfield() -> FakeVolume {
-        let mut volume = FakeVolume::default();
+    fn snowfield() -> BoxRegion {
+        let mut volume = BoxRegion::arena();
         for x in ORIGIN.x - 20..=ORIGIN.x + 20 {
             for z in ORIGIN.z - 20..=ORIGIN.z + 20 {
-                volume.blocks.insert((x, 70, z), SNOW);
+                volume.seed(BlockPos::new(x, 70, z), SNOW);
                 for y in 40..70 {
-                    volume.blocks.insert((x, y, z), BEDROCK);
+                    volume.seed(BlockPos::new(x, y, z), BEDROCK);
                 }
             }
         }
@@ -161,7 +159,9 @@ mod tests {
         let seed = grounded_seed();
         let mut volume = snowfield();
         let mut rng = WorldgenRandom::new(seed);
-        assert!(place_spike(&cfg, &mut volume, &mut rng, ORIGIN));
+        assert!(with_site(&mut volume, &mut rng, |site| place_spike(
+            &cfg, site, ORIGIN
+        )));
 
         let mut replay = WorldgenRandom::new(seed);
         assert_eq!(replay.next_i32_bound(4), 0);
@@ -202,17 +202,19 @@ mod tests {
     #[test]
     fn ground_the_predicate_refuses_draws_nothing() {
         let cfg = config();
-        let mut volume = FakeVolume::default();
+        let mut volume = BoxRegion::arena();
         for x in ORIGIN.x - 4..=ORIGIN.x + 4 {
             for z in ORIGIN.z - 4..=ORIGIN.z + 4 {
                 for y in 40..=70 {
-                    volume.blocks.insert((x, y, z), BEDROCK);
+                    volume.seed(BlockPos::new(x, y, z), BEDROCK);
                 }
             }
         }
         let mut rng = WorldgenRandom::new(11);
         let before = rng.clone();
-        assert!(!place_spike(&cfg, &mut volume, &mut rng, ORIGIN));
+        assert!(!with_site(&mut volume, &mut rng, |site| place_spike(
+            &cfg, site, ORIGIN
+        )));
         assert_eq!(rng, before);
         assert!(volume.writes.is_empty());
     }
@@ -226,8 +228,11 @@ mod tests {
             for seed in 0..48u64 {
                 let mut volume = snowfield();
                 let mut rng = WorldgenRandom::new(seed);
-                place_spike(&cfg, &mut volume, &mut rng, ORIGIN);
-                for ((x, _, z), _) in &volume.writes {
+                with_site(&mut volume, &mut rng, |site| {
+                    place_spike(&cfg, site, ORIGIN)
+                });
+                for (pos, _) in &volume.writes {
+                    let (x, z) = (pos.x, pos.z);
                     assert!(
                         (x - ORIGIN.x).abs() <= 16 && (z - ORIGIN.z).abs() <= 16,
                         "write at {x},{z} left the volume on seed {seed}"

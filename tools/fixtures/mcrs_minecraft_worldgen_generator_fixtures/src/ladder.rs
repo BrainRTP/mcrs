@@ -1,6 +1,7 @@
 use crate::corpus_ores::one_biome_registry;
 use crate::corpus_ores::ore_program;
 use crate::corpus_ores::ore_tables;
+use mcrs_minecraft_volume::ColumnLayout;
 
 use crate::feature_programs::build_program_with;
 use crate::feature_programs::corpus_features;
@@ -15,21 +16,23 @@ use mcrs_minecraft_worldgen_corpus_fixtures::support::build_beta_router;
 
 use mcrs_minecraft_worldgen_terrain::ModernCarverBlockIds;
 
-use crate::fill_contexts::DimensionContext;
+use mcrs_minecraft_worldgen_generator::stages::DimensionWorldgen;
 use mcrs_minecraft_worldgen_terrain::{
-    ColumnGenerator, ColumnProgram, TerrainContext, dimension_y_sections,
+    ColumnGenerator, ColumnProgram, TerrainContext, dimension_layout,
 };
 
 use mcrs_minecraft_worldgen_staging::SectionData;
 
-use mcrs_minecraft_worldgen_seed_map::{BiomeLookup, IndexInputs, StructureIndex};
+use mcrs_minecraft_worldgen_seed_map::StructureIndex;
 
 use mcrs_minecraft_worldgen_generator::structures::live_sets;
 
 use crate::structures::frozen_shared;
 
+use crate::fill_contexts::column_biomes;
+use mcrs_minecraft_worldgen_seed_map::ColumnBiomes;
 use mcrs_minecraft_worldgen_staging::ColumnBlocks;
-use mcrs_minecraft_worldgen_terrain::{BetaCaveBlockIds, ColumnBiomes, SurfaceStates};
+use mcrs_minecraft_worldgen_terrain::{BetaCaveBlockIds, SurfaceStates};
 
 use fixedbitset::FixedBitSet;
 
@@ -78,7 +81,7 @@ const CORPUS_SEED: u64 = 0xC0FFEE;
 const STRUCTURE_SEED: u64 = 0x51A6E;
 
 pub struct Dimension {
-    pub ctx: DimensionContext,
+    pub ctx: DimensionWorldgen,
     pub centre: ColumnPos,
 }
 
@@ -106,23 +109,15 @@ pub fn structure_dimension(structure: &str, biome_id: &str) -> Dimension {
         live: live_sets(frozen, &mask).expect("every set names a frozen structure"),
     };
     let tables = Arc::new(tables);
-    let index = StructureIndex::new(IndexInputs {
-        tables: Arc::clone(&tables),
-        seed: seed as i64,
-        terrain: Arc::clone(ctx.terrain.terrain.as_ref().expect("a noise context")),
-        biomes: BiomeLookup::Fixed(biome.number()),
-        predicates: ctx.terrain.predicates.clone(),
-        world: Arc::clone(
-            &ctx.decoration
-                .features
-                .as_ref()
-                .expect("the dimension has a program")
-                .world,
-        ),
-        climate: Arc::clone(corpus_climate().unwrap()),
-        accessor_min_y: -64,
-        accessor_height: 384,
-    })
+    let index = StructureIndex::new(
+        Arc::clone(&tables),
+        Arc::clone(&ctx.terrain.terrain),
+        ColumnBiomes::Fixed(biome.narrow().unwrap()),
+        ctx.terrain.predicates.clone(),
+        Arc::clone(&ctx.decoration.features.world),
+        Arc::clone(corpus_climate().unwrap()),
+        ColumnLayout::new(-4, 24).expect("a column extent"),
+    )
     .expect("the corpus places no set at the origin");
     let wanted = frozen.structure_ids[&ResourceLocationBuf::read(structure).unwrap()];
     let (pos, _) = index
@@ -133,12 +128,12 @@ pub fn structure_dimension(structure: &str, biome_id: &str) -> Dimension {
         !index.starts_reaching(centre).is_empty(),
         "{structure} at {centre:?} does not reach its own column"
     );
-    ctx.structures = Some(Arc::new(index));
-    ctx.decoration.structures = Some(tables);
+    ctx.structures = Arc::new(index);
+    ctx.decoration.structures = tables;
     Dimension { ctx, centre }
 }
 
-fn feature_dimension(ctx: DimensionContext) -> Dimension {
+fn feature_dimension(ctx: DimensionWorldgen) -> Dimension {
     Dimension {
         ctx,
         centre: ColumnPos::new(0, 0),
@@ -169,14 +164,20 @@ pub fn fill_context(consumer: Consumer) -> Dimension {
         }
     };
     let terrain = Arc::new(build_beta_router().unwrap());
-    let y_sections = dimension_y_sections(&terrain.router, -64, 24);
+    let layout = dimension_layout(&terrain.router, -64, 24).expect("a column extent");
     let (program, features) = match consumer {
         Consumer::BetaOre => (
             ColumnProgram {
                 generator: ColumnGenerator::Beta {
-                    ids: Arc::new(BetaCaveBlockIds::resolve(&blocks().0)),
+                    ids: BetaCaveBlockIds::resolve(&blocks().0),
+                    lookup: match source.as_deref() {
+                        Some(mcrs_minecraft_biome::source::BiomeSource::Beta {
+                            lookup, ..
+                        }) => Arc::clone(lookup),
+                        _ => panic!("the Beta consumer has a Beta biome source"),
+                    },
                 },
-                biomes: ColumnBiomes::new(source.as_deref(), None, None).unwrap(),
+                biomes: column_biomes(source.as_deref().expect("the Beta consumer has a source")),
                 carvers: source
                     .as_deref()
                     .map(|source| Arc::new(crate::fill_contexts::beta_carver_table(source))),
@@ -193,7 +194,7 @@ pub fn fill_context(consumer: Consumer) -> Dimension {
                         crate::fill_contexts::surface_ids_over(&registry),
                         SurfaceStates::new(&blocks().0),
                     )),
-                    carver_blocks: Arc::new(ModernCarverBlockIds::resolve(
+                    carver_blocks: ModernCarverBlockIds::resolve(
                         &blocks().0,
                         block_tags().unwrap().members(
                             block_tags()
@@ -201,28 +202,26 @@ pub fn fill_context(consumer: Consumer) -> Dimension {
                                 .id(mcrs_minecraft_block_key::block_tag_keys::UNCARVABLE)
                                 .expect("the corpus holds the uncarvable tag"),
                         ),
-                    )),
+                    ),
                 },
-                biomes: ColumnBiomes::new(source.as_deref(), None, None).unwrap(),
+                biomes: crate::corpus_ores::ore_biomes(),
                 carvers: None,
             },
             tables.as_ref().map(|tables| Arc::new(ore_program(tables))),
         ),
     };
     let decoration = crate::fill_contexts::feature_decoration(&terrain, features);
-    let ctx = DimensionContext {
-        terrain: TerrainContext {
+    let ctx = crate::fill_contexts::dimension_worldgen(
+        TerrainContext {
             blocks: blocks().0.clone(),
-            biome: source.clone(),
             predicates: heightmap_predicates(blocks(), block_tags().unwrap()),
             program,
-            terrain: Some(terrain),
+            terrain,
             material: None,
-            y_sections: y_sections.clone(),
+            layout,
         },
-        structures: None,
         decoration,
-    };
+    );
     Dimension {
         ctx,
         centre: ColumnPos::new(0, 0),

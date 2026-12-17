@@ -70,7 +70,7 @@ fn spawn_dim_subapp(app: &mut App, request: &DimSpawnRequest) -> Result<Entity, 
             .ok_or_else(unknown)?;
         let (dimension_type, environment) = file.split();
         (
-            DimensionTypeConfig::new(dimension_type.min_y, dimension_type.height),
+            DimensionTypeConfig::of(file),
             dimension_type.has_skylight,
             DimensionEnvironment::of(&request.dimension, &dimension_type, &environment)
                 .can_have_weather,

@@ -8,6 +8,7 @@ mod beta {
 }
 mod biome {
     mod biome_parity;
+    mod column_biomes;
     mod end_columns;
     mod ids;
     mod multi_noise_biomes;
@@ -18,6 +19,7 @@ mod carving {
     mod cell_fill;
 }
 mod feature {
+    mod feature_allocations;
     mod footprint;
     mod modern_features;
     mod rungs;
@@ -39,6 +41,7 @@ mod terrain {
     mod surface_parity;
     mod surface_pins;
 }
+mod bare_fill;
 mod corpus_generators;
 mod corpus_ores;
 mod fault;

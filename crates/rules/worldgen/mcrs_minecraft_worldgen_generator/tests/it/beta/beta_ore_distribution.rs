@@ -1,16 +1,16 @@
-use mcrs_minecraft_worldgen_generator::DecorationScratch;
 use std::cell::Cell;
 use std::rc::Rc;
 
 use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_random::legacy::LegacyRandom;
 use mcrs_minecraft_volume::BoxVolume;
-use mcrs_minecraft_worldgen_feature::placer::BoxRegion;
+use mcrs_minecraft_worldgen_feature::placer::{BoxRegion, DeniedAccesses, FeatureBuffers, Site};
 use mcrs_voxel::BlockPos;
 
 use super::counting_rng::CountingRng;
 use crate::fault::Checked;
 use mcrs_minecraft_worldgen_generator::{BetaOreBlockIds, place_all_ores};
+use mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::with_program;
 
 fn stone_volume(stone: VoxelId) -> BoxRegion {
     BoxRegion::new(
@@ -47,7 +47,19 @@ fn drive(seed: i64, ids: &BetaOreBlockIds) -> Checked<(BoxRegion, u64)> {
     let draws = Rc::new(Cell::new(0u64));
     let mut rng = CountingRng::new(seed as u64, draws.clone());
     let mut volume = stone_volume(ids.stone.number().into());
-    place_all_ores(&mut volume, 0, 0, &mut rng, ids);
+    let states = volume.world.clone();
+    let mut denied = DeniedAccesses::default();
+    place_all_ores(
+        &mut Site {
+            volume: &mut volume,
+            states: &states,
+            denied: &mut denied,
+            rng: &mut rng,
+        },
+        0,
+        0,
+        ids,
+    );
     Ok((volume, draws.get()))
 }
 
@@ -106,14 +118,15 @@ fn the_region_takes_the_veins_the_box_takes() {
         mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::region_of(center, |col| {
             mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::flat_snapshot(
                 col,
-                &ctx.terrain.y_sections,
+                ctx.terrain.layout,
                 |section_y| (0..8).contains(&section_y).then_some(stone),
                 None,
             )
         });
-    let mut column = ColumnBlocks::new(&ctx.terrain.y_sections);
+    let mut column = ColumnBlocks::new(ctx.terrain.layout);
     column.unpack(&snapshots[4].sections);
-    let mut cubes = mcrs_minecraft_worldgen_staging::RingCubes::default();
+    let mut region_writes = mcrs_minecraft_worldgen_staging::RegionWrites::default();
+    let mut biome = mcrs_minecraft_worldgen_seed_map::BiomeBuffers::default();
     let (_, registry) =
         mcrs_minecraft_worldgen_corpus_fixtures::beta_surface::build_beta_biome_source().unwrap();
     let program =
@@ -121,16 +134,29 @@ fn the_region_takes_the_veins_the_box_takes() {
             &registry, 12345,
         );
     let inputs = ctx.terrain.region_inputs();
-    let decoration = ctx.with_program(std::sync::Arc::new(program));
+    let decoration = with_program(&ctx, std::sync::Arc::new(program));
     let mut region = ColumnRegion::new(
         &snapshots,
         &mut column,
         &inputs,
-        mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::world_states(),
-        &decoration,
-        &mut cubes,
+        decoration.survive_rules(),
+        decoration.world_states(),
+        &mut region_writes,
+        &mut biome,
     );
-    apply_beta_ores_in(&mut region, center.x, center.z, 12345, &ids);
+    let mut denied = DeniedAccesses::default();
+    apply_beta_ores_in(
+        &mut Site {
+            volume: &mut region,
+            states: mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::world_states(),
+            denied: &mut denied,
+            rng: &mut LegacyRandom::new(0),
+        },
+        center.x,
+        center.z,
+        12345,
+        &ids,
+    );
 
     let mut counts = (0, 0);
     for (col, delta) in region.finish() {
@@ -150,9 +176,8 @@ fn the_populate_feature_is_the_populate_step() {
     use mcrs_voxel::ColumnPos;
 
     use mcrs_minecraft_worldgen_generator::beta_ores::apply_beta_ores_in;
-    use mcrs_minecraft_worldgen_generator::stages::FeatureDecoration;
     use mcrs_minecraft_worldgen_staging::ColumnBlocks;
-    use mcrs_minecraft_worldgen_staging::{ColumnRegion, Decoration};
+    use mcrs_minecraft_worldgen_staging::ColumnRegion;
 
     let terrain = mcrs_minecraft_worldgen_corpus_fixtures::support::build_beta_router().unwrap();
     let seed = terrain.router.world_seed as i64;
@@ -177,24 +202,26 @@ fn the_populate_feature_is_the_populate_step() {
         mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::region_of(center, |col| {
             mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::flat_snapshot(
                 col,
-                &ctx.terrain.y_sections,
+                ctx.terrain.layout,
                 |section_y| (0..8).contains(&section_y).then_some(stone),
                 None,
             )
         });
 
     let inputs = ctx.terrain.region_inputs();
-    let writes = |populate: &dyn Fn(&mut ColumnRegion<'_, FeatureDecoration>)| {
-        let mut column = ColumnBlocks::new(&ctx.terrain.y_sections);
+    let writes = |populate: &dyn Fn(&mut ColumnRegion<'_>)| {
+        let mut column = ColumnBlocks::new(ctx.terrain.layout);
         column.unpack(&snapshots[4].sections);
-        let mut cubes = mcrs_minecraft_worldgen_staging::RingCubes::default();
+        let mut region_writes = mcrs_minecraft_worldgen_staging::RegionWrites::default();
+        let mut biome = mcrs_minecraft_worldgen_seed_map::BiomeBuffers::default();
         let mut region = ColumnRegion::new(
             &snapshots,
             &mut column,
             &inputs,
-            &ctx.decoration.features.as_ref().unwrap().world,
-            &ctx.decoration,
-            &mut cubes,
+            ctx.decoration.survive_rules(),
+            ctx.decoration.world_states(),
+            &mut region_writes,
+            &mut biome,
         );
         populate(&mut region);
         region
@@ -206,10 +233,22 @@ fn the_populate_feature_is_the_populate_step() {
     let ids = BetaOreBlockIds::resolve(mcrs_minecraft_registry_fixtures::corpus());
     let through_program = writes(&|region| {
         ctx.decoration
-            .run(region, 0, &[], &mut DecorationScratch::default());
+            .run(region, 0, &[], &mut FeatureBuffers::default());
     });
     let direct = writes(&|region| {
-        apply_beta_ores_in(region, center.x, center.z, seed, &ids);
+        let mut denied = DeniedAccesses::default();
+        apply_beta_ores_in(
+            &mut Site {
+                volume: region,
+                states: &ctx.decoration.features.world,
+                denied: &mut denied,
+                rng: &mut LegacyRandom::new(0),
+            },
+            center.x,
+            center.z,
+            seed,
+            &ids,
+        );
     });
 
     assert!(

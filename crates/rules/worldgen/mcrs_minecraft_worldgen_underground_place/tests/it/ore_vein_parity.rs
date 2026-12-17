@@ -3,10 +3,12 @@ use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_fixtures::fixture;
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
-use mcrs_minecraft_worldgen_feature::placer::{BoxRegion, Rule, WorldStates, single_state};
+use mcrs_minecraft_worldgen_feature::placer::{
+    BoxRegion, DeniedAccesses, OreBuffers, Rule, Site, WorldStates, single_state,
+};
 use mcrs_minecraft_worldgen_fixtures::{dump_placements, dump_string};
 use mcrs_minecraft_worldgen_underground_place::ore_modern::{
-    CompiledOre, OreReplacement, OreScratch, place_modern_ore,
+    CompiledOre, OreReplacement, place_modern_ore,
 };
 use mcrs_voxel::BlockPos;
 use std::collections::HashMap;
@@ -116,13 +118,31 @@ pub(crate) fn stone_world(
     world
 }
 
+pub(crate) fn place_vein(
+    cfg: &CompiledOre,
+    world: &mut BoxRegion,
+    rng: &mut WorldgenRandom,
+    origin: BlockPos,
+    scratch: &mut OreBuffers,
+) -> bool {
+    let states = world.world.clone();
+    let mut denied = DeniedAccesses::default();
+    let mut site = Site {
+        volume: world,
+        states: &states,
+        denied: &mut denied,
+        rng,
+    };
+    place_modern_ore(cfg, &mut site, origin, scratch)
+}
+
 mod exhaustive {
     use super::*;
 
     #[test]
     fn every_dumped_vein_matches_block_for_block() {
         let cases = read_dump();
-        let mut scratch = OreScratch::default();
+        let mut scratch = OreBuffers::default();
         for case in &cases {
             let mut interner = Interner::default();
             let stone = interner.id("minecraft:stone");
@@ -152,7 +172,7 @@ mod exhaustive {
             };
             let mut world = stone_world(case.origin, stone, air, MAX_Y);
             let mut rng = WorldgenRandom::new(case.seed as u64);
-            let result = place_modern_ore(
+            let result = place_vein(
                 &cfg,
                 &mut world,
                 &mut rng,

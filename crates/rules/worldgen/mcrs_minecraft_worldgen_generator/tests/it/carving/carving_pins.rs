@@ -1,5 +1,5 @@
-use mcrs_minecraft_worldgen_aquifer::aquifer_cells::AquiferCells;
-use mcrs_minecraft_worldgen_terrain::TerrainScratch;
+use mcrs_minecraft_worldgen_staging::ColumnBlocks;
+use mcrs_minecraft_worldgen_terrain::{FillGroup, FillWorker};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -21,8 +21,8 @@ use mcrs_minecraft_registry_fixtures::corpus;
 use mcrs_minecraft_registry_fixtures::corpus_state_of;
 use mcrs_minecraft_worldgen_corpus_fixtures::support::build_settings_router;
 use mcrs_minecraft_worldgen_corpus_fixtures::support::carvers_of;
+use mcrs_minecraft_worldgen_generator::stages::DimensionWorldgen;
 use mcrs_minecraft_worldgen_generator_fixtures::column_plans::plan_alone;
-use mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::DimensionContext;
 use mcrs_minecraft_worldgen_generator_fixtures::surface::fill_context;
 use mcrs_minecraft_worldgen_seed_map::extent;
 use mcrs_minecraft_worldgen_terrain::GenerationPlanner;
@@ -195,7 +195,7 @@ fn biome_registry(dimension: Dimension) -> Checked<Registries> {
     Ok(mcrs_minecraft_registry_fixtures::biome_registry(&names)?)
 }
 
-fn carving_context(dimension: Dimension, seed: u64) -> Checked<DimensionContext> {
+fn carving_context(dimension: Dimension, seed: u64) -> Checked<DimensionWorldgen> {
     let registry = biome_registry(dimension)?;
     let (terrain, material) = mcrs_minecraft_worldgen_corpus_fixtures::support::material_router(
         dimension.settings(),
@@ -214,7 +214,7 @@ fn carving_context(dimension: Dimension, seed: u64) -> Checked<DimensionContext>
         .id_of("minecraft:bedrock")
         .or_fault("the corpus holds bedrock")?;
     if let ColumnGenerator::Modern { carver_blocks, .. } = &mut context.terrain.program.generator {
-        *carver_blocks = Arc::new(ModernCarverBlockIds::resolve(corpus(), [bedrock]));
+        *carver_blocks = ModernCarverBlockIds::resolve(corpus(), [bedrock]);
     }
     Ok(context)
 }
@@ -238,23 +238,23 @@ fn block_key(keys: &mut HashMap<u16, u64>, state: VoxelId) -> Checked<u64> {
 }
 
 fn column_digest(
-    context: &DimensionContext,
+    context: &DimensionWorldgen,
     column: (i32, i32),
     keys: &mut HashMap<u16, u64>,
+    buffers: &mut FillWorker,
 ) -> Checked<u64> {
-    let mut scratch = TerrainScratch::default();
-    let mut cells = AquiferCells::default();
+    let mut group = FillGroup::default();
+    let mut blocks = ColumnBlocks::new(context.terrain.layout);
     let col = ColumnPos::new(column.0, column.1);
     let snapshot = fill_pooled(
         &context.terrain,
-        context.structures.as_deref(),
+        &context.structures,
         col,
         plan_alone(context, col),
-        None,
-        &mut cells,
-        &mut scratch,
-    )
-    .or_fault("the dimension has a noise router")?;
+        &mut group,
+        &mut blocks,
+        buffers,
+    )?;
     let mut hash = FNV_OFFSET;
     let mut fault = None;
     for (index, section) in snapshot.sections.iter().enumerate() {
@@ -343,8 +343,12 @@ fn assert_columns_are_pinned(sets: &[ColumnSet], pinned: &[u64]) -> Checked {
                 context.terrain.material = None;
             }
             let mut digest = FNV_OFFSET;
+            let mut buffers = FillWorker::default();
             for &column in &set.columns {
-                digest = mix(digest, column_digest(&context, column, &mut keys)?);
+                digest = mix(
+                    digest,
+                    column_digest(&context, column, &mut keys, &mut buffers)?,
+                );
             }
             Ok((set.label(), digest))
         })

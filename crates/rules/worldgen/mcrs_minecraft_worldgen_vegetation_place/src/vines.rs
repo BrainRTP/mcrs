@@ -1,19 +1,23 @@
 use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_core::Direction;
-use mcrs_minecraft_worldgen_feature::placer::WorldGenVolume;
+use mcrs_minecraft_worldgen_feature::placer::{Site, WorldGenVolume};
 use mcrs_voxel::BlockPos;
 
-pub fn place_vines<W: WorldGenVolume>(vine: &[VoxelId; 6], volume: &mut W, at: BlockPos) -> bool {
-    if !volume.is_air(at) {
+pub fn place_vines<W: WorldGenVolume>(
+    vine: &[VoxelId; 6],
+    site: &mut Site<'_, W>,
+    at: BlockPos,
+) -> bool {
+    if !site.is_air(at) {
         return false;
     }
     for (direction, &state) in Direction::ALL.into_iter().zip(vine) {
         if direction == Direction::Down {
             continue;
         }
-        let neighbour = volume.get(at + direction.normal());
-        if volume.world().sturdy_up.contains(neighbour.0 as usize) {
-            volume.set(at, state);
+        let neighbour = site.get(at + direction.normal());
+        if site.states.sturdy_up.contains(neighbour.0 as usize) {
+            site.set(at, state);
             return true;
         }
     }
@@ -23,15 +27,16 @@ pub fn place_vines<W: WorldGenVolume>(vine: &[VoxelId; 6], volume: &mut W, at: B
 #[cfg(test)]
 mod tests {
 
-    use mcrs_minecraft_worldgen_feature::placer::single_state;
+    use mcrs_minecraft_random::worldgen::WorldgenRandom;
+    use mcrs_minecraft_worldgen_feature::placer::{DeniedAccesses, single_state};
 
     use super::*;
-    use mcrs_minecraft_worldgen_fixtures::FakeVolume;
+    use mcrs_minecraft_worldgen_feature::placer::BoxRegion;
 
     const STONE: VoxelId = VoxelId(1);
     const AT: BlockPos = BlockPos::new(0, 70, 0);
 
-    fn cave(mut volume: FakeVolume) -> FakeVolume {
+    fn cave(mut volume: BoxRegion) -> BoxRegion {
         volume.world.sturdy_up = single_state(STONE);
         volume
     }
@@ -50,12 +55,21 @@ mod tests {
     #[test]
     fn the_walls_are_tried_north_south_west_east() {
         let cfg = config();
-        let mut volume = cave(FakeVolume::with([
+        let mut volume = cave(BoxRegion::arena_with([
             ((AT.x, AT.y, AT.z + 1), STONE),
             ((AT.x, AT.y, AT.z - 1), STONE),
         ]));
 
-        assert!(place_vines(&cfg, &mut volume, AT));
-        assert_eq!(volume.writes, vec![((AT.x, AT.y, AT.z), cfg[2])]);
+        let world = volume.world.clone();
+        let mut denied = DeniedAccesses::default();
+        let mut rng = WorldgenRandom::new(0);
+        let mut site = Site {
+            volume: &mut volume,
+            states: &world,
+            denied: &mut denied,
+            rng: &mut rng,
+        };
+        assert!(place_vines(&cfg, &mut site, AT));
+        assert_eq!(volume.writes, vec![(AT, cfg[2])]);
     }
 }

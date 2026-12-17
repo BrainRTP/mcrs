@@ -1,42 +1,45 @@
 use glam::IVec3;
 use mcrs_minecraft_noise::interval::Interval;
 use mcrs_minecraft_noise::sample_grid::SampleGrid;
-use mcrs_minecraft_worldgen::beard::{Beard, BeardScratch};
+use mcrs_minecraft_worldgen::beard::{Beard, BeardBuffers};
 use mcrs_minecraft_worldgen_aquifer::aquifer::FluidField;
 use mcrs_minecraft_worldgen_aquifer::fluid_status::FluidStatus;
 use mcrs_minecraft_worldgen_density::program::Workspace;
 use mcrs_minecraft_worldgen_density_router::{
-    CELL_BOUNDS_SLACK, CellLattice, ColumnSeeds, NoiseRouter, RouterKey,
+    CELL_BOUNDS_SLACK, CellLattice, ColumnSeeds, JitBuffers, NoiseRouter,
 };
 use mcrs_voxel::ColumnPos;
 use std::collections::HashMap;
 
-pub(crate) struct ChunkLattice {
-    inputs: CellLattice,
-}
-
 struct PlaneColumn {
     rows: usize,
-    values: Box<[f32]>,
+    values: Vec<f32>,
 }
 
-#[derive(Default)]
 pub(crate) struct LatticePlanes {
-    owner: Option<RouterKey>,
     current: HashMap<i64, PlaneColumn>,
     previous: HashMap<i64, PlaneColumn>,
+    spare: Vec<PlaneColumn>,
+    capacity: usize,
 }
 
-const KEPT_COLUMNS: usize = 2048;
+pub(crate) const KEPT_COLUMNS: usize = 2048;
 
 impl LatticePlanes {
-    fn retarget(&mut self, router: &NoiseRouter) {
-        let owner = router.key();
-        if self.owner != Some(owner) {
-            self.owner = Some(owner);
-            self.current.clear();
-            self.previous.clear();
+    pub(crate) fn with_capacity(columns: usize) -> Self {
+        Self {
+            current: HashMap::new(),
+            previous: HashMap::new(),
+            spare: Vec::new(),
+            capacity: columns,
         }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.spare
+            .extend(self.current.drain().map(|(_, plane)| plane));
+        self.spare
+            .extend(self.previous.drain().map(|(_, plane)| plane));
     }
 
     fn get(&self, key: i64) -> Option<&PlaneColumn> {
@@ -44,17 +47,17 @@ impl LatticePlanes {
     }
 
     fn put(&mut self, key: i64, rows: usize, column: &[f32]) {
-        if self.current.len() >= KEPT_COLUMNS {
+        if self.current.len() >= self.capacity {
             std::mem::swap(&mut self.current, &mut self.previous);
-            self.current.clear();
+            self.spare
+                .extend(self.current.drain().map(|(_, plane)| plane));
         }
-        self.current.insert(
-            key,
-            PlaneColumn {
-                rows,
-                values: column.into(),
-            },
-        );
+        let mut values = self.spare.pop().map_or_else(Vec::new, |plane| plane.values);
+        values.clear();
+        values.extend_from_slice(column);
+        if let Some(replaced) = self.current.insert(key, PlaneColumn { rows, values }) {
+            self.spare.push(replaced);
+        }
     }
 
     pub(crate) fn holds_corner(&self, col: ColumnPos) -> bool {
@@ -124,24 +127,23 @@ pub(crate) fn cell_nodes(cells: &SampleGrid, rows: i32) -> SampleGrid {
     )
 }
 
-impl ChunkLattice {
-    pub(crate) fn fill(
+impl DensityBuffers {
+    pub(crate) fn fill_lattice(
+        &mut self,
         noise_router: &NoiseRouter,
         cells: &SampleGrid,
         beard: Option<&Beard>,
-        fill: &mut FillBuffers,
         planes: &mut LatticePlanes,
-    ) -> Self {
+    ) {
         let size = cells.size();
         let full = cell_nodes(cells, size.y + 1);
-        planes.retarget(noise_router);
         let hint = borrowed_columns(&full)
             .filter_map(|(x, z)| planes.get(plane_key(full.block_x(x), full.block_z(z))))
             .map(|column| column.rows)
             .max()
             .map(|held| held as i32 - 1);
         let first_air =
-            noise_router.final_density_first_air_row(&mut fill.ws, &full, hint, &mut fill.columns);
+            noise_router.final_density_first_air_row(&mut self.ws, &full, hint, &mut self.columns);
         let bearded = beard.and_then(|beard| {
             (first_air..size.y).rev().find(|&cell_y| {
                 (0..size.z).any(|cell_z| {
@@ -157,62 +159,58 @@ impl ChunkLattice {
             })
         });
         let rows = bearded.map_or(first_air, |cell_y| cell_y + 1) + 1;
-        let mut lattice = Self {
-            inputs: CellLattice::default(),
-        };
-        lattice.compute(
+        self.compute_lattice(
             noise_router,
             cell_nodes(cells, rows.min(size.y + 1)),
-            fill,
             planes,
         );
-        lattice
     }
 
-    pub(crate) fn holds(&self, cell_y: i32) -> bool {
-        self.inputs.holds_cell_row(cell_y)
+    pub(crate) fn holds_row(&self, cell_y: i32) -> bool {
+        self.lattice.holds_cell_row(cell_y)
     }
 
-    pub(crate) fn extend(
+    pub(crate) fn extend_lattice(
         &mut self,
         noise_router: &NoiseRouter,
         cells: &SampleGrid,
-        fill: &mut FillBuffers,
         planes: &mut LatticePlanes,
     ) {
-        self.compute(
-            noise_router,
-            cell_nodes(cells, cells.size().y + 1),
-            fill,
-            planes,
-        );
+        self.compute_lattice(noise_router, cell_nodes(cells, cells.size().y + 1), planes);
     }
 
-    fn compute(
+    fn compute_lattice(
         &mut self,
         noise_router: &NoiseRouter,
         volume: SampleGrid,
-        fill: &mut FillBuffers,
         planes: &mut LatticePlanes,
     ) {
-        let FillBuffers {
-            ws, columns, block, ..
-        } = fill;
+        let Self {
+            ws,
+            columns,
+            block,
+            jit,
+            lattice: inputs,
+            x_edge,
+            z_edge,
+            edge_values,
+            ..
+        } = self;
         let (nx, nz) = (volume.size().x, volume.size().z);
-        let inputs = &mut self.inputs;
 
-        let x_edge = x_edge_columns(&volume).collect::<Vec<_>>();
-        let z_edge = z_edge_columns(&volume).collect::<Vec<_>>();
-        planes.retarget(noise_router);
-        let held_x = planes.held(&volume, &x_edge);
-        let held_z = planes.held(&volume, &z_edge);
+        x_edge.clear();
+        x_edge.extend(x_edge_columns(&volume));
+        z_edge.clear();
+        z_edge.extend(z_edge_columns(&volume));
+        let held_x = planes.held(&volume, x_edge);
+        let held_z = planes.held(&volume, z_edge);
         let filled = (held_x.is_some() || held_z.is_some()).then(|| {
             noise_router.reset_cell_lattice(inputs, &volume);
             if let Some(held) = held_x {
-                planes.lend(&volume, &x_edge, held, inputs)?;
+                planes.lend(&volume, x_edge, held, inputs)?;
             }
             if let Some(held) = held_z {
-                planes.lend(&volume, &z_edge, held, inputs)?;
+                planes.lend(&volume, z_edge, held, inputs)?;
             }
             let size_y = volume.size().y;
             let lattice = LatticeBlocks {
@@ -223,6 +221,7 @@ impl ChunkLattice {
             lattice.fill(
                 ws,
                 block,
+                jit,
                 IVec3::new(1, 0, 1),
                 IVec3::new(nx - 1, size_y, nz - 1),
                 inputs,
@@ -232,6 +231,7 @@ impl ChunkLattice {
                 lattice.fill(
                     ws,
                     block,
+                    jit,
                     IVec3::new(0, held, 0),
                     IVec3::new(1, size_y - held, nz),
                     inputs,
@@ -242,6 +242,7 @@ impl ChunkLattice {
                 lattice.fill(
                     ws,
                     block,
+                    jit,
                     IVec3::new(1, held, 0),
                     IVec3::new(nx - 1, size_y - held, 1),
                     inputs,
@@ -250,19 +251,18 @@ impl ChunkLattice {
             Some(())
         });
         if filled.flatten().is_none() {
-            noise_router.fill_cell_inputs(ws, &volume, columns, inputs);
+            noise_router.fill_cell_inputs(ws, &volume, columns, inputs, jit);
         }
 
-        let mut column = Vec::new();
         for (x, z) in (0..nz)
             .map(|z| (nx - 1, z))
             .chain((0..nx - 1).map(|x| (x, nz - 1)))
         {
-            if let Some(rows) = inputs.copy_column(x, z, &mut column) {
+            if let Some(rows) = inputs.copy_column(x, z, edge_values) {
                 planes.put(
                     plane_key(volume.block_x(x), volume.block_z(z)),
                     rows,
-                    &column,
+                    edge_values,
                 );
             }
         }
@@ -270,27 +270,26 @@ impl ChunkLattice {
         noise_router.pin_cell_lattice(ws, inputs);
     }
 
-    pub(crate) fn classify(
-        &self,
+    pub(crate) fn classify_cell(
+        &mut self,
         noise_router: &NoiseRouter,
         at: IVec3,
         cell: &SampleGrid,
         fluid: &mut FluidField<'_>,
-        fill: &mut FillBuffers,
     ) -> CellFill {
-        if !self.holds(at.y) {
+        if !self.holds_row(at.y) {
             return settle(cell, fluid);
         }
         let (min, max) = (cell.min_block(), cell.max_block());
         let air = noise_router
-            .final_density_chain_bound(&self.inputs, at, min, max)
+            .final_density_chain_bound(&self.lattice, at, min, max)
             .filter(|chain| chain.max() < -CELL_BOUNDS_SLACK);
         if let Some(chain) = air {
             return verdict(chain, cell, fluid);
         }
-        self.inputs.corner_bounds(at, &mut fill.corners);
+        self.lattice.corner_bounds(at, &mut self.corners);
         let Some(bounds) =
-            noise_router.final_density_cell_bounds(&fill.corners, min, max, &mut fill.cell_terms)
+            noise_router.final_density_cell_bounds(&self.corners, min, max, &mut self.cell_terms)
         else {
             return CellFill::Mixed;
         };
@@ -299,10 +298,10 @@ impl ChunkLattice {
             settled => return settled,
         }
 
-        self.inputs
-            .sampled_bounds(at, cell.size(), &mut fill.corners);
+        self.lattice
+            .sampled_bounds(at, cell.size(), &mut self.corners);
         let Some(bounds) =
-            noise_router.final_density_cell_bounds(&fill.corners, min, max, &mut fill.cell_terms)
+            noise_router.final_density_cell_bounds(&self.corners, min, max, &mut self.cell_terms)
         else {
             return CellFill::Mixed;
         };
@@ -350,6 +349,7 @@ impl LatticeBlocks<'_> {
         &self,
         ws: &mut Workspace,
         block: &mut CellLattice,
+        jit: &mut JitBuffers,
         origin: IVec3,
         size: IVec3,
         target: &mut CellLattice,
@@ -365,13 +365,13 @@ impl LatticeBlocks<'_> {
             volume.step(),
         );
         self.noise_router
-            .fill_cell_inputs(ws, &part, self.columns, block);
+            .fill_cell_inputs(ws, &part, self.columns, block, jit);
         target.copy_block(block, origin)
     }
 }
 
 #[derive(Default)]
-pub(crate) struct FillBuffers {
+pub struct DensityBuffers {
     pub(crate) ws: Workspace,
     pub(crate) density: Vec<f32>,
     pub(crate) barrier: Vec<f32>,
@@ -379,7 +379,12 @@ pub(crate) struct FillBuffers {
     pub(crate) cell_terms: Vec<Interval>,
     pub(crate) columns: ColumnSeeds,
     pub(crate) block: CellLattice,
-    pub(crate) beard_scratch: BeardScratch,
+    pub(crate) jit: JitBuffers,
+    pub(crate) beard_buffers: BeardBuffers,
+    pub(crate) lattice: CellLattice,
+    pub(crate) x_edge: Vec<(i32, i32)>,
+    pub(crate) z_edge: Vec<(i32, i32)>,
+    pub(crate) edge_values: Vec<f32>,
 }
 
 #[cfg(test)]
@@ -388,10 +393,11 @@ mod tests {
     use mcrs_minecraft_noise::sample_grid::SampleGrid;
     use mcrs_minecraft_worldgen_aquifer::aquifer_cells::AquiferCells;
     use mcrs_minecraft_worldgen_aquifer::aquifer_memory::AquiferMemory;
+    use mcrs_minecraft_worldgen_density::program::Workspace;
     use mcrs_minecraft_worldgen_density_router::{CellLattice, ColumnSeeds};
 
     use crate::chunk_lattice::{
-        CellFill, ChunkLattice, FillBuffers, LatticePlanes, cell_nodes, chunk_cells,
+        CellFill, DensityBuffers, KEPT_COLUMNS, LatticePlanes, cell_nodes, chunk_cells,
     };
     use crate::column_fill::column_fluid_field;
 
@@ -404,14 +410,14 @@ mod tests {
         let router = build_settings_router("overworld", 777).unwrap().router;
         let step = router.cell_size().expect("the router has a cell lattice");
         let cell = step.to_ivec3();
-        let mut fill = FillBuffers::default();
-        let mut planes = LatticePlanes::default();
+        let mut fill = DensityBuffers::default();
+        let mut planes = LatticePlanes::with_capacity(KEPT_COLUMNS);
         let min_y = router.noise.min_y;
         let rows = router.noise.height.get() as i32 / cell.y + 1;
 
         let cells = chunk_cells(&router, 0, 0).expect("the router has a cell lattice");
-        let mut whole = ChunkLattice::fill(&router, &cells, None, &mut fill, &mut planes);
-        whole.extend(&router, &cells, &mut fill, &mut planes);
+        fill.fill_lattice(&router, &cells, None, &mut planes);
+        fill.extend_lattice(&router, &cells, &mut planes);
         let ws = &mut fill.ws;
         let part = SampleGrid::new(
             IVec3::new(4, rows, 4),
@@ -419,7 +425,13 @@ mod tests {
             step,
         );
         let mut alone = CellLattice::default();
-        router.fill_cell_inputs(ws, &part, &ColumnSeeds::default(), &mut alone);
+        router.fill_cell_inputs(
+            ws,
+            &part,
+            &ColumnSeeds::default(),
+            &mut alone,
+            &mut fill.jit,
+        );
 
         let rows = rows as usize;
         let (mut here, mut there) = (Vec::new(), Vec::new());
@@ -429,8 +441,7 @@ mod tests {
                 alone
                     .copy_column(x, z, &mut here)
                     .expect("the lattice holds the column");
-                whole
-                    .inputs
+                fill.lattice
                     .copy_column(x + 1, z + 1, &mut there)
                     .expect("the lattice holds the column");
                 for (k, (here, there)) in here.chunks(rows).zip(there.chunks(rows)).enumerate() {
@@ -448,13 +459,13 @@ mod tests {
         assert_eq!(compared, 4 * 4 * here.len());
     }
 
-    fn lattice_values(lattice: &ChunkLattice, cells: &SampleGrid) -> Vec<f32> {
+    fn lattice_values(lattice: &DensityBuffers, cells: &SampleGrid) -> Vec<f32> {
         let size = cells.size();
         let (mut all, mut column) = (Vec::new(), Vec::new());
         for z in 0..=size.z {
             for x in 0..=size.x {
                 lattice
-                    .inputs
+                    .lattice
                     .copy_column(x, z, &mut column)
                     .expect("the lattice holds the column");
                 all.extend_from_slice(&column);
@@ -466,24 +477,27 @@ mod tests {
     #[test]
     fn a_lattice_borrowing_shorter_neighbour_planes_matches_a_lattice_filled_alone() {
         let router = build_settings_router("overworld", 845).unwrap().router;
-        let mut fill = FillBuffers::default();
-        let mut planes = LatticePlanes::default();
+        let mut planes = LatticePlanes::with_capacity(KEPT_COLUMNS);
 
         let cells = |x, z| chunk_cells(&router, x, z).expect("the router has a cell lattice");
         let west_cells = cells(0, 0);
-        let mut west = ChunkLattice::fill(&router, &west_cells, None, &mut fill, &mut planes);
-        west.compute(&router, cell_nodes(&west_cells, 3), &mut fill, &mut planes);
+        let mut west = DensityBuffers::default();
+        west.fill_lattice(&router, &west_cells, None, &mut planes);
+        west.compute_lattice(&router, cell_nodes(&west_cells, 3), &mut planes);
         let north_cells = cells(16, -16);
-        let mut north = ChunkLattice::fill(&router, &north_cells, None, &mut fill, &mut planes);
-        north.extend(&router, &north_cells, &mut fill, &mut planes);
+        let mut north = DensityBuffers::default();
+        north.fill_lattice(&router, &north_cells, None, &mut planes);
+        north.extend_lattice(&router, &north_cells, &mut planes);
 
         let here = cells(16, 0);
-        let mut borrowing = ChunkLattice::fill(&router, &here, None, &mut fill, &mut planes);
-        borrowing.extend(&router, &here, &mut fill, &mut planes);
+        let mut borrowing = DensityBuffers::default();
+        borrowing.fill_lattice(&router, &here, None, &mut planes);
+        borrowing.extend_lattice(&router, &here, &mut planes);
 
-        planes = LatticePlanes::default();
-        let mut alone = ChunkLattice::fill(&router, &here, None, &mut fill, &mut planes);
-        alone.extend(&router, &here, &mut fill, &mut planes);
+        planes = LatticePlanes::with_capacity(KEPT_COLUMNS);
+        let mut alone = DensityBuffers::default();
+        alone.fill_lattice(&router, &here, None, &mut planes);
+        alone.extend_lattice(&router, &here, &mut planes);
 
         let (borrowing, alone) = (
             lattice_values(&borrowing, &here),
@@ -550,9 +564,10 @@ mod tests {
             let router = &terrain.router;
             let step = router.cell_size().expect("the router has a cell lattice");
             let cell = step.to_ivec3();
-            let mut fill = FillBuffers::default();
-            let mut planes = LatticePlanes::default();
+            let mut fill = DensityBuffers::default();
+            let mut planes = LatticePlanes::with_capacity(KEPT_COLUMNS);
             let mut memory = AquiferMemory::default();
+            let mut fluid_ws = Workspace::new();
             let mut dense = vec![0.0f32; (cell.x * cell.y * cell.z) as usize];
             let (mut cells, mut settled) = (0u64, 0u64);
 
@@ -564,11 +579,17 @@ mod tests {
             for (label, cx, cz) in chunks {
                 let chunk =
                     chunk_cells(router, cx * 16, cz * 16).expect("the router has a cell lattice");
-                let mut lattice = ChunkLattice::fill(router, &chunk, None, &mut fill, &mut planes);
-                lattice.extend(router, &chunk, &mut fill, &mut planes);
+                fill.fill_lattice(router, &chunk, None, &mut planes);
+                fill.extend_lattice(router, &chunk, &mut planes);
                 let mut aquifer = AquiferCells::default();
-                let mut fluid =
-                    column_fluid_field(&terrain, &mut aquifer, cx * 16, cz * 16, &mut memory);
+                let mut fluid = column_fluid_field(
+                    &terrain,
+                    &mut aquifer,
+                    &mut fluid_ws,
+                    cx * 16,
+                    cz * 16,
+                    &mut memory,
+                );
                 let size = chunk.size();
                 let lattice_cells = (0..size.z).flat_map(|z| {
                     (0..size.x).flat_map(move |x| (0..size.y).map(move |y| IVec3::new(x, y, z)))
@@ -580,8 +601,8 @@ mod tests {
                         chunk.block_z(at.z),
                     );
                     let volume = SampleGrid::dense(cell, min);
-                    let verdict = lattice.classify(router, at, &volume, &mut fluid, &mut fill);
-                    lattice.inputs.corner_bounds(at, &mut fill.corners);
+                    let verdict = fill.classify_cell(router, at, &volume, &mut fluid);
+                    fill.lattice.corner_bounds(at, &mut fill.corners);
                     let Some(bound) = router.final_density_cell_bounds(
                         &fill.corners,
                         min,

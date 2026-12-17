@@ -1,5 +1,5 @@
-use crate::generation_input::{GenerationInput, NoiseContext};
-use crate::generation_stage::{GenerationStage, InFlightStage, SchedulerConfig};
+use crate::generation_input::GenerationInput;
+use crate::generation_stage::{GenerationStage, InFlightStage, SchedulerConfig, top_of_ladder};
 use bevy_tasks::block_on;
 use mcrs_engine_link::{InlineEnd, Link, Placement, Stage as _};
 use mcrs_minecraft_anvil::StoredColumn;
@@ -9,12 +9,9 @@ use mcrs_minecraft_engine_columns::{GenerationAnswer, GenerationOutcome, Generat
 use mcrs_minecraft_engine_session::ChunkTrackingView;
 use mcrs_minecraft_registry_fixtures::corpus;
 use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocationBuf};
-use mcrs_minecraft_worldgen_aquifer::aquifer_cells::AquiferCells;
-use mcrs_minecraft_worldgen_generator::DecorationScratch;
+use mcrs_minecraft_volume::ColumnLayout;
 use mcrs_minecraft_worldgen_generator::generate_area;
-use mcrs_minecraft_worldgen_generator::stages::FeatureDecoration;
 use mcrs_minecraft_worldgen_generator_fixtures::column_plans::{plan_alone, starts_alone};
-use mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::DimensionContext;
 use mcrs_minecraft_worldgen_generator_fixtures::ladder::{
     Column, Consumer, Dimension, Region, decode, fill_context, region_columns,
 };
@@ -22,29 +19,13 @@ use mcrs_minecraft_worldgen_generator_fixtures::surface::{
     fill_context as surface_fill_context, overworld_biome_registry, overworld_material_router,
 };
 use mcrs_minecraft_worldgen_key::registry_keys::Biome;
-use mcrs_minecraft_worldgen_staging::{ColumnBlocks, Decoration, RegionScratch, run_region};
+use mcrs_minecraft_worldgen_staging::{ColumnBlocks, PlaceBuffers, run_region};
 use mcrs_minecraft_worldgen_staging::{FilledSnapshot, RegionSnapshots, Stage, region_column};
-use mcrs_minecraft_worldgen_terrain::{TerrainScratch, fill_pooled};
+use mcrs_minecraft_worldgen_terrain::{FillGroup, FillWorker, fill_pooled};
 use mcrs_voxel::ColumnPos;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
-use std::ops::Range;
 use std::sync::Arc;
-
-fn noise_context(ctx: &DimensionContext) -> Box<NoiseContext<FeatureDecoration>> {
-    Box::new(NoiseContext {
-        terrain: ctx.terrain.clone(),
-        structures: ctx.structures.clone(),
-        region: ctx.terrain.region_inputs(),
-        decoration: ctx.decoration.clone(),
-    })
-}
-
-fn all_rows(y_sections: &[i32]) -> Range<i32> {
-    let first = y_sections.first().copied().unwrap_or(0);
-    let last = y_sections.last().copied().unwrap_or(first - 1);
-    first..last + 1
-}
 
 fn stored(answer: GenerationAnswer) -> Option<StoredColumn> {
     match answer.outcome {
@@ -115,7 +96,7 @@ fn default_batch() -> usize {
 const EVICT_FIRINGS: usize = 6;
 
 fn force_eviction(
-    generation: &mut GenerationStage<FeatureDecoration>,
+    generation: &mut GenerationStage,
     wanted: &[ColumnPos],
     evict: Evict,
     after_a_merge: bool,
@@ -161,17 +142,17 @@ fn force_eviction(
 }
 
 fn run_parallel(dim: &Dimension, wanted: &[ColumnPos], drive: Drive) -> (Region, usize) {
-    let y_sections = &dim.ctx.terrain.y_sections;
+    let layout = dim.ctx.terrain.layout;
     let mut stage = GenerationStage::new(
         SchedulerConfig {
             max_in_flight: drive.in_flight,
             max_dispatch_per_pass: drive.batch,
             ..Default::default()
         },
-        all_rows(y_sections),
+        layout.section_ys(),
     );
     let mut end = InlineEnd::new();
-    stage.receive(GenerationInput::Context(noise_context(&dim.ctx)));
+    stage.receive(GenerationInput::Context(Box::new(dim.ctx.clone())));
 
     let rungs = dim.ctx.decoration.rung_count();
     let requests = ordered(wanted, drive.order);
@@ -218,7 +199,7 @@ fn run_parallel(dim: &Dimension, wanted: &[ColumnPos], drive: Drive) -> (Region,
             && requests.iter().all(|col| {
                 generated
                     .get(col)
-                    .is_some_and(|rows| y_sections.iter().all(|y| rows.contains_key(y)))
+                    .is_some_and(|rows| layout.section_ys().all(|y| rows.contains_key(&y)))
             })
         {
             break;
@@ -241,25 +222,25 @@ fn run_parallel(dim: &Dimension, wanted: &[ColumnPos], drive: Drive) -> (Region,
         })
         .collect();
 
-    let region = region_of(y_sections, &requests, &generated);
+    let region = region_of(layout, &requests, &generated);
     check_standing(drive, standing, &region);
     (region, evicted)
 }
 
 fn region_of(
-    y_sections: &[i32],
+    layout: ColumnLayout,
     requests: &[ColumnPos],
     generated: &BTreeMap<ColumnPos, BTreeMap<i32, ChunkBlocks>>,
 ) -> Region {
     requests
         .iter()
         .map(|&col| {
-            let column = y_sections
-                .iter()
+            let column = layout
+                .section_ys()
                 .map(|y| {
                     let blocks = generated
                         .get(&col)
-                        .and_then(|rows| rows.get(y))
+                        .and_then(|rows| rows.get(&y))
                         .unwrap_or_else(|| panic!("{col:?} was generated without its blocks"));
                     (0..ColumnBlocks::SECTION_VOLUME)
                         .map(|index| {
@@ -305,11 +286,12 @@ fn run_oracle(dim: &Dimension, wanted: &[ColumnPos]) -> Region {
     );
     generate_area(
         &dim.ctx.terrain,
-        dim.ctx.structures.as_deref(),
+        &dim.ctx.structures,
         &dim.ctx.decoration,
         min,
         max,
     )
+    .expect("the area generates")
     .into_iter()
     .map(|(col, merged)| (col, decode(&merged.sections)))
     .collect()
@@ -418,17 +400,18 @@ fn run_writes(dim: &Dimension, wanted: &[ColumnPos]) -> (usize, usize) {
     let ctx = &dim.ctx;
     let mut filled: BTreeMap<ColumnPos, Arc<FilledSnapshot>> = BTreeMap::new();
     let inputs = ctx.terrain.region_inputs();
-    let mut scratch = RegionScratch::<DecorationScratch>::default();
-    let mut fill_scratch = TerrainScratch::default();
-    let fill = |col: ColumnPos, scratch: &mut TerrainScratch| {
+    let mut place_buffers = PlaceBuffers::default();
+    let mut fill_scratch = FillWorker::default();
+    let mut column = ColumnBlocks::new(ctx.terrain.layout);
+    let fill = |col: ColumnPos, column: &mut ColumnBlocks, scratch: &mut FillWorker| {
         Arc::new(
             fill_pooled(
                 &ctx.terrain,
-                ctx.structures.as_deref(),
+                &ctx.structures,
                 col,
                 plan_alone(ctx, col),
-                None,
-                &mut AquiferCells::default(),
+                &mut FillGroup::default(),
+                column,
                 scratch,
             )
             .expect("the dimension has a noise router"),
@@ -440,17 +423,19 @@ fn run_writes(dim: &Dimension, wanted: &[ColumnPos]) -> (usize, usize) {
             let at = region_column(col, slot);
             filled
                 .entry(at)
-                .or_insert_with(|| fill(at, &mut fill_scratch))
+                .or_insert_with(|| fill(at, &mut column, &mut fill_scratch))
                 .clone()
         });
         for rung in 0..ctx.decoration.rung_count() {
+            let starts = starts_alone(ctx, col, rung);
             for (target, delta) in run_region(
                 &inputs,
-                &ctx.decoration,
+                ctx.decoration.survive_rules(),
+                ctx.decoration.world_states(),
                 &snapshots,
-                rung,
-                &starts_alone(ctx, col, rung),
-                &mut scratch,
+                &mut column,
+                &mut place_buffers,
+                |region, feature| ctx.decoration.run(region, rung, &starts, feature),
             ) {
                 if delta.writes.is_empty() {
                     continue;
@@ -550,7 +535,7 @@ const MANSION: Consumer = Consumer::Structure {
 
 fn assert_region_agrees(consumer: Consumer, radius: i32, drives: &[Drive]) {
     let dim = fill_context(consumer);
-    let y_sections = &dim.ctx.terrain.y_sections;
+    let layout = dim.ctx.terrain.layout;
     let wanted: Vec<ColumnPos> = region_columns(radius)
         .into_iter()
         .map(|col| ColumnPos::new(col.x + dim.centre.x, col.z + dim.centre.z))
@@ -605,7 +590,7 @@ fn assert_region_agrees(consumer: Consumer, radius: i32, drives: &[Drive]) {
         census.take(&oracle, &parallel, &format!("{consumer:?} {drive:?}"));
     }
 
-    let per_column = y_sections.len() * ColumnBlocks::SECTION_VOLUME;
+    let per_column = layout.sections().get() as usize * ColumnBlocks::SECTION_VOLUME;
     assert_eq!(
         census.compared,
         wanted.len() * per_column * drives.len(),
@@ -621,20 +606,18 @@ fn assert_region_agrees(consumer: Consumer, radius: i32, drives: &[Drive]) {
     );
 }
 
-fn want(link: &mut Link<GenerationStage<FeatureDecoration>>, col: ColumnPos) {
+fn want(link: &mut Link<GenerationStage>, col: ColumnPos) {
     link.send(view_want(col));
 }
 
-fn view_want(column: ColumnPos) -> GenerationInput<FeatureDecoration> {
+fn view_want(column: ColumnPos) -> GenerationInput {
     GenerationInput::Want {
         column,
         pin: GenerationPin::View,
     }
 }
 
-fn generated_rows(
-    link: &mut Link<GenerationStage<FeatureDecoration>>,
-) -> BTreeMap<i32, ChunkBlocks> {
+fn generated_rows(link: &mut Link<GenerationStage>) -> BTreeMap<i32, ChunkBlocks> {
     block_on(link.answered());
     let mut rows = BTreeMap::new();
     for answer in link.outputs() {
@@ -660,8 +643,8 @@ fn the_ladder_generates_the_filled_column(placement: Placement) {
 
     let col = ColumnPos::new(1, -2);
     let ctx = bare_fill_context(Arc::new(build_beta_router().unwrap()));
-    let y_sections = ctx.terrain.y_sections.clone();
-    let rows = all_rows(&y_sections);
+    let layout = ctx.terrain.layout;
+    let rows = layout.section_ys();
     let mut link = Link::new(
         GenerationStage::new(
             SchedulerConfig {
@@ -673,7 +656,7 @@ fn the_ladder_generates_the_filled_column(placement: Placement) {
         ),
         placement,
     );
-    link.send(GenerationInput::Context(noise_context(&ctx)));
+    link.send(GenerationInput::Context(Box::new(ctx.clone())));
 
     want(&mut link, col);
     let generated = generated_rows(&mut link);
@@ -683,19 +666,20 @@ fn the_ladder_generates_the_filled_column(placement: Placement) {
         "{placement:?}: the ladder never generated the column"
     );
 
-    let mut scratch = TerrainScratch::default();
-    let mut cells = AquiferCells::default();
+    let mut scratch = FillWorker::default();
+    let mut group = FillGroup::default();
+    let mut column = ColumnBlocks::new(ctx.terrain.layout);
     let alone = fill_pooled(
         &ctx.terrain,
-        ctx.structures.as_deref(),
+        &ctx.structures,
         col,
         plan_alone(&ctx, col),
-        None,
-        &mut cells,
+        &mut group,
+        &mut column,
         &mut scratch,
     )
     .expect("the dimension has a noise router");
-    let bottom = y_sections[0];
+    let bottom = layout.min_section_y();
     for (y, got) in &generated {
         let want = alone.sections[(y - bottom) as usize]
             .as_ref()
@@ -729,10 +713,10 @@ fn a_fill_on_a_busy_pool_takes_the_owed_columns_of_its_square() {
                 max_dispatch_per_pass: 2,
                 num_threads,
             },
-            all_rows(&ctx.terrain.y_sections),
+            ctx.terrain.layout.section_ys(),
         );
         let mut end = InlineEnd::new();
-        stage.receive(GenerationInput::Context(noise_context(&ctx)));
+        stage.receive(GenerationInput::Context(Box::new(ctx.clone())));
         for &col in &square {
             stage.receive(view_want(col));
         }
@@ -799,10 +783,10 @@ fn a_column_wanted_outside_every_view_after_the_views_arrived_is_generated() {
             max_dispatch_per_pass: 64,
             num_threads: NonZeroUsize::new(2).unwrap(),
         },
-        all_rows(&ctx.terrain.y_sections),
+        ctx.terrain.layout.section_ys(),
     );
     let mut end = InlineEnd::new();
-    stage.receive(GenerationInput::Context(noise_context(&ctx)));
+    stage.receive(GenerationInput::Context(Box::new(ctx.clone())));
     stage.receive(GenerationInput::Views(vec![ChunkTrackingView {
         center: mcrs_voxel::SectionPos::new(100, 0, 100),
         distance: 2,
@@ -836,10 +820,10 @@ fn a_fill_that_finishes_outside_every_view_is_not_staged() {
             max_dispatch_per_pass: 1,
             num_threads: NonZeroUsize::new(1).unwrap(),
         },
-        all_rows(&ctx.terrain.y_sections),
+        ctx.terrain.layout.section_ys(),
     );
     let mut end = InlineEnd::new();
-    stage.receive(GenerationInput::Context(noise_context(&ctx)));
+    stage.receive(GenerationInput::Context(Box::new(ctx.clone())));
     let col = ColumnPos::new(0, 0);
     stage.receive(view_want(col));
     assert_eq!(
@@ -881,10 +865,10 @@ fn a_column_pinned_by_a_ticket_is_generated_while_a_view_crosses_the_abandon_lin
                 max_dispatch_per_pass: 1,
                 num_threads: NonZeroUsize::new(1).unwrap(),
             },
-            all_rows(&ctx.terrain.y_sections),
+            ctx.terrain.layout.section_ys(),
         );
         let mut end = InlineEnd::new();
-        stage.receive(GenerationInput::Context(noise_context(&ctx)));
+        stage.receive(GenerationInput::Context(Box::new(ctx.clone())));
         let col = ColumnPos::new(0, 0);
         let view = |center: i32| ChunkTrackingView {
             center: mcrs_voxel::SectionPos::new(center, 0, center),
@@ -951,20 +935,33 @@ fn a_column_whose_generation_keeps_failing_is_answered_and_asked_again() {
         laddered.decoration.rung_count() > 0,
         "the neighbours of the column feed it"
     );
+    let (registry, ids) = overworld_biome_registry();
+    let (terrain, material) = overworld_material_router(2, &ids);
+    let overworld = surface_fill_context(
+        terrain,
+        material,
+        registry,
+        mcrs_minecraft_biome::source::BiomeSource::MultiNoise(MultiNoiseBiomeSource::Preset(
+            mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::parameter_list_id(
+                "minecraft:overworld",
+            ),
+        )),
+    );
     for mut ctx in [alone, laddered] {
         let rungs = ctx.decoration.rung_count();
-        ctx.terrain.terrain = None;
+        let rows = ctx.terrain.layout.section_ys();
+        ctx.terrain.program.biomes = overworld.terrain.program.biomes.clone();
         let mut stage = GenerationStage::new(
             SchedulerConfig {
                 max_in_flight: 1,
                 max_dispatch_per_pass: 1,
                 num_threads: NonZeroUsize::new(1).unwrap(),
             },
-            all_rows(&ctx.terrain.y_sections),
+            rows,
         );
         let mut end = InlineEnd::new();
-        stage.receive(GenerationInput::Context(noise_context(&ctx)));
-        let col = ColumnPos::new(0, 0);
+        stage.receive(GenerationInput::Context(Box::new(ctx.clone())));
+        let col = ColumnPos::new(i32::MAX / 16, 0);
         for ask in 0..2 {
             stage.receive(view_want(col));
             let mut answers = Vec::new();
@@ -996,7 +993,7 @@ fn a_column_whose_generation_keeps_failing_is_answered_and_asked_again() {
 }
 
 #[test]
-fn a_column_that_fails_after_a_neighbour_released_its_base_gets_an_answer() {
+fn a_column_that_fails_after_a_neighbour_merged_is_generated_after_its_retry() {
     let ctx = fill_context(Consumer::ModernOre).ctx;
     assert!(
         ctx.decoration.rung_count() > 0,
@@ -1008,15 +1005,15 @@ fn a_column_that_fails_after_a_neighbour_released_its_base_gets_an_answer() {
             max_dispatch_per_pass: 1,
             num_threads: NonZeroUsize::new(1).unwrap(),
         },
-        all_rows(&ctx.terrain.y_sections),
+        ctx.terrain.layout.section_ys(),
     );
     let mut end = InlineEnd::new();
-    stage.receive(GenerationInput::Context(noise_context(&ctx)));
+    stage.receive(GenerationInput::Context(Box::new(ctx.clone())));
     let wanted = [ColumnPos::new(0, 0), ColumnPos::new(1, 0)];
     for col in wanted {
         stage.receive(view_want(col));
     }
-    let released = |stage: &GenerationStage<FeatureDecoration>, col: ColumnPos| {
+    let beside_a_merged_neighbour = |stage: &GenerationStage, col: ColumnPos| {
         !stage.is_in_flight(col)
             && stage
                 .store
@@ -1032,14 +1029,23 @@ fn a_column_that_fails_after_a_neighbour_released_its_base_gets_an_answer() {
     let mut failed = None;
     let mut answered = Vec::new();
     for step in 0..2_000 {
-        answered.extend(end.step(&mut stage).map(|answer| answer.column));
+        answered.extend(end.step(&mut stage).map(|answer| match answer.outcome {
+            GenerationOutcome::Generated(_) => Ok(answer.column),
+            GenerationOutcome::Missing | GenerationOutcome::Failed => Err(answer.column),
+        }));
         if failed.is_none()
-            && let Some(col) = wanted.into_iter().find(|&col| released(&stage, col))
+            && let Some(col) = wanted
+                .into_iter()
+                .find(|&col| beside_a_merged_neighbour(&stage, col))
         {
             stage.fail(col);
             failed = Some(col);
         }
-        if failed.is_some_and(|col| answered.contains(&col)) {
+        if failed.is_some_and(|col| {
+            answered
+                .iter()
+                .any(|answer| answer.as_ref().ok() == Some(&col))
+        }) {
             break;
         }
         assert!(
@@ -1051,8 +1057,71 @@ fn a_column_that_fails_after_a_neighbour_released_its_base_gets_an_answer() {
         panic!("no wanted column waited while a neighbour merged");
     };
     assert!(
-        answered.contains(&failed),
-        "{failed:?} got no answer after its retry"
+        answered.contains(&Ok(failed)),
+        "{failed:?} was not generated after its retry: {answered:?}"
+    );
+}
+
+#[test]
+fn a_column_answered_after_its_view_jumped_away_leaves_nothing_staged() {
+    let dim = fill_context(Consumer::ModernOre);
+    let ctx = &dim.ctx;
+    assert!(
+        ctx.decoration.rung_count() > 0,
+        "the neighbours of the column feed it"
+    );
+    let done = top_of_ladder(ctx.decoration.rung_count());
+    let mut stage = GenerationStage::new(
+        SchedulerConfig {
+            max_in_flight: 1,
+            max_dispatch_per_pass: 1,
+            num_threads: NonZeroUsize::new(1).unwrap(),
+        },
+        ctx.terrain.layout.section_ys(),
+    );
+    let mut end = InlineEnd::new();
+    stage.receive(GenerationInput::Context(Box::new(ctx.clone())));
+    let view = |x: i32| {
+        vec![ChunkTrackingView {
+            center: mcrs_voxel::SectionPos::new(x, 0, dim.centre.z),
+            distance: 2,
+            vert_distance: 8,
+            min_section_y: i32::MIN,
+            max_section_y: i32::MAX,
+        }]
+    };
+    let col = dim.centre;
+    stage.receive(GenerationInput::Views(view(col.x)));
+    stage.receive(view_want(col));
+    let mut jumped = false;
+    let mut generated = false;
+    for _ in 0..10_000 {
+        generated |= end.step(&mut stage).any(|answer| {
+            answer.column == col && matches!(answer.outcome, GenerationOutcome::Generated(_))
+        });
+        let waited = end.wait(&mut stage);
+        if !jumped
+            && stage
+                .store
+                .stage(col)
+                .is_some_and(|at| at >= done && at != Stage::Delivered)
+        {
+            stage.receive(GenerationInput::Views(view(col.x + 1_000)));
+            jumped = true;
+        }
+        if !waited && !stage.has_work() {
+            break;
+        }
+    }
+    assert!(jumped, "the column never owed its answer");
+    assert!(
+        generated,
+        "the column that owed its answer was not answered"
+    );
+    let staged: Vec<(ColumnPos, Stage)> = stage.store.stages().collect();
+    assert!(
+        staged.is_empty(),
+        "staging holds columns that no view and no want reach: {staged:?}"
     );
 }
 
@@ -1077,15 +1146,16 @@ fn a_filled_column_lays_its_bedrock_floor() {
 
     let col = ColumnPos::new(3, -7);
 
-    let mut scratch = TerrainScratch::default();
-    let mut cells = AquiferCells::default();
+    let mut scratch = FillWorker::default();
+    let mut group = FillGroup::default();
+    let mut column = ColumnBlocks::new(ctx.terrain.layout);
     let snapshot = fill_pooled(
         &ctx.terrain,
-        ctx.structures.as_deref(),
+        &ctx.structures,
         col,
         plan_alone(&ctx, col),
-        None,
-        &mut cells,
+        &mut group,
+        &mut column,
         &mut scratch,
     )
     .expect("the dimension has a noise router");
@@ -1143,15 +1213,16 @@ fn a_fixed_source_stores_the_ids_the_loader_numbered_its_biomes_with() {
     .expect("a biome id the palette can store");
     let ctx = surface_fill_context(terrain, material, registries.clone(), source);
 
-    let mut scratch = TerrainScratch::default();
-    let mut cells = AquiferCells::default();
+    let mut scratch = FillWorker::default();
+    let mut group = FillGroup::default();
+    let mut column = ColumnBlocks::new(ctx.terrain.layout);
     let snapshot = fill_pooled(
         &ctx.terrain,
-        ctx.structures.as_deref(),
+        &ctx.structures,
         ColumnPos::new(3, -7),
         plan_alone(&ctx, ColumnPos::new(3, -7)),
-        None,
-        &mut cells,
+        &mut group,
+        &mut column,
         &mut scratch,
     )
     .expect("the dimension has a noise router");
@@ -1233,11 +1304,11 @@ fn a_generated_mineshaft_leaves_its_cave_spider_spawner_in_a_stored_column() {
     let mut link = Link::new(
         GenerationStage::new(
             SchedulerConfig::default(),
-            all_rows(&dim.ctx.terrain.y_sections),
+            dim.ctx.terrain.layout.section_ys(),
         ),
         Placement::Inline,
     );
-    link.send(GenerationInput::Context(noise_context(&dim.ctx)));
+    link.send(GenerationInput::Context(Box::new(dim.ctx.clone())));
     let wanted: Vec<ColumnPos> = region_columns(1)
         .into_iter()
         .map(|col| ColumnPos::new(col.x + dim.centre.x, col.z + dim.centre.z))
@@ -1266,11 +1337,11 @@ fn generated_monument_column() -> (Dimension, GenerationAnswer) {
     let mut link = Link::new(
         GenerationStage::new(
             SchedulerConfig::default(),
-            all_rows(&dim.ctx.terrain.y_sections),
+            dim.ctx.terrain.layout.section_ys(),
         ),
         Placement::Inline,
     );
-    link.send(GenerationInput::Context(noise_context(&dim.ctx)));
+    link.send(GenerationInput::Context(Box::new(dim.ctx.clone())));
     want(&mut link, dim.centre);
     block_on(link.answered());
     let answer = link.outputs().next().expect("the column was answered");
@@ -1282,10 +1353,10 @@ fn a_column_asked_again_after_the_planner_dropped_its_start_tiles_keeps_its_stru
     let dim = fill_context(MONUMENT);
     let mut stage = GenerationStage::new(
         SchedulerConfig::default(),
-        all_rows(&dim.ctx.terrain.y_sections),
+        dim.ctx.terrain.layout.section_ys(),
     );
     let mut end = InlineEnd::new();
-    stage.receive(GenerationInput::Context(noise_context(&dim.ctx)));
+    stage.receive(GenerationInput::Context(Box::new(dim.ctx.clone())));
     let column = dim.centre;
     let mut structures = Vec::new();
     for _ in 0..2 {
@@ -1300,10 +1371,7 @@ fn a_column_asked_again_after_the_planner_dropped_its_start_tiles_keeps_its_stru
         let answer = answered.expect("the column was answered");
         structures.push(stored(answer).expect("the column was stored").structures);
         let ctx = stage.ctx.clone().expect("the context arrived");
-        let inputs = ctx
-            .terrain
-            .plan_inputs(ctx.structures.as_deref())
-            .expect("the dimension plans its columns");
+        let inputs = ctx.terrain.plan_inputs(&ctx.structures);
         stage.planner.retain(&inputs, [], 0);
     }
     assert!(
@@ -1335,11 +1403,11 @@ fn a_generated_monument_start_and_references_are_saved_with_the_column() {
     let mut link = Link::new(
         GenerationStage::new(
             SchedulerConfig::default(),
-            all_rows(&dim.ctx.terrain.y_sections),
+            dim.ctx.terrain.layout.section_ys(),
         ),
         Placement::Inline,
     );
-    link.send(GenerationInput::Context(noise_context(&dim.ctx)));
+    link.send(GenerationInput::Context(Box::new(dim.ctx.clone())));
     want(&mut link, neighbour);
     block_on(link.answered());
     let touched = link
@@ -1352,5 +1420,269 @@ fn a_generated_monument_start_and_references_are_saved_with_the_column() {
     assert_eq!(
         touched.references.get(&id),
         Some(&BTreeSet::from([start_column]))
+    );
+}
+
+#[test]
+fn each_noise_dimension_plans_with_the_biomes_of_its_own_generator() {
+    use crate::DimensionPlans;
+    use crate::plan_dimensions::build_dimension_plans;
+    use bevy_app::{App, Update};
+    use mcrs_minecraft_biome::quart_pos::QuartPos;
+    use mcrs_minecraft_block::definition::Blocks;
+    use mcrs_minecraft_engine_columns::HeightmapPredicatesPlugin;
+    use mcrs_minecraft_engine_dimension::DimensionList;
+    use mcrs_minecraft_engine_dimensions::DimensionGenerators;
+    use mcrs_minecraft_random::WorldSeed;
+    use mcrs_minecraft_registries::CurrentRegistries;
+    use mcrs_minecraft_registry_fixtures::{blocks, test_registries};
+    use mcrs_minecraft_world_preset::chunk_generator::ChunkGenerator;
+    use mcrs_minecraft_world_preset::dimension::bake;
+    use mcrs_minecraft_world_preset::world_preset::WorldPreset;
+    use mcrs_minecraft_worldgen_generator::template_names::named_templates;
+    use mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::column_biomes;
+    use mcrs_minecraft_worldgen_generator_fixtures::structures::template_file;
+    use mcrs_minecraft_worldgen_seed_map::BiomeBuffers;
+    use mcrs_minecraft_worldgen_staging::WorldgenTemplates;
+
+    let registries = test_registries();
+    let presets = registries.registry::<WorldPreset>().unwrap();
+    let normal = presets
+        .get(
+            presets
+                .by_name(&ResourceLocationBuf::read("minecraft:normal").unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+    let list = bake(&normal.dimensions, registries).unwrap();
+
+    let mut app = App::new();
+    app.insert_resource(CurrentRegistries::new(registries.clone()))
+        .insert_resource(Blocks(Arc::clone(&blocks().0)))
+        .insert_resource(WorldSeed(7))
+        .insert_resource(WorldgenTemplates(
+            named_templates(registries)
+                .unwrap()
+                .into_iter()
+                .filter_map(|id| Some((id.clone(), template_file(&id)?.into_owned())))
+                .collect(),
+        ))
+        .insert_resource(DimensionList::new(
+            list.iter()
+                .map(|(key, entry)| (key.clone(), entry.dimension_type)),
+        ))
+        .insert_resource(DimensionGenerators(
+            list.iter()
+                .map(|(_, entry)| entry.generator.clone())
+                .collect(),
+        ))
+        .add_plugins(HeightmapPredicatesPlugin)
+        .add_systems(Update, build_dimension_plans);
+    app.update();
+
+    let plans = &app.world().resource::<DimensionPlans>().0;
+    let mut buffers = BiomeBuffers::default();
+    let mut checked = 0;
+    for (key, entry) in &list {
+        let ChunkGenerator::Noise(generator) = &entry.generator else {
+            continue;
+        };
+        let worldgen = plans
+            .get(key.location())
+            .unwrap_or_else(|| panic!("{} has no plan", key.location()));
+        let router = &worldgen.terrain.terrain.router;
+        let held = &worldgen.terrain.program.biomes;
+        let own = column_biomes(&generator.biome_source);
+        for quart in [(0, 16, 0), (300, 0, -900), (-4000, 10, 2500), (17000, 4, 9)] {
+            let quart = QuartPos::new(quart.0, quart.1, quart.2);
+            assert_eq!(
+                held.source_biome_at(router, buffers.workspace(), quart),
+                own.source_biome_at(router, buffers.workspace(), quart),
+                "{} samples another dimension's biomes at {quart:?}",
+                key.location()
+            );
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 3, "the normal preset has three noise dimensions");
+}
+
+fn assert_no_column_generated_again(
+    stage: &GenerationStage,
+    answers: &BTreeMap<ColumnPos, usize>,
+    done: Stage,
+) {
+    let again: Vec<_> = answers.iter().filter(|(_, count)| **count != 1).collect();
+    assert!(
+        again.is_empty(),
+        "columns generated again while their first answer exists (column, count): {again:?}"
+    );
+    let unanswered: Vec<ColumnPos> = stage
+        .store
+        .stages()
+        .filter(|&(col, at)| at >= done && !answers.contains_key(&col))
+        .map(|(col, _)| col)
+        .collect();
+    assert!(
+        unanswered.is_empty(),
+        "columns that reached the top of the ladder with no answer: {unanswered:?}"
+    );
+}
+
+#[test]
+fn a_view_that_leaves_and_returns_gets_each_column_as_the_area_generator_makes_it() {
+    let settled = 10_000;
+    let walk: Vec<(i32, usize)> = (0..12)
+        .chain((1..12).rev())
+        .map(|x| (x, 10))
+        .chain([(0, settled)])
+        .collect();
+    let jump: Vec<(i32, usize)> = [(0, 10), (1, 10), (2, 10), (3, 10), (64, settled)]
+        .into_iter()
+        .chain([(3, 10), (2, 10)].into_iter().cycle().take(40))
+        .chain([(1, 10), (0, settled)])
+        .collect();
+    let serial = SchedulerConfig {
+        max_in_flight: 1,
+        max_dispatch_per_pass: 1,
+        num_threads: NonZeroUsize::new(1).unwrap(),
+    };
+    for (consumer, path) in [(Consumer::ModernOre, walk), (MINESHAFT, jump)] {
+        leave_and_return(consumer, &path, serial.clone());
+    }
+}
+
+fn expected_references(dim: &Dimension, col: ColumnPos) -> BTreeMap<String, BTreeSet<ColumnPos>> {
+    let index = &dim.ctx.structures;
+    let mut references: BTreeMap<String, BTreeSet<ColumnPos>> = BTreeMap::new();
+    for (start_column, start) in index.starts_reaching(col) {
+        if let Some(structure) = index.structure(start.structure) {
+            references
+                .entry(structure.id.to_string())
+                .or_default()
+                .insert(start_column);
+        }
+    }
+    references
+}
+
+fn leave_and_return(consumer: Consumer, path: &[(i32, usize)], config: SchedulerConfig) {
+    let dim = fill_context(consumer);
+    let ctx = &dim.ctx;
+    assert!(
+        ctx.decoration.rung_count() > 0,
+        "the neighbours of a column feed it"
+    );
+    let layout = ctx.terrain.layout;
+    let rungs = ctx.decoration.rung_count();
+    let mut stage = GenerationStage::new(config, layout.section_ys());
+    let mut end = InlineEnd::new();
+    stage.receive(GenerationInput::Context(Box::new(ctx.clone())));
+    let distance = 2;
+    let origin = dim.centre;
+    let view = |x: i32| ChunkTrackingView {
+        center: mcrs_voxel::SectionPos::new(origin.x + x, 0, origin.z),
+        distance: distance as u8,
+        vert_distance: 8,
+        min_section_y: i32::MIN,
+        max_section_y: i32::MAX,
+    };
+    let in_view = |x: i32| {
+        (x - distance..=x + distance).flat_map(move |cx| {
+            (-distance..=distance).map(move |cz| ColumnPos::new(origin.x + cx, origin.z + cz))
+        })
+    };
+    let mut generated: BTreeMap<ColumnPos, BTreeMap<i32, ChunkBlocks>> = BTreeMap::new();
+    let mut failed = Vec::new();
+    let mut answers: BTreeMap<ColumnPos, usize> = BTreeMap::new();
+    let mut unlike_references = Vec::new();
+    let mut asked = BTreeSet::new();
+    for (at, &(x, iterations)) in path.iter().enumerate() {
+        stage.receive(GenerationInput::Views(vec![view(x)]));
+        for col in in_view(x) {
+            if !generated.contains_key(&col) {
+                asked.insert(col);
+                stage.receive(view_want(col));
+            }
+        }
+        for _ in 0..iterations {
+            for answer in end.step(&mut stage) {
+                let column = answer.column;
+                match answer.outcome {
+                    GenerationOutcome::Failed => failed.push((at, column)),
+                    GenerationOutcome::Missing => {}
+                    GenerationOutcome::Generated(stored) => {
+                        *answers.entry(column).or_default() += 1;
+                        let references: BTreeMap<String, BTreeSet<ColumnPos>> = stored
+                            .structures
+                            .references
+                            .iter()
+                            .map(|(id, starts)| (id.to_string(), starts.clone()))
+                            .collect();
+                        if references != expected_references(&dim, column) {
+                            unlike_references.push((at, column));
+                        }
+                        let rows = (stored.min_section_y..)
+                            .zip(stored.sections)
+                            .map(|(y, section)| (y, section.blocks));
+                        generated.entry(column).or_default().extend(rows);
+                    }
+                }
+            }
+            if !end.wait(&mut stage) && !stage.has_work() {
+                break;
+            }
+        }
+    }
+    let unasked: Vec<&ColumnPos> = answers.keys().filter(|col| !asked.contains(col)).collect();
+    assert!(
+        unasked.is_empty(),
+        "{consumer:?}: columns generated that no view asked for: {unasked:?}"
+    );
+    assert!(
+        failed.is_empty(),
+        "{consumer:?}: failed (move, column): {failed:?}"
+    );
+    assert!(
+        unlike_references.is_empty(),
+        "{consumer:?}: structure references unlike the index (move, column): {unlike_references:?}"
+    );
+    let done = top_of_ladder(rungs);
+    assert_no_column_generated_again(&stage, &answers, done);
+    let (back, _) = path.last().copied().unwrap();
+    assert!(
+        in_view(back).all(|col| generated.contains_key(&col)),
+        "{consumer:?}: every column of the last view is generated"
+    );
+    assert_agrees_with_the_area_generator(&dim, &generated, consumer);
+}
+
+fn assert_agrees_with_the_area_generator(
+    dim: &Dimension,
+    generated: &BTreeMap<ColumnPos, BTreeMap<i32, ChunkBlocks>>,
+    consumer: Consumer,
+) {
+    let layout = dim.ctx.terrain.layout;
+    let delivered: Vec<ColumnPos> = generated.keys().copied().collect();
+    let got = region_of(layout, &delivered, generated);
+    let mut oracle = Region::new();
+    for cluster in delivered.chunk_by(|a, b| b.x - a.x <= 1) {
+        oracle.extend(run_oracle(dim, cluster));
+    }
+    oracle.retain(|col, _| generated.contains_key(col));
+    assert_eq!(
+        oracle.len(),
+        delivered.len(),
+        "{consumer:?}: the oracle covers each delivered column"
+    );
+    let mut census = Census::default();
+    census.take(&oracle, &got, "leave and return");
+    assert!(
+        census.differ.is_empty(),
+        "{consumer:?}: {} of {} blocks differ: {:?}\nfirst {:?}",
+        census.total(),
+        census.compared,
+        census.differ,
+        census.first
     );
 }

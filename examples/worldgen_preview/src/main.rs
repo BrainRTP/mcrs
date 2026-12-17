@@ -74,11 +74,12 @@ fn run() -> anyhow::Result<()> {
     }
     let columns = generate_area(
         &data.terrain,
-        data.structures.as_ref(),
+        &data.structures,
         &data.decoration,
         arguments.from,
         arguments.to,
-    );
+    )
+    .context("the area cannot be generated")?;
     let view = AreaView {
         data: &data,
         columns: &columns,

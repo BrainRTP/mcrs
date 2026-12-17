@@ -7,17 +7,17 @@ use mcrs_minecraft_engine_columns::{GenerationAnswer, GenerationOutcome, Generat
 use mcrs_minecraft_engine_generation::stored_column;
 use mcrs_minecraft_engine_section::section_states;
 use mcrs_minecraft_engine_session::{ChunkTrackingView, min_column_distance};
+use mcrs_minecraft_volume::ColumnLayout;
 use mcrs_minecraft_worldgen_aquifer::aquifer_cells::AquiferCells;
-use mcrs_minecraft_worldgen_density::program::Workspace;
-use mcrs_minecraft_worldgen_staging::ColumnSource;
+use mcrs_minecraft_worldgen_staging::ColumnBlocks;
 use mcrs_minecraft_worldgen_staging::{
-    ColumnDelta, FilledSnapshot, Stage, StagingStore, ladder_reach,
+    ColumnDelta, FilledSnapshot, RungMerge, Stage, StagingStore, ladder_reach,
 };
-use mcrs_minecraft_worldgen_staging::{Decoration, RegionScratch, merge_column, run_region};
+use mcrs_minecraft_worldgen_staging::{PlaceBuffers, merge_column, run_region};
 use mcrs_minecraft_worldgen_terrain::ColumnSpan;
-use mcrs_minecraft_worldgen_terrain::TerrainScratch;
 use mcrs_minecraft_worldgen_terrain::cover_fill_group;
-use mcrs_minecraft_worldgen_terrain::{ColumnPlan, PlanJob};
+use mcrs_minecraft_worldgen_terrain::{ColumnFillError, FillGroup, FillWorker};
+use mcrs_minecraft_worldgen_terrain::{ColumnPlan, PlanBuffers, PlanJob};
 use mcrs_minecraft_worldgen_terrain::{GenerationPlanner, PlanResult, PlanTicket};
 use mcrs_minecraft_worldgen_terrain::{fill_group_climate, fill_pooled};
 use mcrs_voxel::ColumnPos;
@@ -32,7 +32,8 @@ use std::sync::Arc;
 use tracing::{error, trace, warn};
 
 use crate::generated_ticks;
-use crate::generation_input::{GenerationInput, NoiseContext};
+use crate::generation_input::GenerationInput;
+use mcrs_minecraft_worldgen_generator::stages::DimensionWorldgen;
 
 #[derive(Ord, PartialOrd, Eq, PartialEq, Clone, Copy, Debug)]
 pub(crate) struct ColumnKey {
@@ -52,10 +53,12 @@ pub(crate) enum StageResult {
     Merged(usize, Box<FilledSnapshot>),
 }
 
-pub(crate) struct StageOutput<D: Decoration> {
+pub(crate) struct StageOutput {
     pub(crate) result: StageResult,
-    pub(crate) fill_scratch: Option<TerrainScratch>,
-    pub(crate) run_scratch: Option<RegionScratch<D::Scratch>>,
+    pub(crate) column: Option<ColumnBlocks>,
+    pub(crate) fill_worker: Option<FillWorker>,
+    pub(crate) plan_buffers: Option<PlanBuffers>,
+    pub(crate) place_buffers: Option<PlaceBuffers>,
 }
 
 #[derive(Clone, Debug)]
@@ -84,8 +87,8 @@ impl Default for SchedulerConfig {
     }
 }
 
-pub(crate) struct GenerationStage<D: Decoration> {
-    pub(crate) ctx: Option<NoiseContext<D>>,
+pub(crate) struct GenerationStage {
+    pub(crate) ctx: Option<Arc<DimensionWorldgen>>,
     rows: Range<i32>,
     pub(crate) priority_index: FxHashMap<ColumnPos, ColumnKey>,
     pinned: FxHashSet<ColumnPos>,
@@ -102,15 +105,17 @@ pub(crate) struct GenerationStage<D: Decoration> {
     pub(crate) failed: Vec<ColumnPos>,
     pub(crate) store: StagingStore,
     pub(crate) config: SchedulerConfig,
-    pub(crate) fill_scratches: Vec<TerrainScratch>,
-    pub(crate) run_scratches: Vec<RegionScratch<D::Scratch>>,
+    pub(crate) column_pool: Vec<ColumnBlocks>,
+    pub(crate) fill_pool: Vec<FillWorker>,
+    pub(crate) plan_pool: Vec<PlanBuffers>,
+    pub(crate) place_pool: Vec<PlaceBuffers>,
     pub(crate) planner: GenerationPlanner,
     pub(crate) parked: Vec<ColumnPos>,
     pub(crate) prefetch: Vec<ColumnKey>,
     pub(crate) pool: TaskPool,
 }
 
-impl<D: Decoration> GenerationStage<D> {
+impl GenerationStage {
     pub(crate) fn new(config: SchedulerConfig, rows: Range<i32>) -> Self {
         let pool = TaskPoolBuilder::new()
             .thread_name("ChunkGen".to_string())
@@ -134,8 +139,10 @@ impl<D: Decoration> GenerationStage<D> {
             failed: Vec::new(),
             store: StagingStore::default(),
             config,
-            fill_scratches: Vec::new(),
-            run_scratches: Vec::new(),
+            column_pool: Vec::new(),
+            fill_pool: Vec::new(),
+            plan_pool: Vec::new(),
+            place_pool: Vec::new(),
             planner: GenerationPlanner::default(),
             parked: Vec::new(),
             prefetch: Vec::new(),
@@ -262,32 +269,36 @@ impl<D: Decoration> GenerationStage<D> {
     }
 
     fn outside_halo(&self, col: ColumnPos) -> bool {
-        !self.views.is_empty() && !self.within_views(col, self.halo_reach())
+        !self.within_views(col, self.halo_reach())
     }
 
     fn evict_outside_halo(&mut self) {
-        let reach = self.halo_reach();
-        let fill_reach = self.fill_reach();
-        let views = &self.views;
-        let pinned = &self.pinned;
-        let side = usize::try_from(fill_reach.saturating_mul(2).saturating_add(1)).unwrap_or(0);
-        let square_is_smaller = side.saturating_mul(side) < pinned.len();
-        let feeds_a_pin = |col: ColumnPos| {
-            if pinned.is_empty() {
-                false
-            } else if square_is_smaller {
-                col.square(fill_reach).any(|near| pinned.contains(&near))
-            } else {
-                pinned
-                    .iter()
-                    .any(|&wanted| wanted.chebyshev_distance(col) <= fill_reach)
+        let released: Vec<ColumnPos> = self
+            .store
+            .stages()
+            .filter(|&(col, stage)| !stage.in_flight() && self.releases(col, stage))
+            .map(|(col, _)| col)
+            .collect();
+        for col in released {
+            self.store.forget(col);
+        }
+    }
+
+    fn release_around(&mut self, col: ColumnPos) {
+        for near in col.square(self.fill_reach()) {
+            if let Some(stage) = self.store.stage(near)
+                && !stage.in_flight()
+                && self.releases(near, stage)
+            {
+                self.store.forget(near);
             }
-        };
-        self.store.retain(|col, stage| {
-            stage.in_flight()
-                || views.iter().any(|view| view.reaches(col, reach))
-                || feeds_a_pin(col)
-        });
+        }
+    }
+
+    fn releases(&self, col: ColumnPos, stage: Stage) -> bool {
+        let done = top_of_ladder(self.rungs());
+        let owes_answer = stage >= done && stage != Stage::Delivered;
+        self.outside_halo(col) && !owes_answer && !self.feeds_a_wanted_column(col)
     }
 
     fn reprioritize(&mut self) {
@@ -311,18 +322,28 @@ impl<D: Decoration> GenerationStage<D> {
         }
     }
 
-    pub(crate) fn finish_stage(&mut self, mut outcome: TaskOutcome<StageOutput<D>>) {
+    pub(crate) fn finish_stage(&mut self, mut outcome: TaskOutcome<StageOutput>) {
         if let TaskOutcome::Finished { output, .. } = &mut outcome {
             let max = self.config.max_in_flight;
-            if let Some(scratch) = output.fill_scratch.take()
-                && self.fill_scratches.len() < max
+            if let Some(column) = output.column.take()
+                && self.column_pool.len() < max
             {
-                self.fill_scratches.push(scratch);
+                self.column_pool.push(column);
             }
-            if let Some(scratch) = output.run_scratch.take()
-                && self.run_scratches.len() < max
+            if let Some(worker) = output.fill_worker.take()
+                && self.fill_pool.len() < max
             {
-                self.run_scratches.push(scratch);
+                self.fill_pool.push(worker);
+            }
+            if let Some(worker) = output.plan_buffers.take()
+                && self.plan_pool.len() < max
+            {
+                self.plan_pool.push(worker);
+            }
+            if let Some(buffers) = output.place_buffers.take()
+                && self.place_pool.len() < max
+            {
+                self.place_pool.push(buffers);
             }
         }
         let col = match self.in_flight.retire(outcome.id()) {
@@ -353,7 +374,9 @@ impl<D: Decoration> GenerationStage<D> {
             self.fail(col);
             return;
         };
-        if self.outside_halo(col) && !self.feeds_a_wanted_column(col) {
+        if let Some(stage) = self.store.stage(col)
+            && self.releases(col, stage)
+        {
             self.store.forget(col);
             self.forgotten.push(col);
             return;
@@ -372,17 +395,8 @@ impl<D: Decoration> GenerationStage<D> {
         match result {
             StageResult::Planned(..) => {}
             StageResult::Filled(snapshot) => {
-                let source = snapshot.source;
                 self.store.insert_filled(*snapshot);
-                let stage = match source {
-                    ColumnSource::Saved => {
-                        let rungs = self.rungs();
-                        self.store.insert_saved(col, rungs);
-                        top_of_ladder(rungs)
-                    }
-                    ColumnSource::Generated => Stage::Filled,
-                };
-                self.store.set_stage(col, stage);
+                self.store.set_stage(col, Stage::Filled);
             }
             StageResult::Ran(rung, deltas) => {
                 for (target, delta) in deltas {
@@ -391,9 +405,16 @@ impl<D: Decoration> GenerationStage<D> {
                 self.store.set_stage(col, Stage::Ran(rung as u8));
             }
             StageResult::Merged(rung, merged) => {
-                self.store.insert_staged(col, rung, Arc::new(*merged));
-                self.store.set_stage(col, Stage::Merged(rung as u8));
+                self.store.commit_merge(col, rung, Arc::new(*merged));
             }
+        }
+        if self.priority_index.contains_key(&col)
+            && self
+                .store
+                .stage(col)
+                .is_some_and(|at| at >= top_of_ladder(self.rungs()))
+        {
+            self.release_around(col);
         }
     }
 
@@ -426,10 +447,9 @@ impl<D: Decoration> GenerationStage<D> {
         if self.attempts.is_empty() {
             return;
         }
-        let reach = self.fill_reach();
-        let wanted = &self.priority_index;
-        self.attempts
-            .retain(|col, _| col.square(reach).any(|u| wanted.contains_key(&u)));
+        let mut attempts = mem::take(&mut self.attempts);
+        attempts.retain(|&col, _| self.feeds_a_wanted_column(col));
+        self.attempts = attempts;
     }
 
     pub(crate) fn wake_parked(&mut self) {
@@ -446,7 +466,7 @@ impl<D: Decoration> GenerationStage<D> {
         } = self;
         let inputs = ctx
             .as_ref()
-            .and_then(|ctx| ctx.terrain.plan_inputs(ctx.structures.as_deref()));
+            .map(|ctx| ctx.terrain.plan_inputs(&ctx.structures));
         parked.retain(|&col| {
             let stage = store.stage(col);
             let waits = inputs.as_ref().is_some_and(|inputs| match stage {
@@ -476,10 +496,15 @@ impl<D: Decoration> GenerationStage<D> {
         if let Some(inputs) = self
             .ctx
             .as_ref()
-            .and_then(|ctx| ctx.terrain.plan_inputs(ctx.structures.as_deref()))
+            .map(|ctx| ctx.terrain.plan_inputs(&ctx.structures))
         {
-            self.planner
-                .retain(&inputs, self.priority_index.keys().copied(), reach);
+            let undelivered = self
+                .store
+                .stages()
+                .filter(|&(_, stage)| stage != Stage::Delivered)
+                .map(|(col, _)| col);
+            let held = self.priority_index.keys().copied().chain(undelivered);
+            self.planner.retain(&inputs, held, reach);
         }
         self.wake_parked();
     }
@@ -487,7 +512,7 @@ impl<D: Decoration> GenerationStage<D> {
     fn awaits_starts(&self, col: ColumnPos) -> bool {
         self.ctx
             .as_ref()
-            .and_then(|ctx| ctx.terrain.plan_inputs(ctx.structures.as_deref()))
+            .map(|ctx| ctx.terrain.plan_inputs(&ctx.structures))
             .is_some_and(|inputs| self.planner.starts_wait(&inputs, col))
     }
 
@@ -497,11 +522,17 @@ impl<D: Decoration> GenerationStage<D> {
             .climbed
             .drain(..)
             .filter_map(|col| {
-                let key = self.priority_index.get(&col)?;
-                self.store
-                    .stage(col)
-                    .is_some_and(|at| at >= done)
-                    .then_some(*key)
+                let stage = self.store.stage(col)?;
+                if stage < done {
+                    return None;
+                }
+                match self.priority_index.get(&col) {
+                    Some(key) => Some(*key),
+                    None => (stage != Stage::Delivered).then(|| ColumnKey {
+                        distance_sq: min_column_distance(&col, &self.players),
+                        col,
+                    }),
+                }
             })
             .collect();
         ready.sort_unstable();
@@ -522,8 +553,10 @@ impl<D: Decoration> GenerationStage<D> {
     fn take_generated(&mut self, key: ColumnKey) -> Option<GenerationAnswer> {
         let ctx = self.ctx.as_ref()?;
         let col = key.col;
-        if self.priority_index.get(&col) != Some(&key) {
-            return None;
+        match self.priority_index.get(&col) {
+            Some(wanted) if *wanted != key => return None,
+            None if self.store.stage(col) == Some(Stage::Delivered) => return None,
+            _ => {}
         }
         let states = ctx.terrain.blocks.state_count();
         let Some(merged) = self.store.merged(col) else {
@@ -531,7 +564,7 @@ impl<D: Decoration> GenerationStage<D> {
             self.forgotten.push(col);
             return None;
         };
-        let bottom = merged.y_sections.first().copied().unwrap_or(0);
+        let bottom = merged.layout.min_section_y();
         let sections: Option<Vec<StoredSection>> = self
             .rows
             .clone()
@@ -555,10 +588,9 @@ impl<D: Decoration> GenerationStage<D> {
 
         self.unwant(col);
         self.fresh.remove(&key);
-        self.store.set_stage(col, Stage::Delivered);
-        self.store.take_entities(col);
-        let block_entities = self.store.block_entities(col);
-        let stored = if let Some((sections, heightmaps)) = sections.zip(heightmaps) {
+        let block_entities = self.store.deliver(col);
+        self.release_around(col);
+        let stored = if let Some(sections) = sections {
             Some(stored_column(
                 self.rows.start,
                 sections,
@@ -571,7 +603,7 @@ impl<D: Decoration> GenerationStage<D> {
             warn!(
                 x = col.x,
                 z = col.z,
-                "a generated column lacks the blocks of a section or its heightmaps"
+                "a generated column lacks the blocks of a section"
             );
             None
         };
@@ -584,17 +616,13 @@ impl<D: Decoration> GenerationStage<D> {
     }
 }
 
-fn structures_for<D: Decoration>(
-    ctx: &NoiseContext<D>,
+fn structures_for(
+    ctx: &DimensionWorldgen,
     planner: &GenerationPlanner,
     column: ColumnPos,
 ) -> ChunkStructures {
-    let (Some(index), Some(inputs)) = (
-        ctx.structures.as_deref(),
-        ctx.terrain.plan_inputs(ctx.structures.as_deref()),
-    ) else {
-        return ChunkStructures::default();
-    };
+    let index = &*ctx.structures;
+    let inputs = ctx.terrain.plan_inputs(index);
     let Some(starts) = planner.reaching(&inputs, column) else {
         error!(
             ?column,
@@ -702,15 +730,15 @@ fn owed(store: &StagingStore, v: ColumnPos, rungs: usize) -> Option<Owed> {
     store.neighbourhood_reached(v, stage).then_some(owed)
 }
 
-struct GroupFill<D: Decoration> {
+struct GroupFill {
     col: ColumnPos,
     group: usize,
     plan: ColumnPlan,
-    end: TaskEnd<StageOutput<D>>,
+    end: TaskEnd<StageOutput>,
 }
 
-struct DispatchBatch<'a, D> {
-    ctx: &'a NoiseContext<D>,
+struct DispatchBatch<'a> {
+    ctx: &'a Arc<DimensionWorldgen>,
     fills: Vec<(ColumnPos, ColumnPlan)>,
     jobs: Vec<PlanJob>,
 }
@@ -721,17 +749,17 @@ enum Pass {
     Spent,
 }
 
-impl<D: Decoration> mcrs_engine_link::Stage for GenerationStage<D> {
+impl mcrs_engine_link::Stage for GenerationStage {
     const NAME: &'static str = "ColumnGen";
 
-    type Input = GenerationInput<D>;
+    type Input = GenerationInput;
     type Output = GenerationAnswer;
-    type TaskOutput = StageOutput<D>;
+    type TaskOutput = StageOutput;
 
-    fn receive(&mut self, input: GenerationInput<D>) {
+    fn receive(&mut self, input: GenerationInput) {
         match input {
             GenerationInput::Context(ctx) => {
-                self.ctx = Some(*ctx);
+                self.ctx = Some(Arc::new(*ctx));
                 self.planner.reset();
                 self.wake_parked();
             }
@@ -740,7 +768,7 @@ impl<D: Decoration> mcrs_engine_link::Stage for GenerationStage<D> {
         }
     }
 
-    fn finish(&mut self, outcome: TaskOutcome<StageOutput<D>>) {
+    fn finish(&mut self, outcome: TaskOutcome<StageOutput>) {
         self.finish_stage(outcome);
     }
 
@@ -781,7 +809,7 @@ impl<D: Decoration> mcrs_engine_link::Stage for GenerationStage<D> {
     }
 }
 
-impl<D: Decoration> GenerationStage<D> {
+impl GenerationStage {
     fn dispatch(&mut self, step: &mut Step<'_, Self>) {
         let Some(ctx) = self.ctx.clone() else {
             return;
@@ -815,10 +843,8 @@ impl<D: Decoration> GenerationStage<D> {
         }
     }
 
-    fn prefetch_plans(&mut self, ctx: &NoiseContext<D>, jobs: &mut Vec<PlanJob>) {
-        let Some(inputs) = ctx.terrain.plan_inputs(ctx.structures.as_deref()) else {
-            return;
-        };
+    fn prefetch_plans(&mut self, ctx: &DimensionWorldgen, jobs: &mut Vec<PlanJob>) {
+        let inputs = ctx.terrain.plan_inputs(&ctx.structures);
         let reach = self.fill_reach();
         self.prefetch.sort_unstable();
         for key in self.prefetch.drain(..) {
@@ -829,32 +855,41 @@ impl<D: Decoration> GenerationStage<D> {
 
     fn spawn<F>(&mut self, step: &mut Step<'_, Self>, col: ColumnPos, stage: Stage, work: F)
     where
-        F: Future<Output = StageOutput<D>> + Send + 'static,
+        F: Future<Output = Option<StageOutput>> + Send + 'static,
     {
         let end = step.begin_task();
         let id = end.id();
         let task = self.pool.spawn(async move {
-            end.finish(work.await);
+            if let Some(output) = work.await {
+                end.finish(output);
+            }
         });
         self.store.set_stage(col, stage);
         self.in_flight
             .push(id, InFlightStage::Column(col), Some(task));
     }
 
-    fn spawn_plan(&mut self, step: &mut Step<'_, Self>, ctx: &NoiseContext<D>, job: PlanJob) {
+    fn spawn_plan(
+        &mut self,
+        step: &mut Step<'_, Self>,
+        ctx: &Arc<DimensionWorldgen>,
+        job: PlanJob,
+    ) {
         let end = step.begin_task();
         let id = end.id();
         let ticket = job.ticket();
-        let ctx = ctx.clone();
+        let ctx = Arc::clone(ctx);
+        let mut worker = self.plan_pool.pop().unwrap_or_default();
         let task = self.pool.spawn(async move {
-            if let Some(inputs) = ctx.terrain.plan_inputs(ctx.structures.as_deref()) {
-                let planned = job.run(&inputs, &mut Workspace::new());
-                end.finish(StageOutput {
-                    result: StageResult::Planned(planned),
-                    fill_scratch: None,
-                    run_scratch: None,
-                });
-            }
+            let inputs = ctx.terrain.plan_inputs(&ctx.structures);
+            let planned = job.run(&inputs, &mut worker);
+            end.finish(StageOutput {
+                result: StageResult::Planned(planned),
+                column: None,
+                fill_worker: None,
+                plan_buffers: Some(worker),
+                place_buffers: None,
+            });
         });
         self.in_flight
             .push(id, InFlightStage::Plan(ticket), Some(task));
@@ -862,20 +897,18 @@ impl<D: Decoration> GenerationStage<D> {
 
     fn plan_fill(
         &mut self,
-        ctx: &NoiseContext<D>,
+        ctx: &DimensionWorldgen,
         col: ColumnPos,
         jobs: &mut Vec<PlanJob>,
     ) -> Option<ColumnPlan> {
-        match ctx.terrain.plan_inputs(ctx.structures.as_deref()) {
-            Some(inputs) => self.planner.fill(&inputs, col, fill_group_span(col), jobs),
-            None => Some(ColumnPlan::default()),
-        }
+        let inputs = ctx.terrain.plan_inputs(&ctx.structures);
+        self.planner.fill(&inputs, col, fill_group_span(col), jobs)
     }
 
     fn spawn_fill_groups(
         &mut self,
         step: &mut Step<'_, Self>,
-        ctx: &NoiseContext<D>,
+        ctx: &Arc<DimensionWorldgen>,
         groups: Vec<Vec<(ColumnPos, ColumnPlan)>>,
     ) {
         let mut fills = Vec::with_capacity(groups.iter().map(Vec::len).sum());
@@ -893,15 +926,16 @@ impl<D: Decoration> GenerationStage<D> {
                 });
             }
         }
-        let ctx = ctx.clone();
-        let mut scratch = Some(self.warmest_fill_scratch(&fills));
+        let ctx = Arc::clone(ctx);
+        let mut worker = Some(self.warmest_fill_worker(&fills));
+        let mut column = Some(self.pooled_column(ctx.terrain.layout));
         let mut task = Some(self.pool.spawn(async move {
-            let mut climate = None;
-            let mut cells = AquiferCells::default();
+            let mut fill_group = FillGroup::default();
             let mut current = None;
+            let mut sampled = true;
             let mut fills = fills.into_iter();
             while let Some(fill) = fills.next() {
-                let Some(pooled) = scratch.as_mut() else {
+                let (Some(pooled), Some(blocks)) = (worker.as_mut(), column.as_mut()) else {
                     break;
                 };
                 if current != Some(fill.group) {
@@ -911,27 +945,61 @@ impl<D: Decoration> GenerationStage<D> {
                         let rest = rest.take_while(|next| next.group == fill.group);
                         iter::once(fill.col).chain(rest.map(|next| next.col))
                     };
-                    climate = fill_group_climate(&ctx.terrain, group());
-                    cells = AquiferCells::default();
-                    if let Some(terrain) = ctx.terrain.terrain.as_deref() {
-                        cover_fill_group(terrain, group(), &mut cells);
-                    }
+                    let covered =
+                        fill_group_climate(&ctx.terrain, group(), &mut pooled.buffers.climate)
+                            .and_then(|climate| {
+                                fill_group.climate = climate;
+                                fill_group.cells = AquiferCells::default();
+                                cover_fill_group(
+                                    &ctx.terrain.terrain,
+                                    group(),
+                                    &mut fill_group.cells,
+                                )
+                                .map_err(ColumnFillError::from)
+                            });
+                    sampled = match covered {
+                        Ok(()) => true,
+                        Err(err) => {
+                            error!(
+                                x = fill.col.x,
+                                z = fill.col.z,
+                                %err,
+                                "a fill group has no climate"
+                            );
+                            false
+                        }
+                    };
                 }
-                if let Some(snapshot) = fill_pooled(
+                if !sampled {
+                    continue;
+                }
+                match fill_pooled(
                     &ctx.terrain,
-                    ctx.structures.as_deref(),
+                    &ctx.structures,
                     fill.col,
                     fill.plan,
-                    climate.as_ref(),
-                    &mut cells,
+                    &mut fill_group,
+                    blocks,
                     pooled,
                 ) {
-                    let last = fills.len() == 0;
-                    fill.end.finish(StageOutput {
-                        result: StageResult::Filled(Box::new(snapshot)),
-                        fill_scratch: if last { scratch.take() } else { None },
-                        run_scratch: None,
-                    });
+                    Ok(snapshot) => {
+                        let last = fills.len() == 0;
+                        fill.end.finish(StageOutput {
+                            result: StageResult::Filled(Box::new(snapshot)),
+                            column: if last { column.take() } else { None },
+                            fill_worker: if last { worker.take() } else { None },
+                            plan_buffers: None,
+                            place_buffers: None,
+                        });
+                    }
+                    Err(err) => {
+                        error!(
+                            x = fill.col.x,
+                            z = fill.col.z,
+                            %err,
+                            "a column cannot be filled"
+                        );
+                    }
                 }
             }
         }));
@@ -942,25 +1010,31 @@ impl<D: Decoration> GenerationStage<D> {
         }
     }
 
-    fn warmest_fill_scratch(&mut self, fills: &[GroupFill<D>]) -> TerrainScratch {
-        let Some((last, rest)) = self.fill_scratches.split_last_mut() else {
-            return TerrainScratch::default();
+    fn pooled_column(&mut self, layout: ColumnLayout) -> ColumnBlocks {
+        self.column_pool
+            .pop()
+            .unwrap_or_else(|| ColumnBlocks::new(layout))
+    }
+
+    fn warmest_fill_worker(&mut self, fills: &[GroupFill]) -> FillWorker {
+        let Some((last, rest)) = self.fill_pool.split_last_mut() else {
+            return FillWorker::default();
         };
-        let mut best = last.warm_columns(fills.iter().map(|fill| fill.col));
-        for scratch in rest.iter_mut().rev() {
-            let candidate = scratch.warm_columns(fills.iter().map(|fill| fill.col));
+        let mut best = last.cache.warm_columns(fills.iter().map(|fill| fill.col));
+        for worker in rest.iter_mut().rev() {
+            let candidate = worker.cache.warm_columns(fills.iter().map(|fill| fill.col));
             if candidate > best {
-                mem::swap(scratch, last);
+                mem::swap(worker, last);
                 best = candidate;
             }
         }
-        self.fill_scratches.pop().unwrap_or_default()
+        self.fill_pool.pop().unwrap_or_default()
     }
 
     fn continue_ladders(
         &mut self,
         step: &mut Step<'_, Self>,
-        batch: &mut DispatchBatch<'_, D>,
+        batch: &mut DispatchBatch<'_>,
         remaining: &mut usize,
     ) -> Pass {
         let mut worklist = std::mem::take(&mut self.forgotten);
@@ -998,7 +1072,7 @@ impl<D: Decoration> GenerationStage<D> {
     fn walk_fresh(
         &mut self,
         step: &mut Step<'_, Self>,
-        batch: &mut DispatchBatch<'_, D>,
+        batch: &mut DispatchBatch<'_>,
         remaining: &mut usize,
     ) {
         while let Some(&key) = self.fresh.first() {
@@ -1012,7 +1086,7 @@ impl<D: Decoration> GenerationStage<D> {
     fn walk_shell(
         &mut self,
         step: &mut Step<'_, Self>,
-        batch: &mut DispatchBatch<'_, D>,
+        batch: &mut DispatchBatch<'_>,
         remaining: &mut usize,
         u: ColumnPos,
     ) -> Pass {
@@ -1039,7 +1113,7 @@ impl<D: Decoration> GenerationStage<D> {
         Pass::Going
     }
 
-    fn spawn_fills(&mut self, step: &mut Step<'_, Self>, batch: &mut DispatchBatch<'_, D>) {
+    fn spawn_fills(&mut self, step: &mut Step<'_, Self>, batch: &mut DispatchBatch<'_>) {
         let ctx = batch.ctx;
         let rungs = ctx.decoration.rung_count();
         let done = top_of_ladder(rungs);
@@ -1086,7 +1160,7 @@ impl<D: Decoration> GenerationStage<D> {
     fn dispatch_owed(
         &mut self,
         step: &mut Step<'_, Self>,
-        batch: &mut DispatchBatch<'_, D>,
+        batch: &mut DispatchBatch<'_>,
         remaining: &mut usize,
         v: ColumnPos,
         owed: Owed,
@@ -1111,11 +1185,9 @@ impl<D: Decoration> GenerationStage<D> {
                     self.fail(v);
                     return;
                 };
-                let starts = match (
-                    ctx.terrain.plan_inputs(ctx.structures.as_deref()),
-                    ctx.decoration.structure_steps(rung),
-                ) {
-                    (Some(inputs), Some(steps)) => {
+                let starts = match ctx.decoration.structure_steps(rung) {
+                    Some(steps) => {
+                        let inputs = ctx.terrain.plan_inputs(&ctx.structures);
                         if let Some(starts) =
                             self.planner.starts(&inputs, v, &steps, &mut batch.jobs)
                         {
@@ -1125,58 +1197,56 @@ impl<D: Decoration> GenerationStage<D> {
                             return;
                         }
                     }
-                    _ => Vec::new(),
+                    None => Vec::new(),
                 };
-                let ctx = ctx.clone();
-                let mut scratch = self.run_scratches.pop().unwrap_or_default();
+                let ctx = Arc::clone(ctx);
+                let mut column = self.pooled_column(ctx.terrain.layout);
+                let mut buffers = self.place_pool.pop().unwrap_or_default();
                 self.spawn(step, v, Stage::Running(rung as u8), async move {
+                    let inputs = ctx.terrain.region_inputs();
                     let deltas = run_region(
-                        &ctx.region,
-                        &ctx.decoration,
+                        &inputs,
+                        ctx.decoration.survive_rules(),
+                        ctx.decoration.world_states(),
                         &region,
-                        rung,
-                        &starts,
-                        &mut scratch,
+                        &mut column,
+                        &mut buffers,
+                        |region, feature| ctx.decoration.run(region, rung, &starts, feature),
                     );
-                    StageOutput {
+                    Some(StageOutput {
                         result: StageResult::Ran(rung, deltas),
-                        fill_scratch: None,
-                        run_scratch: Some(scratch),
-                    }
+                        column: Some(column),
+                        fill_worker: None,
+                        plan_buffers: None,
+                        place_buffers: Some(buffers),
+                    })
                 });
             }
             Owed::Merge(rung) => {
-                let Some(base) = self.store.base(v, rung).cloned() else {
-                    return;
+                let (base, deltas) = match self.store.carry_or_take_merge(v, rung) {
+                    Some(RungMerge::Pending { base, deltas }) => (base, deltas),
+                    Some(RungMerge::Carried) => {
+                        self.touched.extend(v.square(1));
+                        self.climbed.push(v);
+                        return;
+                    }
+                    None => return,
                 };
-                let deltas = self.store.deltas(v, rung);
-                if deltas
-                    .iter()
-                    .all(|delta| delta.writes.is_empty() && delta.block_entities.is_empty())
-                {
-                    self.store.insert_staged(v, rung, base);
-                    self.store.set_stage(v, Stage::Merged(rung as u8));
-                    self.touched.extend(v.square(1));
-                    self.climbed.push(v);
-                    return;
-                }
-                self.store.release_base(v, rung);
-                let predicates = ctx.terrain.predicates.clone();
-                let decoration = ctx.decoration.clone();
+                let ctx = Arc::clone(ctx);
                 self.spawn(step, v, Stage::Merging(rung as u8), async move {
                     let merged = merge_column(
                         Arc::unwrap_or_clone(base),
                         &deltas,
-                        &predicates,
-                        decoration
-                            .world_states()
-                            .map(|world| &world.has_block_entity),
+                        &ctx.terrain.predicates,
+                        &ctx.decoration.world_states().has_block_entity,
                     );
-                    StageOutput {
+                    Some(StageOutput {
                         result: StageResult::Merged(rung, Box::new(merged)),
-                        fill_scratch: None,
-                        run_scratch: None,
-                    }
+                        column: None,
+                        fill_worker: None,
+                        plan_buffers: None,
+                        place_buffers: None,
+                    })
                 });
             }
         }

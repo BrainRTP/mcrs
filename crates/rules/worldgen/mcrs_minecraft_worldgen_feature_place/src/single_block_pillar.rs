@@ -1,7 +1,6 @@
 use mcrs_minecraft_core::Direction;
 use mcrs_minecraft_random::Random;
-use mcrs_minecraft_random::worldgen::WorldgenRandom;
-use mcrs_minecraft_worldgen_feature::placer::{Predicate, WorldGenVolume};
+use mcrs_minecraft_worldgen_feature::placer::{Predicate, Site, WorldGenVolume};
 use mcrs_voxel::BlockPos;
 
 use mcrs_minecraft_worldgen_tree_place::provider::StateProvider;
@@ -16,24 +15,23 @@ pub struct CompiledSingleBlockPillar {
 
 pub fn place_single_block_pillar<W>(
     config: &CompiledSingleBlockPillar,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     origin: BlockPos,
-    mut place_cap: impl FnMut(&mut W, &mut WorldgenRandom, BlockPos) -> bool,
+    mut place_cap: impl FnMut(&mut Site<'_, W>, BlockPos) -> bool,
 ) -> bool
 where
     W: WorldGenVolume,
 {
     let mut pos = origin;
-    while config.can_replace.test(volume, pos)
-        && rng.next_f32() < config.chance_to_continue
-        && volume.extent().contains(pos.y)
+    while config.can_replace.test(site, pos)
+        && site.rng.next_f32() < config.chance_to_continue
+        && site.volume.extent().contains(pos.y)
     {
-        let state = config.block.state(volume, rng, pos);
-        volume.set(pos, state);
+        let state = config.block.state(site, pos);
+        site.set(pos, state);
         pos += config.direction.normal();
     }
-    place_cap(volume, rng, pos + config.direction.opposite().normal());
+    place_cap(site, pos + config.direction.opposite().normal());
     true
 }
 
@@ -47,7 +45,8 @@ mod tests {
     use glam::IVec3;
 
     use super::*;
-    use mcrs_minecraft_worldgen_fixtures::{AIR, FakeVolume};
+    use mcrs_minecraft_worldgen_feature::placer::{BoxRegion, with_site};
+    use mcrs_minecraft_worldgen_fixtures::AIR;
 
     const BASALT: VoxelId = VoxelId(7);
     const STONE: VoxelId = VoxelId(8);
@@ -68,23 +67,19 @@ mod tests {
     #[test]
     fn a_certain_column_runs_to_the_floor_and_caps_its_last_cell() {
         let config = config(1.0);
-        let mut volume = FakeVolume::default();
+        let mut volume = BoxRegion::arena();
         let mut rng = WorldgenRandom::new(13);
         let mut capped = Vec::new();
 
-        assert!(place_single_block_pillar(
-            &config,
-            &mut volume,
-            &mut rng,
-            AT,
-            |_, _, pos| {
+        assert!(with_site(&mut volume, &mut rng, |site| {
+            place_single_block_pillar(&config, site, AT, |_, pos| {
                 capped.push(pos);
                 true
-            }
-        ));
+            })
+        }));
 
         let floor = volume.extent().min_y;
-        let written: Vec<i32> = volume.writes.iter().map(|((_, y, _), _)| *y).collect();
+        let written: Vec<i32> = volume.writes.iter().map(|(pos, _)| pos.y).collect();
         assert_eq!(written, (floor..=AT.y).rev().collect::<Vec<_>>());
         assert_eq!(capped, vec![BlockPos::from(AT.with_y(floor))]);
 
@@ -102,21 +97,17 @@ mod tests {
     #[test]
     fn a_blocked_origin_still_caps_one_cell_behind_it() {
         let config = config(1.0);
-        let mut volume = FakeVolume::with([((AT.x, AT.y, AT.z), STONE)]);
+        let mut volume = BoxRegion::arena_with([((AT.x, AT.y, AT.z), STONE)]);
         let mut rng = WorldgenRandom::new(1);
         let before = rng.clone();
         let mut capped = Vec::new();
 
-        assert!(place_single_block_pillar(
-            &config,
-            &mut volume,
-            &mut rng,
-            AT,
-            |_, _, pos| {
+        assert!(with_site(&mut volume, &mut rng, |site| {
+            place_single_block_pillar(&config, site, AT, |_, pos| {
                 capped.push(pos);
                 true
-            }
-        ));
+            })
+        }));
 
         assert_eq!(rng, before);
         assert!(volume.writes.is_empty());
@@ -126,20 +117,16 @@ mod tests {
     #[test]
     fn a_chance_of_zero_spends_one_draw_and_writes_nothing() {
         let config = config(0.0);
-        let mut volume = FakeVolume::default();
+        let mut volume = BoxRegion::arena();
         let mut rng = WorldgenRandom::new(2);
         let mut capped = Vec::new();
 
-        assert!(place_single_block_pillar(
-            &config,
-            &mut volume,
-            &mut rng,
-            AT,
-            |_, _, pos| {
+        assert!(with_site(&mut volume, &mut rng, |site| {
+            place_single_block_pillar(&config, site, AT, |_, pos| {
                 capped.push(pos);
                 true
-            }
-        ));
+            })
+        }));
 
         let mut replay = WorldgenRandom::new(2);
         replay.next_f32();

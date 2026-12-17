@@ -1,5 +1,5 @@
 use mcrs_minecraft_trig::Sine;
-use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use rustc_hash::FxHashMap as HashMap;
 
 use glam::IVec3;
 use mcrs_minecraft_block_predicate::provider::UnitFloat;
@@ -9,7 +9,9 @@ use mcrs_minecraft_core::Direction;
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
 use mcrs_minecraft_value_provider::IntProvider;
-use mcrs_minecraft_worldgen_feature::placer::{StateMask, WorldGenVolume, WorldStates};
+use mcrs_minecraft_worldgen_feature::placer::{
+    Branch, FoliageAttachment, Site, StateMask, TreeBuffers, TrunkFootprint, WorldGenVolume,
+};
 use mcrs_minecraft_worldgen_feature::tree::{TrunkPlacer, UniformIntRange};
 
 use crate::provider::StateProvider;
@@ -52,207 +54,201 @@ impl TreeStates {
     }
 }
 
-pub(crate) struct GrownTree {
-    pub logs: Vec<BlockPos>,
-    pub leaves: Vec<BlockPos>,
-}
-
-pub struct TreeContext<'a, W> {
-    world: &'a WorldStates,
-    volume: &'a mut W,
+pub struct TreeContext<'a> {
     states: &'a TreeStates,
     trunk_provider: &'a StateProvider,
     foliage_provider: &'a StateProvider,
     below_trunk_provider: &'a StateProvider,
-    logs: Vec<BlockPos>,
-    leaves: Vec<BlockPos>,
-    leaf_set: HashSet<BlockPos>,
+    buffers: &'a mut TreeBuffers,
 }
 
-impl<'a, W: WorldGenVolume> TreeContext<'a, W> {
+impl<'a> TreeContext<'a> {
     pub(crate) fn new(
-        world: &'a WorldStates,
-        volume: &'a mut W,
         states: &'a TreeStates,
         trunk_provider: &'a StateProvider,
         foliage_provider: &'a StateProvider,
         below_trunk_provider: &'a StateProvider,
+        buffers: &'a mut TreeBuffers,
     ) -> Self {
+        buffers.logs.clear();
+        buffers.leaves.clear();
+        buffers.leaf_set.clear();
+        buffers.roots.clear();
+        buffers.attachments.clear();
+        buffers.root_path.clear();
         TreeContext {
-            world,
-            volume,
             states,
             trunk_provider,
             foliage_provider,
             below_trunk_provider,
-            logs: Vec::new(),
-            leaves: Vec::new(),
-            leaf_set: HashSet::default(),
+            buffers,
         }
     }
 
-    pub(crate) fn into_grown(self) -> GrownTree {
-        GrownTree {
-            logs: self.logs,
-            leaves: self.leaves,
+    pub(crate) fn attach(&mut self, attachment: FoliageAttachment) {
+        self.buffers.attachments.push(attachment);
+    }
+
+    pub(crate) fn attachment_count(&self) -> usize {
+        self.buffers.attachments.len()
+    }
+
+    pub(crate) fn attachment(&self, index: usize) -> Option<FoliageAttachment> {
+        self.buffers.attachments.get(index).copied()
+    }
+
+    pub(crate) fn root_candidate_count(&self) -> usize {
+        self.buffers.root_path.len()
+    }
+
+    fn take_branches(&mut self) -> Vec<Branch> {
+        let mut branches = std::mem::take(&mut self.buffers.branches);
+        branches.clear();
+        branches
+    }
+
+    fn restore_branches(&mut self, branches: Vec<Branch>) {
+        self.buffers.branches = branches;
+    }
+
+    pub(crate) fn take_root_candidates(&mut self) -> Vec<BlockPos> {
+        std::mem::take(&mut self.buffers.root_path)
+    }
+
+    pub(crate) fn restore_root_candidates(&mut self, candidates: Vec<BlockPos>) {
+        self.buffers.root_path = candidates;
+    }
+
+    pub(crate) fn push_root_candidate(&mut self, pos: BlockPos) {
+        self.buffers.root_path.push(pos);
+    }
+
+    pub(crate) fn is_valid_tree_pos<W: WorldGenVolume>(
+        &self,
+        site: &mut Site<'_, W>,
+        pos: BlockPos,
+    ) -> bool {
+        site.holds(&self.states.valid_tree_pos, pos)
+    }
+
+    pub(crate) fn is_air_or_leaves<W: WorldGenVolume>(
+        &self,
+        site: &mut Site<'_, W>,
+        pos: BlockPos,
+    ) -> bool {
+        site.holds(&self.states.air_or_leaves, pos)
+    }
+
+    pub(crate) fn is_free<W: WorldGenVolume>(&self, site: &mut Site<'_, W>, pos: BlockPos) -> bool {
+        self.is_valid_tree_pos(site, pos) || site.holds(&self.states.logs, pos)
+    }
+
+    pub(crate) fn is_persistent<W: WorldGenVolume>(
+        &self,
+        site: &mut Site<'_, W>,
+        pos: BlockPos,
+    ) -> bool {
+        site.holds(&self.states.persistent, pos)
+    }
+
+    pub(crate) fn set_log<W: WorldGenVolume>(
+        &mut self,
+        site: &mut Site<'_, W>,
+        pos: BlockPos,
+        state: VoxelId,
+    ) {
+        self.buffers.logs.push(pos);
+        site.set(pos, state);
+    }
+
+    pub(crate) fn set_leaf<W: WorldGenVolume>(
+        &mut self,
+        site: &mut Site<'_, W>,
+        pos: BlockPos,
+        state: VoxelId,
+    ) {
+        if self.buffers.leaf_set.insert(pos) {
+            self.buffers.leaves.push(pos);
         }
-    }
-
-    pub(crate) fn fits_vertically(&self, min_y: i32, max_y: i32) -> bool {
-        let extent = self.volume.extent();
-        min_y > extent.min_y && max_y <= extent.min_y + extent.depth
-    }
-
-    pub(crate) fn get(&mut self, pos: BlockPos) -> VoxelId {
-        self.volume.get(pos)
-    }
-
-    pub(crate) fn is_air(&mut self, pos: BlockPos) -> bool {
-        self.volume.is_air(pos)
-    }
-
-    pub(crate) fn holds(&mut self, mask: &StateMask, pos: BlockPos) -> bool {
-        self.volume.holds(mask, pos)
-    }
-
-    pub(crate) fn is_valid_tree_pos(&mut self, pos: BlockPos) -> bool {
-        self.volume.holds(&self.states.valid_tree_pos, pos)
-    }
-
-    pub(crate) fn is_air_or_leaves(&mut self, pos: BlockPos) -> bool {
-        self.volume.holds(&self.states.air_or_leaves, pos)
-    }
-
-    pub(crate) fn is_free(&mut self, pos: BlockPos) -> bool {
-        self.is_valid_tree_pos(pos) || self.volume.holds(&self.states.logs, pos)
-    }
-
-    pub(crate) fn is_persistent(&mut self, pos: BlockPos) -> bool {
-        self.volume.holds(&self.states.persistent, pos)
-    }
-
-    pub(crate) fn is_water_source(&mut self, pos: BlockPos) -> bool {
-        self.volume.holds(&self.world.water_source, pos)
-    }
-
-    fn set(&mut self, pos: BlockPos, state: VoxelId) {
-        self.volume.set(pos, state);
-    }
-
-    pub(crate) fn set_log(&mut self, pos: BlockPos, state: VoxelId) {
-        self.logs.push(pos);
-        self.set(pos, state);
-    }
-
-    pub(crate) fn set_leaf(&mut self, pos: BlockPos, state: VoxelId) {
-        if self.leaf_set.insert(pos) {
-            self.leaves.push(pos);
-        }
-        self.set(pos, state);
+        site.set(pos, state);
     }
 
     pub(crate) fn is_leaf_set(&self, pos: BlockPos) -> bool {
-        self.leaf_set.contains(&pos)
+        self.buffers.leaf_set.contains(&pos)
     }
 
-    pub(crate) fn place_trunk_log(
+    pub(crate) fn place_trunk_log<W: WorldGenVolume>(
         &mut self,
-        rng: &mut WorldgenRandom,
+        site: &mut Site<'_, W>,
         pos: BlockPos,
         axis: Option<Axis>,
     ) {
-        let mut state = self.trunk_provider.state(self.volume, rng, pos);
+        let mut state = self.trunk_provider.state(site, pos);
         if let Some(axis) = axis {
             state = self.states.with_axis(state, axis);
         }
-        self.set_log(pos, state);
+        self.set_log(site, pos, state);
     }
 
-    pub(crate) fn try_place_leaf(&mut self, rng: &mut WorldgenRandom, at: BlockPos) -> bool {
-        if self.is_persistent(at) || !self.is_valid_tree_pos(at) {
+    pub(crate) fn try_place_leaf<W: WorldGenVolume>(
+        &mut self,
+        site: &mut Site<'_, W>,
+        at: BlockPos,
+    ) -> bool {
+        if self.is_persistent(site, at) || !self.is_valid_tree_pos(site, at) {
             return false;
         }
-        let state = self.foliage_provider.state(self.volume, rng, at);
+        let state = self.foliage_provider.state(site, at);
         let state = self
             .states
-            .with_waterlogged(state, self.is_water_source(at));
-        self.set_leaf(at, state);
+            .with_waterlogged(state, site.holds(&site.states.water_source, at));
+        self.set_leaf(site, at, state);
         true
     }
 
-    pub(crate) fn replace_leaf_with_log(
+    pub(crate) fn replace_leaf_with_log<W: WorldGenVolume>(
         &mut self,
-        rng: &mut WorldgenRandom,
+        site: &mut Site<'_, W>,
         at: BlockPos,
         axis: Axis,
     ) {
-        let leaf = self.foliage_provider.state(self.volume, rng, at);
-        if self.get(at) != leaf {
+        let leaf = self.foliage_provider.state(site, at);
+        if site.get(at) != leaf {
             return;
         }
-        let log = self.trunk_provider.state(self.volume, rng, at);
+        let log = self.trunk_provider.state(site, at);
         let log = self.states.with_axis(log, axis);
-        self.set_leaf(at, log);
+        self.set_leaf(site, at, log);
     }
 
-    pub(crate) fn place_root(
+    pub(crate) fn place_root<W: WorldGenVolume>(
         &mut self,
+        site: &mut Site<'_, W>,
         provider: &StateProvider,
-        rng: &mut WorldgenRandom,
         pos: BlockPos,
     ) {
-        let state = provider.state(self.volume, rng, pos);
-        let wet = self.volume.holds(&self.world.water_fluid, pos);
+        let state = provider.state(site, pos);
+        let wet = site.holds(&site.states.water_fluid, pos);
         let state = self.states.with_waterlogged(state, wet);
-        self.set(pos, state);
+        self.buffers.roots.push(pos);
+        site.set(pos, state);
     }
 
-    pub(crate) fn place_below_trunk_block(&mut self, rng: &mut WorldgenRandom, pos: BlockPos) {
-        if let Some(state) = self
-            .below_trunk_provider
-            .optional_state(self.volume, rng, pos)
-        {
-            self.set(pos, state);
+    pub(crate) fn place_below_trunk_block<W: WorldGenVolume>(
+        &self,
+        site: &mut Site<'_, W>,
+        pos: BlockPos,
+    ) {
+        if let Some(state) = self.below_trunk_provider.optional_state(site, pos) {
+            site.set(pos, state);
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FoliageAttachment {
-    pub pos: BlockPos,
-    pub radius_offset_xz: i32,
-    pub trunk_width: TrunkWidth,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Limb {
     Probe,
     Place,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TrunkWidth {
-    Single,
-    Double,
-}
-
-impl TrunkWidth {
-    pub const fn offset(self) -> i32 {
-        match self {
-            TrunkWidth::Single => 0,
-            TrunkWidth::Double => 1,
-        }
-    }
-}
-
-impl FoliageAttachment {
-    pub const fn new(pos: BlockPos, radius_offset_xz: i32, trunk_width: TrunkWidth) -> Self {
-        FoliageAttachment {
-            pos,
-            radius_offset_xz,
-            trunk_width,
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -365,87 +361,93 @@ impl Trunk {
 
     pub fn valid_tree_pos<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         pos: BlockPos,
     ) -> bool {
-        cx.is_valid_tree_pos(pos)
+        cx.is_valid_tree_pos(site, pos)
             || self
                 .grow_through
                 .as_ref()
-                .is_some_and(|mask| cx.holds(mask, pos))
+                .is_some_and(|mask| site.holds(mask, pos))
     }
 
-    pub fn is_free<W: WorldGenVolume>(&self, cx: &mut TreeContext<'_, W>, pos: BlockPos) -> bool {
-        self.valid_tree_pos(cx, pos) || cx.is_free(pos)
+    pub fn is_free<W: WorldGenVolume>(
+        &self,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
+        pos: BlockPos,
+    ) -> bool {
+        self.valid_tree_pos(cx, site, pos) || cx.is_free(site, pos)
     }
 
     fn place_log<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         pos: BlockPos,
         axis: Option<Axis>,
     ) -> bool {
-        if !self.valid_tree_pos(cx, pos) {
+        if !self.valid_tree_pos(cx, site, pos) {
             return false;
         }
-        cx.place_trunk_log(rng, pos, axis);
+        cx.place_trunk_log(site, pos, axis);
         true
     }
 
     fn place_log_if_free<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         pos: BlockPos,
     ) {
-        if self.is_free(cx, pos) {
-            self.place_log(cx, rng, pos, None);
+        if self.is_free(cx, site, pos) {
+            self.place_log(cx, site, pos, None);
         }
     }
 
     pub fn place_trunk<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         tree_height: i32,
         origin: BlockPos,
-    ) -> Vec<FoliageAttachment> {
+    ) {
         match &self.placer {
             TrunkPlacer::Straight { trunk_width, .. } => {
-                let width = trunk_width.0.sample(rng);
+                let width = trunk_width.0.sample(site.rng);
                 let north_west = origin - IVec3::new(1, 0, 1) * ((width - 1) / 2);
                 let south_east = origin + IVec3::new(1, 0, 1) * (width / 2);
                 for y in 0..tree_height {
                     for z in north_west.z..=south_east.z {
                         for x in north_west.x..=south_east.x {
                             let pos = BlockPos::new(x, origin.y + y, z);
-                            self.place_log(cx, rng, pos, None);
+                            self.place_log(cx, site, pos, None);
                         }
                     }
                 }
-                vec![FoliageAttachment::new(
+                cx.attach(FoliageAttachment::new(
                     north_west + IVec3::Y * tree_height,
                     0,
                     if width == 2 {
-                        TrunkWidth::Double
+                        TrunkFootprint::Double
                     } else {
-                        TrunkWidth::Single
+                        TrunkFootprint::Single
                     },
-                )]
+                ));
             }
-            TrunkPlacer::Forking { .. } => self.place_forking(cx, rng, tree_height, origin),
-            TrunkPlacer::Giant { .. } => self.place_giant(cx, rng, tree_height, origin),
-            TrunkPlacer::MegaJungle { .. } => self.place_mega_jungle(cx, rng, tree_height, origin),
-            TrunkPlacer::DarkOak { .. } => self.place_dark_oak(cx, rng, tree_height, origin),
-            TrunkPlacer::Fancy { .. } => self.place_fancy(cx, rng, tree_height, origin),
+            TrunkPlacer::Forking { .. } => self.place_forking(cx, site, tree_height, origin),
+            TrunkPlacer::Giant { .. } => self.place_giant(cx, site, tree_height, origin),
+            TrunkPlacer::MegaJungle { .. } => self.place_mega_jungle(cx, site, tree_height, origin),
+            TrunkPlacer::DarkOak { .. } => self.place_dark_oak(cx, site, tree_height, origin),
+            TrunkPlacer::Fancy { .. } => self.place_fancy(cx, site, tree_height, origin),
             TrunkPlacer::Bending {
                 min_height_for_leaves,
                 bend_length,
                 ..
             } => self.place_bending(
                 cx,
-                rng,
+                site,
                 tree_height,
                 origin,
                 min_height_for_leaves,
@@ -458,7 +460,7 @@ impl Trunk {
                 ..
             } => self.place_upwards_branching(
                 cx,
-                rng,
+                site,
                 tree_height,
                 origin,
                 UpwardsBranches {
@@ -475,7 +477,7 @@ impl Trunk {
                 ..
             } => self.place_cherry(
                 cx,
-                rng,
+                site,
                 tree_height,
                 origin,
                 CherryBranch {
@@ -491,7 +493,7 @@ impl Trunk {
                 ..
             } => self.place_poplar(
                 cx,
-                rng,
+                site,
                 tree_height,
                 origin,
                 trunk_height_above_branches,
@@ -502,19 +504,18 @@ impl Trunk {
 
     fn place_forking<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         tree_height: i32,
         origin: BlockPos,
-    ) -> Vec<FoliageAttachment> {
-        cx.place_below_trunk_block(rng, origin - IVec3::Y);
-        let mut attachments = Vec::new();
+    ) {
+        cx.place_below_trunk_block(site, origin - IVec3::Y);
         let lean_direction = Direction::HORIZONTAL
-            .get(rng.next_i32_bound(4) as usize)
+            .get(site.rng.next_i32_bound(4) as usize)
             .copied()
             .unwrap_or(Direction::North);
-        let lean_height = tree_height - rng.next_i32_bound(4) - 1;
-        let mut lean_steps = 3 - rng.next_i32_bound(3);
+        let lean_height = tree_height - site.rng.next_i32_bound(4) - 1;
+        let mut lean_steps = 3 - site.rng.next_i32_bound(3);
         let (mut tx, mut tz) = (origin.x, origin.z);
         let mut end_y = None;
 
@@ -526,28 +527,28 @@ impl Trunk {
                 tz += delta.z;
                 lean_steps -= 1;
             }
-            if self.place_log(cx, rng, BlockPos::new(tx, yy, tz), None) {
+            if self.place_log(cx, site, BlockPos::new(tx, yy, tz), None) {
                 end_y = Some(yy + 1);
             }
         }
 
         if let Some(y) = end_y {
-            attachments.push(FoliageAttachment::new(
+            cx.attach(FoliageAttachment::new(
                 BlockPos::new(tx, y, tz),
                 1,
-                TrunkWidth::Single,
+                TrunkFootprint::Single,
             ));
         }
 
         tx = origin.x;
         tz = origin.z;
         let branch_direction = Direction::HORIZONTAL
-            .get(rng.next_i32_bound(4) as usize)
+            .get(site.rng.next_i32_bound(4) as usize)
             .copied()
             .unwrap_or(Direction::North);
         if branch_direction != lean_direction {
-            let mut yo = lean_height - rng.next_i32_bound(2) - 1;
-            let mut branch_steps = 1 + rng.next_i32_bound(3);
+            let mut yo = lean_height - site.rng.next_i32_bound(2) - 1;
+            let mut branch_steps = 1 + site.rng.next_i32_bound(3);
             end_y = None;
 
             while yo < tree_height && branch_steps > 0 {
@@ -556,7 +557,7 @@ impl Trunk {
                     let delta = branch_direction.normal();
                     tx += delta.x;
                     tz += delta.z;
-                    if self.place_log(cx, rng, BlockPos::new(tx, yyx, tz), None) {
+                    if self.place_log(cx, site, BlockPos::new(tx, yyx, tz), None) {
                         end_y = Some(yyx + 1);
                     }
                 }
@@ -565,58 +566,56 @@ impl Trunk {
             }
 
             if let Some(y) = end_y {
-                attachments.push(FoliageAttachment::new(
+                cx.attach(FoliageAttachment::new(
                     BlockPos::new(tx, y, tz),
                     0,
-                    TrunkWidth::Single,
+                    TrunkFootprint::Single,
                 ));
             }
         }
-
-        attachments
     }
 
     fn place_giant<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         tree_height: i32,
         origin: BlockPos,
-    ) -> Vec<FoliageAttachment> {
+    ) {
         let below = origin - IVec3::Y;
-        cx.place_below_trunk_block(rng, below);
-        cx.place_below_trunk_block(rng, below + IVec3::X);
-        cx.place_below_trunk_block(rng, below + IVec3::Z);
-        cx.place_below_trunk_block(rng, below + IVec3::X + IVec3::Z);
+        cx.place_below_trunk_block(site, below);
+        cx.place_below_trunk_block(site, below + IVec3::X);
+        cx.place_below_trunk_block(site, below + IVec3::Z);
+        cx.place_below_trunk_block(site, below + IVec3::X + IVec3::Z);
 
         for hh in 0..tree_height {
-            self.place_log_if_free(cx, rng, origin + IVec3::new(0, hh, 0));
+            self.place_log_if_free(cx, site, origin + IVec3::new(0, hh, 0));
             if hh < tree_height - 1 {
-                self.place_log_if_free(cx, rng, origin + IVec3::new(1, hh, 0));
-                self.place_log_if_free(cx, rng, origin + IVec3::new(1, hh, 1));
-                self.place_log_if_free(cx, rng, origin + IVec3::new(0, hh, 1));
+                self.place_log_if_free(cx, site, origin + IVec3::new(1, hh, 0));
+                self.place_log_if_free(cx, site, origin + IVec3::new(1, hh, 1));
+                self.place_log_if_free(cx, site, origin + IVec3::new(0, hh, 1));
             }
         }
 
-        vec![FoliageAttachment::new(
+        cx.attach(FoliageAttachment::new(
             origin + IVec3::Y * tree_height,
             0,
-            TrunkWidth::Double,
-        )]
+            TrunkFootprint::Double,
+        ));
     }
 
     fn place_mega_jungle<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         tree_height: i32,
         origin: BlockPos,
-    ) -> Vec<FoliageAttachment> {
-        let mut attachments = self.place_giant(cx, rng, tree_height, origin);
-        let mut branch_height = tree_height - 2 - rng.next_i32_bound(4);
+    ) {
+        self.place_giant(cx, site, tree_height, origin);
+        let mut branch_height = tree_height - 2 - site.rng.next_i32_bound(4);
 
         while branch_height > tree_height / 2 {
-            let angle = rng.next_f32() * std::f32::consts::TAU;
+            let angle = site.rng.next_f32() * std::f32::consts::TAU;
             let mut bx = 0;
             let mut bz = 0;
 
@@ -624,40 +623,37 @@ impl Trunk {
                 bx = (1.5 + Sine::Truncated.cos(f64::from(angle)) * b as f32) as i32;
                 bz = (1.5 + Sine::Truncated.sin(f64::from(angle)) * b as f32) as i32;
                 let at = origin + IVec3::new(bx, branch_height - 3 + b / 2, bz);
-                self.place_log(cx, rng, at, None);
+                self.place_log(cx, site, at, None);
             }
 
-            attachments.push(FoliageAttachment::new(
+            cx.attach(FoliageAttachment::new(
                 origin + IVec3::new(bx, branch_height, bz),
                 -2,
-                TrunkWidth::Single,
+                TrunkFootprint::Single,
             ));
-            branch_height -= 2 + rng.next_i32_bound(4);
+            branch_height -= 2 + site.rng.next_i32_bound(4);
         }
-
-        attachments
     }
 
     fn place_dark_oak<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         tree_height: i32,
         origin: BlockPos,
-    ) -> Vec<FoliageAttachment> {
-        let mut attachments = Vec::new();
+    ) {
         let below = origin - IVec3::Y;
-        cx.place_below_trunk_block(rng, below);
-        cx.place_below_trunk_block(rng, below + IVec3::X);
-        cx.place_below_trunk_block(rng, below + IVec3::Z);
-        cx.place_below_trunk_block(rng, below + IVec3::X + IVec3::Z);
+        cx.place_below_trunk_block(site, below);
+        cx.place_below_trunk_block(site, below + IVec3::X);
+        cx.place_below_trunk_block(site, below + IVec3::Z);
+        cx.place_below_trunk_block(site, below + IVec3::X + IVec3::Z);
 
         let lean_direction = Direction::HORIZONTAL
-            .get(rng.next_i32_bound(4) as usize)
+            .get(site.rng.next_i32_bound(4) as usize)
             .copied()
             .unwrap_or(Direction::North);
-        let lean_height = tree_height - rng.next_i32_bound(4);
-        let mut lean_steps = 2 - rng.next_i32_bound(3);
+        let lean_height = tree_height - site.rng.next_i32_bound(4);
+        let mut lean_steps = 2 - site.rng.next_i32_bound(3);
         let (mut tx, mut tz) = (origin.x, origin.z);
         let end_y = origin.y + tree_height - 1;
 
@@ -669,62 +665,66 @@ impl Trunk {
                 lean_steps -= 1;
             }
             let at = BlockPos::new(tx, origin.y + dy, tz);
-            if cx.is_air_or_leaves(at) {
-                self.place_log(cx, rng, at, None);
-                self.place_log(cx, rng, at + IVec3::X, None);
-                self.place_log(cx, rng, at + IVec3::Z, None);
-                self.place_log(cx, rng, at + IVec3::X + IVec3::Z, None);
+            if cx.is_air_or_leaves(site, at) {
+                self.place_log(cx, site, at, None);
+                self.place_log(cx, site, at + IVec3::X, None);
+                self.place_log(cx, site, at + IVec3::Z, None);
+                self.place_log(cx, site, at + IVec3::X + IVec3::Z, None);
             }
         }
 
-        attachments.push(FoliageAttachment::new(
+        cx.attach(FoliageAttachment::new(
             BlockPos::new(tx, end_y, tz),
             0,
-            TrunkWidth::Double,
+            TrunkFootprint::Double,
         ));
 
         for ox in -1..=2 {
             for oz in -1..=2 {
-                if (!(0..=1).contains(&ox) || !(0..=1).contains(&oz)) && rng.next_i32_bound(3) <= 0
+                if (!(0..=1).contains(&ox) || !(0..=1).contains(&oz))
+                    && site.rng.next_i32_bound(3) <= 0
                 {
-                    let length = rng.next_i32_bound(3) + 2;
+                    let length = site.rng.next_i32_bound(3) + 2;
                     for branch_y in 0..length {
                         self.place_log(
                             cx,
-                            rng,
+                            site,
                             BlockPos::new(origin.x + ox, end_y - branch_y - 1, origin.z + oz),
                             None,
                         );
                     }
-                    attachments.push(FoliageAttachment::new(
+                    cx.attach(FoliageAttachment::new(
                         BlockPos::new(origin.x + ox, end_y, origin.z + oz),
                         0,
-                        TrunkWidth::Single,
+                        TrunkFootprint::Single,
                     ));
                 }
             }
         }
-
-        attachments
     }
 
     fn place_fancy<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         tree_height: i32,
         origin: BlockPos,
-    ) -> Vec<FoliageAttachment> {
+    ) {
         let height = tree_height + 2;
         let trunk_height = (f64::from(height) * 0.618).floor() as i32;
-        cx.place_below_trunk_block(rng, origin - IVec3::Y);
+        cx.place_below_trunk_block(site, origin - IVec3::Y);
         let clusters_per_y = 1.min((1.382 + (f64::from(height) / 13.0).powf(2.0)).floor() as i32);
         let trunk_top = origin.y + trunk_height;
 
-        let mut foliage_coords = vec![(
-            FoliageAttachment::new(origin + IVec3::Y * (height - 5), 0, TrunkWidth::Single),
-            trunk_top,
-        )];
+        let mut branches = cx.take_branches();
+        branches.push(Branch {
+            attachment: FoliageAttachment::new(
+                origin + IVec3::Y * (height - 5),
+                0,
+                TrunkFootprint::Single,
+            ),
+            base: trunk_top,
+        });
 
         for relative_y in (0..=height - 5).rev() {
             let shape = tree_shape(height, relative_y);
@@ -732,14 +732,14 @@ impl Trunk {
                 continue;
             }
             for _ in 0..clusters_per_y {
-                let radius = 1.0 * f64::from(shape) * (f64::from(rng.next_f32()) + 0.328);
-                let angle = f64::from(rng.next_f32() * 2.0) * std::f64::consts::PI;
+                let radius = 1.0 * f64::from(shape) * (f64::from(site.rng.next_f32()) + 0.328);
+                let angle = f64::from(site.rng.next_f32() * 2.0) * std::f64::consts::PI;
                 let x = radius * angle.sin() + 0.5;
                 let z = radius * angle.cos() + 0.5;
                 let check_start =
                     origin + IVec3::new(x.floor() as i32, relative_y - 1, z.floor() as i32);
                 let check_end = check_start + IVec3::Y * 5;
-                if !self.make_limb(cx, rng, check_start, check_end, Limb::Probe) {
+                if !self.make_limb(cx, site, check_start, check_end, Limb::Probe) {
                     continue;
                 }
                 let dx = origin.x - check_start.x;
@@ -752,41 +752,40 @@ impl Trunk {
                     branch_height as i32
                 };
                 let check_branch_base = BlockPos::new(origin.x, branch_top, origin.z);
-                if self.make_limb(cx, rng, check_branch_base, check_start, Limb::Probe) {
-                    foliage_coords.push((
-                        FoliageAttachment::new(check_start, 0, TrunkWidth::Single),
-                        branch_top,
-                    ));
+                if self.make_limb(cx, site, check_branch_base, check_start, Limb::Probe) {
+                    branches.push(Branch {
+                        attachment: FoliageAttachment::new(check_start, 0, TrunkFootprint::Single),
+                        base: branch_top,
+                    });
                 }
             }
         }
 
         self.make_limb(
             cx,
-            rng,
+            site,
             origin,
             origin + IVec3::Y * trunk_height,
             Limb::Place,
         );
 
-        for &(attachment, branch_base) in &foliage_coords {
-            let base = BlockPos::new(origin.x, branch_base, origin.z);
-            if base != attachment.pos && trim_branches(height, branch_base - origin.y) {
-                self.make_limb(cx, rng, base, attachment.pos, Limb::Place);
+        for branch in &branches {
+            if !trim_branches(height, branch.base - origin.y) {
+                continue;
             }
+            let base = BlockPos::new(origin.x, branch.base, origin.z);
+            if base != branch.attachment.pos {
+                self.make_limb(cx, site, base, branch.attachment.pos, Limb::Place);
+            }
+            cx.attach(branch.attachment);
         }
-
-        foliage_coords
-            .into_iter()
-            .filter(|(_, branch_base)| trim_branches(height, branch_base - origin.y))
-            .map(|(attachment, _)| attachment)
-            .collect()
+        cx.restore_branches(branches);
     }
 
     fn make_limb<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         start: BlockPos,
         end: BlockPos,
         limb: Limb,
@@ -809,10 +808,10 @@ impl Trunk {
                 );
             match limb {
                 Limb::Place => {
-                    self.place_log(cx, rng, at, Some(log_axis(start, at)));
+                    self.place_log(cx, site, at, Some(log_axis(start, at)));
                 }
                 Limb::Probe => {
-                    if !self.is_free(cx, at) {
+                    if !self.is_free(cx, site, at) {
                         return false;
                     }
                 }
@@ -824,76 +823,72 @@ impl Trunk {
 
     fn place_bending<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         tree_height: i32,
         origin: BlockPos,
         min_height_for_leaves: &Bounded<1, { i32::MAX }, 1>,
         bend_length: &IntProvider,
-    ) -> Vec<FoliageAttachment> {
+    ) {
         let direction = Direction::HORIZONTAL
-            .get(rng.next_i32_bound(4) as usize)
+            .get(site.rng.next_i32_bound(4) as usize)
             .copied()
             .unwrap_or(Direction::North);
         let log_height = tree_height - 1;
         let mut at = origin;
-        cx.place_below_trunk_block(rng, at - IVec3::Y);
-        let mut points = Vec::new();
+        cx.place_below_trunk_block(site, at - IVec3::Y);
 
         for i in 0..=log_height {
-            if i + 1 >= log_height + rng.next_i32_bound(2) {
+            if i + 1 >= log_height + site.rng.next_i32_bound(2) {
                 at += direction.normal();
             }
-            if cx.is_valid_tree_pos(at) {
-                self.place_log(cx, rng, at, None);
+            if cx.is_valid_tree_pos(site, at) {
+                self.place_log(cx, site, at, None);
             }
             if i >= min_height_for_leaves.0 {
-                points.push(FoliageAttachment::new(at, 0, TrunkWidth::Single));
+                cx.attach(FoliageAttachment::new(at, 0, TrunkFootprint::Single));
             }
             at += IVec3::Y;
         }
 
-        let dir_length = bend_length.sample(rng);
+        let dir_length = bend_length.sample(site.rng);
         for _ in 0..=dir_length {
-            if cx.is_valid_tree_pos(at) {
-                self.place_log(cx, rng, at, None);
+            if cx.is_valid_tree_pos(site, at) {
+                self.place_log(cx, site, at, None);
             }
-            points.push(FoliageAttachment::new(at, 0, TrunkWidth::Single));
+            cx.attach(FoliageAttachment::new(at, 0, TrunkFootprint::Single));
             at += direction.normal();
         }
-
-        points
     }
 
     fn place_upwards_branching<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         tree_height: i32,
         origin: BlockPos,
         branches: UpwardsBranches<'_>,
-    ) -> Vec<FoliageAttachment> {
+    ) {
         let UpwardsBranches {
             steps: extra_branch_steps,
             per_log_probability: place_branch_per_log_probability,
             length: extra_branch_length,
         } = branches;
-        let mut attachments = Vec::new();
 
         for height_pos in 0..tree_height {
             let current_height = origin.y + height_pos;
             let log_pos = BlockPos::new(origin.x, current_height, origin.z);
-            if self.place_log(cx, rng, log_pos, None)
+            if self.place_log(cx, site, log_pos, None)
                 && height_pos < tree_height - 1
-                && rng.next_f32() < place_branch_per_log_probability.0 as f32
+                && site.rng.next_f32() < place_branch_per_log_probability.0 as f32
             {
                 let branch_dir = Direction::HORIZONTAL
-                    .get(rng.next_i32_bound(4) as usize)
+                    .get(site.rng.next_i32_bound(4) as usize)
                     .copied()
                     .unwrap_or(Direction::North);
-                let branch_len = extra_branch_length.sample(rng);
-                let branch_pos = 0.max(branch_len - extra_branch_length.sample(rng) - 1);
-                let branch_steps = extra_branch_steps.sample(rng);
+                let branch_len = extra_branch_length.sample(site.rng);
+                let branch_pos = 0.max(branch_len - extra_branch_length.sample(site.rng) - 1);
+                let branch_steps = extra_branch_steps.sample(site.rng);
                 let start = BranchStart {
                     log_pos,
                     current_height,
@@ -901,27 +896,24 @@ impl Trunk {
                     offset: branch_pos,
                     steps: branch_steps,
                 };
-                self.place_branch(cx, rng, tree_height, &mut attachments, start);
+                self.place_branch(cx, site, tree_height, start);
             }
 
             if height_pos == tree_height - 1 {
-                attachments.push(FoliageAttachment::new(
+                cx.attach(FoliageAttachment::new(
                     BlockPos::new(origin.x, current_height + 1, origin.z),
                     0,
-                    TrunkWidth::Single,
+                    TrunkFootprint::Single,
                 ));
             }
         }
-
-        attachments
     }
 
     fn place_branch<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         tree_height: i32,
-        attachments: &mut Vec<FoliageAttachment>,
         start: BranchStart,
     ) {
         let BranchStart {
@@ -944,10 +936,10 @@ impl Trunk {
                 log_z += delta.z;
                 height_along_branch = placement_height;
                 let at = BlockPos::new(log_x, placement_height, log_z);
-                if self.place_log(cx, rng, at, None) {
+                if self.place_log(cx, site, at, None) {
                     height_along_branch = placement_height + 1;
                 }
-                attachments.push(FoliageAttachment::new(at, 0, TrunkWidth::Single));
+                cx.attach(FoliageAttachment::new(at, 0, TrunkFootprint::Single));
             }
             index += 1;
             branch_steps -= 1;
@@ -955,23 +947,27 @@ impl Trunk {
 
         if height_along_branch - current_height > 1 {
             let foliage_pos = BlockPos::new(log_x, height_along_branch, log_z);
-            attachments.push(FoliageAttachment::new(foliage_pos, 0, TrunkWidth::Single));
-            attachments.push(FoliageAttachment::new(
+            cx.attach(FoliageAttachment::new(
+                foliage_pos,
+                0,
+                TrunkFootprint::Single,
+            ));
+            cx.attach(FoliageAttachment::new(
                 foliage_pos - IVec3::Y * 2,
                 0,
-                TrunkWidth::Single,
+                TrunkFootprint::Single,
             ));
         }
     }
 
     fn place_cherry<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         tree_height: i32,
         origin: BlockPos,
         branch: CherryBranch<'_>,
-    ) -> Vec<FoliageAttachment> {
+    ) {
         let CherryBranch {
             count: branch_count,
             start_offset_from_top: branch_start_offset_from_top,
@@ -982,16 +978,20 @@ impl Trunk {
             branch_start_offset_from_top.max_inclusive,
         );
 
-        cx.place_below_trunk_block(rng, origin - IVec3::Y);
+        cx.place_below_trunk_block(site, origin - IVec3::Y);
         let first_offset =
-            0.max(tree_height - 1 + rng.next_int_between_inclusive(start_min, start_max));
-        let mut second_offset =
-            0.max(tree_height - 1 + rng.next_int_between_inclusive(start_min, start_max - 1));
+            0.max(tree_height - 1 + site.rng.next_int_between_inclusive(start_min, start_max));
+        let mut second_offset = 0.max(
+            tree_height - 1
+                + site
+                    .rng
+                    .next_int_between_inclusive(start_min, start_max - 1),
+        );
         if second_offset >= first_offset {
             second_offset += 1;
         }
 
-        let count = branch_count.sample(rng);
+        let count = branch_count.sample(site.rng);
         let has_middle_branch = count == 3;
         let has_both_side_branches = count >= 2;
         let trunk_height = if has_middle_branch {
@@ -1003,20 +1003,19 @@ impl Trunk {
         };
 
         for y in 0..trunk_height {
-            self.place_log(cx, rng, origin + IVec3::Y * y, None);
+            self.place_log(cx, site, origin + IVec3::Y * y, None);
         }
 
-        let mut attachments = Vec::new();
         if has_middle_branch {
-            attachments.push(FoliageAttachment::new(
+            cx.attach(FoliageAttachment::new(
                 origin + IVec3::Y * trunk_height,
                 0,
-                TrunkWidth::Single,
+                TrunkFootprint::Single,
             ));
         }
 
         let tree_direction = Direction::HORIZONTAL
-            .get(rng.next_i32_bound(4) as usize)
+            .get(site.rng.next_i32_bound(4) as usize)
             .copied()
             .unwrap_or(Direction::North);
         let sideways = tree_direction.axis();
@@ -1026,7 +1025,8 @@ impl Trunk {
             offset_from_origin: first_offset,
             middle_continues_upwards: first_offset < trunk_height - 1,
         };
-        attachments.push(self.generate_branch(cx, rng, tree_height, origin, branch, first));
+        let first = self.generate_branch(cx, site, tree_height, origin, branch, first);
+        cx.attach(first);
         if has_both_side_branches {
             let second = CherrySide {
                 sideways_axis: sideways,
@@ -1034,16 +1034,15 @@ impl Trunk {
                 offset_from_origin: second_offset,
                 middle_continues_upwards: second_offset < trunk_height - 1,
             };
-            attachments.push(self.generate_branch(cx, rng, tree_height, origin, branch, second));
+            let second = self.generate_branch(cx, site, tree_height, origin, branch, second);
+            cx.attach(second);
         }
-
-        attachments
     }
 
     fn generate_branch<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         tree_height: i32,
         origin: BlockPos,
         branch: CherryBranch<'_>,
@@ -1062,16 +1061,16 @@ impl Trunk {
         } = side;
 
         let mut log_pos = origin + IVec3::Y * offset_from_origin;
-        let branch_end_offset = tree_height - 1 + branch_end_offset_from_top.sample(rng);
+        let branch_end_offset = tree_height - 1 + branch_end_offset_from_top.sample(site.rng);
         let extend = middle_continues_upwards || branch_end_offset < offset_from_origin;
-        let distance_to_trunk = branch_horizontal_length.sample(rng) + i32::from(extend);
+        let distance_to_trunk = branch_horizontal_length.sample(site.rng) + i32::from(extend);
         let branch_end_pos =
             origin + branch_direction.normal() * distance_to_trunk + IVec3::Y * branch_end_offset;
         let steps_horizontally = if extend { 2 } else { 1 };
 
         for _ in 0..steps_horizontally {
             log_pos += branch_direction.normal();
-            self.place_log(cx, rng, log_pos, Some(sideways_axis));
+            self.place_log(cx, site, log_pos, Some(sideways_axis));
         }
 
         let vertical_direction = if branch_end_pos.y > log_pos.y {
@@ -1083,10 +1082,14 @@ impl Trunk {
         loop {
             let distance = (*log_pos - *branch_end_pos).abs().element_sum();
             if distance == 0 {
-                return FoliageAttachment::new(branch_end_pos + IVec3::Y, 0, TrunkWidth::Single);
+                return FoliageAttachment::new(
+                    branch_end_pos + IVec3::Y,
+                    0,
+                    TrunkFootprint::Single,
+                );
             }
             let chance = (branch_end_pos.y - log_pos.y).abs() as f32 / distance as f32;
-            let grow_vertically = rng.next_f32() < chance;
+            let grow_vertically = site.rng.next_f32() < chance;
             log_pos += if grow_vertically {
                 vertical_direction
             } else {
@@ -1098,31 +1101,32 @@ impl Trunk {
             } else {
                 Some(sideways_axis)
             };
-            self.place_log(cx, rng, log_pos, axis);
+            self.place_log(cx, site, log_pos, axis);
         }
     }
 
     fn place_poplar<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         tree_height: i32,
         origin: BlockPos,
         trunk_height_above_branches: &IntProvider,
         branch_amount: &IntProvider,
-    ) -> Vec<FoliageAttachment> {
-        cx.place_below_trunk_block(rng, origin - IVec3::Y);
-        let trunk_height_up_to_branches = tree_height - trunk_height_above_branches.sample(rng);
+    ) {
+        cx.place_below_trunk_block(site, origin - IVec3::Y);
+        let trunk_height_up_to_branches =
+            tree_height - trunk_height_above_branches.sample(site.rng);
 
         for y in 0..tree_height {
-            self.place_log(cx, rng, origin + IVec3::Y * y, None);
-            let directions = shuffled_branch_directions(rng);
+            self.place_log(cx, site, origin + IVec3::Y * y, None);
+            let directions = shuffled_branch_directions(site.rng);
             if trunk_height_up_to_branches - 1 == y {
-                let branches = branch_amount.sample(rng);
-                for &branch_direction in directions.iter().take(branches.max(0) as usize) {
+                let branches = branch_amount.sample(site.rng);
+                for branch_direction in directions.take(branches.max(0) as usize) {
                     self.place_log(
                         cx,
-                        rng,
+                        site,
                         origin + IVec3::Y * y + branch_direction.normal(),
                         Some(branch_direction.axis()),
                     );
@@ -1130,19 +1134,18 @@ impl Trunk {
             }
         }
 
-        vec![FoliageAttachment::new(
+        cx.attach(FoliageAttachment::new(
             origin + IVec3::Y * trunk_height_up_to_branches,
             0,
-            TrunkWidth::Single,
-        )]
+            TrunkFootprint::Single,
+        ));
     }
 }
 
-fn shuffled_branch_directions(rng: &mut WorldgenRandom) -> Vec<Direction> {
+fn shuffled_branch_directions(rng: &mut WorldgenRandom) -> impl Iterator<Item = Direction> + use<> {
     all_shuffled(rng)
         .into_iter()
         .filter(|direction| !direction.is_vertical())
-        .collect()
 }
 
 fn trim_branches(height: i32, local_y: i32) -> bool {
@@ -1186,11 +1189,12 @@ pub(crate) mod harness {
     use mcrs_minecraft_chunk::VoxelId;
     use mcrs_minecraft_random::Random;
     use mcrs_minecraft_random::worldgen::WorldgenRandom;
-    use mcrs_minecraft_worldgen_feature::placer::StateMask;
+    use mcrs_minecraft_worldgen_feature::placer::{DeniedAccesses, Site, StateMask};
 
-    use super::{TreeContext, TreeStates};
+    use super::{TreeBuffers, TreeContext, TreeStates};
     use crate::provider::StateProvider;
-    use mcrs_minecraft_worldgen_fixtures::FakeVolume;
+    use mcrs_minecraft_worldgen_feature::placer::BoxRegion;
+    use mcrs_voxel::BlockPos;
 
     pub const AIR: VoxelId = VoxelId(0);
     pub const LOG: VoxelId = VoxelId(1);
@@ -1230,14 +1234,15 @@ pub(crate) mod harness {
         pub rng_after: [i64; 2],
     }
 
-    fn digest(writes: &[((i32, i32, i32), VoxelId)]) -> u64 {
+    fn digest(writes: &[(BlockPos, VoxelId)]) -> u64 {
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
-        for ((x, y, z), state) in writes {
-            for byte in x
+        for (pos, state) in writes {
+            for byte in pos
+                .x
                 .to_le_bytes()
                 .iter()
-                .chain(&y.to_le_bytes())
-                .chain(&z.to_le_bytes())
+                .chain(&pos.y.to_le_bytes())
+                .chain(&pos.z.to_le_bytes())
                 .chain(&state.0.to_le_bytes())
             {
                 hash ^= u64::from(*byte);
@@ -1249,19 +1254,27 @@ pub(crate) mod harness {
 
     pub fn run<F>(seed: u64, body: F) -> Pin
     where
-        F: FnOnce(&mut TreeContext<'_, FakeVolume>, &mut WorldgenRandom),
+        F: FnOnce(&mut TreeContext<'_>, &mut Site<'_, BoxRegion>),
     {
         let states = states();
         let trunk = StateProvider::Simple(LOG);
         let foliage = StateProvider::Simple(LEAF);
         let below = StateProvider::Simple(DIRT);
-        let mut volume = FakeVolume::default();
+        let mut volume = BoxRegion::arena();
         let mut rng = WorldgenRandom::new(seed);
         let writes = {
             let world = volume.world.clone();
-            let mut cx = TreeContext::new(&world, &mut volume, &states, &trunk, &foliage, &below);
-            body(&mut cx, &mut rng);
-            std::mem::take(&mut cx.volume.writes)
+            let mut denied = DeniedAccesses::default();
+            let mut site = Site {
+                volume: &mut volume,
+                states: &world,
+                denied: &mut denied,
+                rng: &mut rng,
+            };
+            let mut buffers = TreeBuffers::default();
+            let mut cx = TreeContext::new(&states, &trunk, &foliage, &below, &mut buffers);
+            body(&mut cx, &mut site);
+            site.volume.writes.clone()
         };
         Pin {
             writes: writes.len(),
@@ -1276,6 +1289,7 @@ mod tests {
     use super::harness::*;
     use super::*;
     use mcrs_minecraft_random::worldgen::WorldgenRandom;
+    use mcrs_minecraft_worldgen_feature::placer::DeniedAccesses;
 
     fn placer(kind: &str, rest: &str) -> Trunk {
         placer_through(kind, rest, mask(&[]))
@@ -1356,9 +1370,9 @@ mod tests {
     }
 
     fn pin_of(placer: &Trunk) -> Pin {
-        run(42, |cx, rng| {
-            let tree_height = placer.tree_height(rng);
-            placer.place_trunk(cx, rng, tree_height, BlockPos::new(8, 64, 8));
+        run(42, |cx, site| {
+            let tree_height = placer.tree_height(site.rng);
+            placer.place_trunk(cx, site, tree_height, BlockPos::new(8, 64, 8));
         })
     }
 
@@ -1366,16 +1380,17 @@ mod tests {
     fn a_wide_straight_trunk_fills_a_square_hung_from_its_north_west_corner() {
         let origin = BlockPos::new(8, 64, 8);
         for (width, corner, trunk_width) in [
-            (2, origin, TrunkWidth::Double),
-            (3, origin - IVec3::new(1, 0, 1), TrunkWidth::Single),
+            (2, origin, TrunkFootprint::Double),
+            (3, origin - IVec3::new(1, 0, 1), TrunkFootprint::Single),
         ] {
             let trunk = placer(
                 "straight",
                 &format!(r#"{},"trunk_width":{width}"#, base(4, 0, 0)),
             );
             let mut attachments = Vec::new();
-            let pin = run(42, |cx, rng| {
-                attachments = trunk.place_trunk(cx, rng, 4, origin);
+            let pin = run(42, |cx, site| {
+                trunk.place_trunk(cx, site, 4, origin);
+                attachments.clone_from(&cx.buffers.attachments);
             });
             assert_eq!(pin.writes, (width * width * 4) as usize, "width {width}");
             assert_eq!(
@@ -1432,7 +1447,7 @@ mod tests {
     fn poplar_branch_directions_burn_the_vertical_draws() {
         let mut rng = WorldgenRandom::new(3);
         let directions = shuffled_branch_directions(&mut rng);
-        assert_eq!(directions.len(), 4);
+        assert_eq!(directions.count(), 4);
 
         let mut replay = WorldgenRandom::new(3);
         assert_eq!(all_shuffled(&mut replay).len(), 6);
@@ -1443,9 +1458,19 @@ mod tests {
     fn upwards_branching_grows_through_its_own_set() {
         let states = states();
         let trunk = StateProvider::Simple(LOG);
-        let mut volume = mcrs_minecraft_worldgen_fixtures::FakeVolume::with([((0, 0, 0), DIRT)]);
+        let mut volume =
+            mcrs_minecraft_worldgen_feature::placer::BoxRegion::arena_with([((0, 0, 0), DIRT)]);
         let world = volume.world.clone();
-        let mut cx = TreeContext::new(&world, &mut volume, &states, &trunk, &trunk, &trunk);
+        let mut denied = DeniedAccesses::default();
+        let mut rng = WorldgenRandom::new(0);
+        let mut site = Site {
+            volume: &mut volume,
+            states: &world,
+            denied: &mut denied,
+            rng: &mut rng,
+        };
+        let mut buffers = TreeBuffers::default();
+        let mut cx = TreeContext::new(&states, &trunk, &trunk, &trunk, &mut buffers);
 
         let branching = format!(
             r#"{},"extra_branch_steps":1,"place_branch_per_log_probability":0.5,"extra_branch_length":1,"can_grow_through":[]"#,
@@ -1455,10 +1480,10 @@ mod tests {
         let plain = placer("upwards_branching", &branching);
         let at = BlockPos::new(0, 0, 0);
 
-        assert!(widened.valid_tree_pos(&mut cx, at));
-        assert!(!plain.valid_tree_pos(&mut cx, at));
-        assert!(!cx.is_free(at));
-        assert!(widened.is_free(&mut cx, at));
+        assert!(widened.valid_tree_pos(&mut cx, &mut site, at));
+        assert!(!plain.valid_tree_pos(&mut cx, &mut site, at));
+        assert!(!cx.is_free(&mut site, at));
+        assert!(widened.is_free(&mut cx, &mut site, at));
     }
 
     const TRUNK_PINS: &[(&str, usize, u64, i64, i64)] = &[

@@ -11,7 +11,9 @@ use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
 use mcrs_minecraft_resource_id::Id;
 use mcrs_minecraft_value_provider::{IntProvider, pick_weighted_by};
-use mcrs_minecraft_worldgen_feature::placer::{BlockLayout, Predicate, WorldGenVolume, with_digit};
+use mcrs_minecraft_worldgen_feature::placer::{
+    BlockLayout, Predicate, Site, WorldGenVolume, with_digit,
+};
 use mcrs_voxel::BlockPos;
 
 pub type SharedNoise = Arc<NoiseStack<Octave>>;
@@ -190,55 +192,48 @@ pub fn int_property_table(layouts: &[BlockLayout], name: &str) -> HashMap<Id<Blo
 }
 
 impl StateProvider {
-    pub fn state<W: WorldGenVolume>(
-        &self,
-        volume: &mut W,
-        rng: &mut WorldgenRandom,
-        pos: BlockPos,
-    ) -> VoxelId {
-        self.optional_state(volume, rng, pos)
-            .unwrap_or_else(|| volume.get(pos))
+    pub fn state<W: WorldGenVolume>(&self, site: &mut Site<'_, W>, pos: BlockPos) -> VoxelId {
+        self.optional_state(site, pos)
+            .unwrap_or_else(|| site.get(pos))
     }
 
     pub fn optional_state<W: WorldGenVolume>(
         &self,
-        volume: &mut W,
-        rng: &mut WorldgenRandom,
+        site: &mut Site<'_, W>,
         pos: BlockPos,
     ) -> Option<VoxelId> {
         match self {
             StateProvider::Simple(state) => Some(*state),
             StateProvider::Weighted(entries) => {
-                pick_weighted_by(entries, |(_, weight)| *weight, rng).map(|(state, _)| *state)
+                pick_weighted_by(entries, |(_, weight)| *weight, site.rng).map(|(state, _)| *state)
             }
             StateProvider::RuleBased { fallback, rules } => {
-                rule_based_state(fallback.as_deref(), rules, volume, rng, pos)
+                rule_based_state(fallback.as_deref(), rules, site, pos)
             }
             StateProvider::RandomizedInt {
                 source,
                 property,
                 values,
             } => {
-                let state = source.state(volume, rng, pos);
-                let Some(property) = volume
-                    .world()
+                let state = source.state(site, pos);
+                let Some(property) = site
+                    .states
                     .block_of(state)
                     .and_then(|block| property.get(&block))
                 else {
                     return Some(state);
                 };
-                Some(property.set(state, values.sample(rng)))
+                Some(property.set(state, values.sample(site.rng)))
             }
             StateProvider::Rotated {
                 source,
                 direction,
                 rotations,
             } => {
-                let direction = direction.unwrap_or_else(|| random_direction(rng));
-                let state = source.state(volume, rng, pos);
+                let direction = direction.unwrap_or_else(|| random_direction(site.rng));
+                let state = source.state(site, pos);
                 Some(
-                    volume
-                        .world()
+                    site.states
                         .block_of(state)
                         .and_then(|block| rotations.get(&block))
                         .map_or(state, |rotations| rotations.rotate(state, direction)),
@@ -248,12 +243,12 @@ impl StateProvider {
                 if states.is_empty() {
                     return None;
                 }
-                pick_state(states, rng)
+                pick_state(states, site.rng)
             }
             StateProvider::CopyProperties(source) => {
-                let state = source.state(volume, rng, pos);
-                let current = volume.get(pos);
-                Some(volume.world().with_properties_of(state, current))
+                let state = source.state(site, pos);
+                let current = site.get(pos);
+                Some(site.states.with_properties_of(state, current))
             }
             StateProvider::Noise {
                 noise,
@@ -271,10 +266,10 @@ impl StateProvider {
             } => {
                 let local = noise_value(noise, pos, f64::from(*scale));
                 if f64::from(local) < f64::from(*threshold) {
-                    return pick_state(low_states, rng);
+                    return pick_state(low_states, site.rng);
                 }
-                if rng.next_f32() < *high_chance {
-                    return pick_state(high_states, rng);
+                if site.rng.next_f32() < *high_chance {
+                    return pick_state(high_states, site.rng);
                 }
                 Some(*default_state)
             }
@@ -308,18 +303,17 @@ impl StateProvider {
 fn rule_based_state<W: WorldGenVolume>(
     fallback: Option<&StateProvider>,
     rules: &[(Predicate, StateProvider)],
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     pos: BlockPos,
 ) -> Option<VoxelId> {
     for (predicate, then) in rules {
-        if predicate.test(volume, pos)
-            && let Some(state) = then.optional_state(volume, rng, pos)
+        if predicate.test(site, pos)
+            && let Some(state) = then.optional_state(site, pos)
         {
             return Some(state);
         }
     }
-    fallback.and_then(|provider| provider.optional_state(volume, rng, pos))
+    fallback.and_then(|provider| provider.optional_state(site, pos))
 }
 
 fn pick_state(states: &[VoxelId], rng: &mut WorldgenRandom) -> Option<VoxelId> {
@@ -363,10 +357,11 @@ mod tests {
     use mcrs_minecraft_random::legacy::LegacyRandom;
     use mcrs_minecraft_random::worldgen::WorldgenRandom;
     use mcrs_minecraft_value_provider::{DispatchedIntProvider, IntProvider};
-    use mcrs_minecraft_worldgen_feature::placer::PropertyLayout;
+    use mcrs_minecraft_worldgen_feature::placer::{DeniedAccesses, PropertyLayout};
 
     use super::*;
-    use mcrs_minecraft_worldgen_fixtures::{AIR, FakeVolume};
+    use mcrs_minecraft_worldgen_feature::placer::BoxRegion;
+    use mcrs_minecraft_worldgen_fixtures::AIR;
 
     const A: VoxelId = VoxelId(11);
     const B: VoxelId = VoxelId(22);
@@ -379,11 +374,19 @@ mod tests {
 
     fn assert_draws(
         provider: &StateProvider,
-        volume: &mut FakeVolume,
+        volume: &mut BoxRegion,
         expected: impl Fn(&mut WorldgenRandom),
     ) -> VoxelId {
         let mut actual = rng();
-        let state = provider.state(volume, &mut actual, ORIGIN);
+        let world = volume.world.clone();
+        let mut denied = DeniedAccesses::default();
+        let mut site = Site {
+            volume,
+            states: &world,
+            denied: &mut denied,
+            rng: &mut actual,
+        };
+        let state = provider.state(&mut site, ORIGIN);
         let mut replay = rng();
         expected(&mut replay);
         assert_eq!(actual, replay, "draw sequence");
@@ -392,7 +395,7 @@ mod tests {
 
     #[test]
     fn weighted_draws_one_int_and_walks_the_cumulative_weights() {
-        let mut volume = FakeVolume::default();
+        let mut volume = BoxRegion::arena();
         let provider = StateProvider::Weighted(vec![(A, 1), (B, 0), (C, 3)]);
         let state = assert_draws(&provider, &mut volume, |replay| {
             replay.next_i32_bound(4);
@@ -404,7 +407,7 @@ mod tests {
 
     #[test]
     fn rule_based_draws_only_inside_the_branch_it_takes() {
-        let mut volume = FakeVolume::with([((4, 70, -9), B)]);
+        let mut volume = BoxRegion::arena_with([((4, 70, -9), B)]);
         let provider = StateProvider::RuleBased {
             fallback: Some(Box::new(StateProvider::Weighted(vec![(C, 5)]))),
             rules: vec![
@@ -429,7 +432,7 @@ mod tests {
 
     #[test]
     fn rule_based_falls_back_when_no_rule_matches() {
-        let mut volume = FakeVolume::with([((4, 70, -9), C)]);
+        let mut volume = BoxRegion::arena_with([((4, 70, -9), C)]);
         let provider = StateProvider::RuleBased {
             fallback: Some(Box::new(StateProvider::Weighted(vec![(B, 5)]))),
             rules: vec![(
@@ -448,7 +451,7 @@ mod tests {
 
     #[test]
     fn rule_based_without_a_fallback_keeps_the_block_that_is_there() {
-        let mut volume = FakeVolume::with([((4, 70, -9), C)]);
+        let mut volume = BoxRegion::arena_with([((4, 70, -9), C)]);
         let provider = StateProvider::RuleBased {
             fallback: None,
             rules: Vec::new(),
@@ -456,10 +459,10 @@ mod tests {
         assert_eq!(assert_draws(&provider, &mut volume, |_| {}), C);
     }
 
-    fn laid_out() -> FakeVolume {
+    fn laid_out() -> BoxRegion {
         let text =
             |values: &[&str]| -> Arc<[Arc<str>]> { values.iter().map(|v| Arc::from(*v)).collect() };
-        let mut volume = FakeVolume::default();
+        let mut volume = BoxRegion::arena();
         volume.world.block_of_state = (0..64).map(|_| Block::Air.id()).collect();
         volume.world.layouts = Arc::new([BlockLayout {
             base: 0,
@@ -539,7 +542,7 @@ mod tests {
 
     #[test]
     fn random_block_draws_one_int_and_declines_when_empty() {
-        let mut volume = FakeVolume::with([((4, 70, -9), C)]);
+        let mut volume = BoxRegion::arena_with([((4, 70, -9), C)]);
         let provider = StateProvider::RandomBlock(vec![A, B]);
         let state = assert_draws(&provider, &mut volume, |replay| {
             replay.next_i32_bound(2);
@@ -553,7 +556,7 @@ mod tests {
     #[test]
     fn copy_properties_reads_the_block_that_is_there() {
         let mut volume = laid_out();
-        volume.set(ORIGIN, B);
+        volume.seed(BlockPos::new(ORIGIN.x, ORIGIN.y, ORIGIN.z), B);
         let provider = StateProvider::CopyProperties(Box::new(StateProvider::Simple(A)));
         assert_eq!(
             assert_draws(&provider, &mut volume, |_| {}),
@@ -572,7 +575,7 @@ mod tests {
 
     #[test]
     fn the_noise_providers_draw_nothing() {
-        let mut volume = FakeVolume::default();
+        let mut volume = BoxRegion::arena();
         let states = vec![A, B, C];
         let provider = StateProvider::Noise {
             noise: noise(0, 2345),
@@ -597,7 +600,7 @@ mod tests {
 
     #[test]
     fn noise_threshold_spends_one_draw_below_and_two_above() {
-        let mut volume = FakeVolume::default();
+        let mut volume = BoxRegion::arena();
         let below = StateProvider::NoiseThreshold {
             noise: noise(0, 2345),
             scale: 1.0,

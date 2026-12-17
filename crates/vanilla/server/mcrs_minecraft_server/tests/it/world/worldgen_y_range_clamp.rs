@@ -1,8 +1,10 @@
 use mcrs_minecraft_engine_section::non_air_block_count;
 use mcrs_minecraft_resource::ResourceLocationBuf;
+use mcrs_minecraft_volume::ColumnLayout;
 use mcrs_minecraft_worldgen_density_router::RouterBuild;
-use mcrs_minecraft_worldgen_terrain::ColumnBiomes;
-use mcrs_minecraft_worldgen_terrain::ColumnCaches;
+use mcrs_minecraft_worldgen_seed_map::ColumnBiomes;
+use mcrs_minecraft_worldgen_staging::ColumnBlocks;
+use mcrs_minecraft_worldgen_terrain::FillWorker;
 
 use mcrs_minecraft_worldgen_builtin as builtin;
 use mcrs_minecraft_worldgen_density_function::DensityFunctionHolder;
@@ -47,19 +49,29 @@ fn beta_sections_outside_noise_range_are_air() {
     assert_eq!(terrain.router.noise.min_y, 0);
     assert_eq!(terrain.router.noise.height.get(), 128);
 
-    let y_sections: Vec<i32> = (-4..=19).collect();
+    let layout = ColumnLayout::new(-4, 24).expect("a column extent");
 
     let results = generate_column(
         0,
         0,
-        &y_sections,
+        layout,
         &terrain,
-        &ColumnBiomes::None,
-        &mut ColumnCaches::default(),
-    );
-    assert_eq!(results.len(), y_sections.len());
+        &ColumnBiomes::Fixed(
+            mcrs_minecraft_registry_fixtures::biome_id(
+                mcrs_minecraft_registry_fixtures::test_registries(),
+                "minecraft:plains",
+            )
+            .unwrap()
+            .narrow()
+            .unwrap(),
+        ),
+        &mut ColumnBlocks::new(layout),
+        &mut FillWorker::default(),
+    )
+    .expect("the column samples its biomes");
+    assert_eq!(results.len(), layout.sections().get() as usize);
 
-    for (&sy, result) in y_sections.iter().zip(results.iter()) {
+    for (sy, result) in layout.section_ys().zip(results.iter()) {
         let section_min_y = sy * 16;
         let section_max_y = section_min_y + 16;
         let inside_range = section_min_y < 128 && section_max_y > 0;

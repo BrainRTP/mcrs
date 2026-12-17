@@ -1,200 +1,102 @@
-use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::Arc;
 
-use mcrs_minecraft_biome::biome_climate::BiomeClimate;
-use mcrs_minecraft_biome::source::BiomeSource;
-use mcrs_minecraft_block::definition::{BlockDefinitions, Blocks};
+use mcrs_minecraft_block::definition::BlockDefinitions;
 use mcrs_minecraft_block_entity::GeneratedBlockEntity;
 use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_heightmap::{ColumnHeightmapSet, HeightmapPredicates};
-use mcrs_minecraft_registries::Registries;
-use mcrs_minecraft_resource::ResourceLocationBuf;
 use mcrs_minecraft_scheduled_tick::{PendingTick, ScheduleTicks};
 use mcrs_minecraft_value_provider::HeightContext;
 use mcrs_minecraft_volume::{
-    Access, BiomeVolume, BlockEntityVolume, BlockEntityVolumeMut, ColumnLayout, Denied,
-    HeightVolume, Unavailable, Volume, VoxelStore, VoxelStoreMut,
+    Access, BlockEntityVolume, BlockEntityVolumeMut, ColumnLayout, Denied, HeightVolume,
+    Unavailable, Volume, VoxelStore, VoxelStoreMut,
 };
+use mcrs_minecraft_worldgen_density_router::NoiseRouter;
 use mcrs_minecraft_worldgen_feature::placer::{
-    AccessKind, DeniedAccesses, GenerationKinds, Reach, WorldGenVolume, WorldStates,
+    FeatureBuffers, GenerationKinds, SurviveRules, WorldGenVolume, WorldStates,
     scan_height_at_least, set_held,
 };
-use mcrs_minecraft_worldgen_feature::template::Template;
-use mcrs_minecraft_worldgen_structure::frozen::DimensionStructureTables;
-use mcrs_minecraft_worldgen_structure::piece::Start;
+use mcrs_minecraft_worldgen_seed_map::{BiomeBuffers, ColumnBiomes};
 use mcrs_minecraft_worldgen_template_place::GeneratedEntity;
 use mcrs_voxel::{BlockPos, BlockStateId, BoundingBox, ColumnPos, LocalPos, SectionPos};
 use tracing::info_span;
 
+use crate::ring_cubes::RingCubes;
 use crate::staging::region_slot;
 use crate::stored_biomes::column_cell;
 use crate::{
-    ColumnBlocks, ColumnDelta, FilledSnapshot, RegionSnapshots, RingCubes, cell_index, rank,
-    region_column,
+    ColumnBlocks, ColumnDelta, FilledSnapshot, RegionSnapshots, cell_index, rank, region_column,
 };
 
-pub trait Decoration: Clone + Send + Sync + 'static {
-    type Tables: Send + Sync;
-    type Scratch: Default + Send + Sync;
-    type Error: core::error::Error;
-
-    fn tables(
-        registries: &Registries,
-        blocks: &Blocks,
-        templates: BTreeMap<ResourceLocationBuf, Template>,
-    ) -> Result<Self::Tables, Self::Error>;
-
-    fn plan(
-        tables: &Self::Tables,
-        registries: &Registries,
-        blocks: &Blocks,
-        seed: u64,
-        dimension: &ResourceLocationBuf,
-        source: &BiomeSource,
-    ) -> Result<Self, Self::Error>;
-
-    fn rung_count(&self) -> usize {
-        0
-    }
-
-    fn structure_steps(&self, _rung: usize) -> Option<Range<usize>> {
-        None
-    }
-
-    fn structure_tables(&self) -> Option<&DimensionStructureTables> {
-        None
-    }
-
-    fn world_states(&self) -> Option<&WorldStates> {
-        None
-    }
-
-    fn climate(&self) -> Option<&[BiomeClimate]> {
-        None
-    }
-
-    fn would_survive(
-        &self,
-        _state: VoxelId,
-        _at: BlockPos,
-        _get: impl FnMut(BlockPos) -> VoxelId,
-    ) -> bool {
-        true
-    }
-
-    fn run(
-        &self,
-        _region: &mut ColumnRegion<'_, Self>,
-        _rung: usize,
-        _starts: &[(ColumnPos, Start)],
-        _scratch: &mut Self::Scratch,
-    ) {
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoDecoration;
-
-impl Decoration for NoDecoration {
-    type Tables = ();
-    type Scratch = ();
-    type Error = core::convert::Infallible;
-
-    fn tables(
-        _registries: &Registries,
-        _blocks: &Blocks,
-        _templates: BTreeMap<ResourceLocationBuf, Template>,
-    ) -> Result<(), core::convert::Infallible> {
-        Ok(())
-    }
-
-    fn plan(
-        _tables: &(),
-        _registries: &Registries,
-        _blocks: &Blocks,
-        _seed: u64,
-        _dimension: &ResourceLocationBuf,
-        _source: &BiomeSource,
-    ) -> Result<Self, core::convert::Infallible> {
-        Ok(NoDecoration)
-    }
-}
-
-#[derive(Clone)]
-pub struct RegionInputs {
-    pub blocks: Arc<BlockDefinitions>,
-    pub y_sections: Arc<[i32]>,
-    pub predicates: HeightmapPredicates,
+#[derive(Clone, Copy)]
+pub struct RegionInputs<'a> {
+    pub blocks: &'a BlockDefinitions,
+    pub layout: ColumnLayout,
+    pub predicates: &'a HeightmapPredicates,
     pub height: HeightContext,
+    pub biomes: &'a ColumnBiomes,
+    pub router: &'a NoiseRouter,
+    pub zoom_seed: i64,
 }
 
-pub struct RegionScratch<S> {
-    column: ColumnBlocks,
+#[derive(Default)]
+pub struct RegionWrites {
     cubes: RingCubes,
-    decoration: S,
+    own: Vec<(u32, VoxelId)>,
+    block_entities: Vec<GeneratedBlockEntity>,
+    entities: Vec<GeneratedEntity>,
+    ticks: Vec<PendingTick<GenerationKinds>>,
 }
 
-impl<S: Default> Default for RegionScratch<S> {
-    fn default() -> Self {
-        RegionScratch {
-            column: ColumnBlocks::new(&[]),
-            cubes: RingCubes::default(),
-            decoration: S::default(),
-        }
-    }
+#[derive(Default)]
+pub struct PlaceBuffers {
+    writes: RegionWrites,
+    feature: FeatureBuffers,
+    biome: BiomeBuffers,
 }
 
-pub struct ColumnRegion<'a, D: Decoration> {
+pub struct ColumnRegion<'a> {
     center: ColumnPos,
     layout: ColumnLayout,
     snapshots: &'a RegionSnapshots,
     blocks: &'a mut ColumnBlocks,
-    inputs: &'a RegionInputs,
-    world: &'a WorldStates,
-    decoration: &'a D,
+    inputs: &'a RegionInputs<'a>,
+    survive: &'a SurviveRules,
+    states: &'a WorldStates,
     state_count: usize,
-    maps: Option<ColumnHeightmapSet>,
-    own: Vec<(u32, VoxelId)>,
-    cubes: &'a mut RingCubes,
-    block_entities: Vec<GeneratedBlockEntity>,
-    entities: Vec<GeneratedEntity>,
-    ticks: Vec<PendingTick<GenerationKinds>>,
-    denied_accesses: DeniedAccesses,
+    maps: ColumnHeightmapSet,
+    writes: &'a mut RegionWrites,
+    biome: &'a mut BiomeBuffers,
 }
 
-impl<'a, D: Decoration> ColumnRegion<'a, D> {
+impl<'a> ColumnRegion<'a> {
     pub fn new(
         snapshots: &'a RegionSnapshots,
         blocks: &'a mut ColumnBlocks,
-        inputs: &'a RegionInputs,
-        world: &'a WorldStates,
-        decoration: &'a D,
-        cubes: &'a mut RingCubes,
+        inputs: &'a RegionInputs<'a>,
+        survive: &'a SurviveRules,
+        states: &'a WorldStates,
+        writes: &'a mut RegionWrites,
+        biome: &'a mut BiomeBuffers,
     ) -> Self {
-        let y_sections = &snapshots[4].y_sections;
-        let layout = ColumnLayout {
-            min_section_y: y_sections.first().copied().unwrap_or(0),
-            sections: y_sections.len() as u32,
-        };
-        cubes.begin(y_sections.len());
+        let layout = snapshots[4].layout;
+        writes.cubes.begin(layout.sections().get() as usize);
+        writes.own.clear();
+        writes.block_entities.clear();
+        writes.entities.clear();
+        writes.ticks.clear();
         Self {
             center: snapshots[4].col,
             layout,
             snapshots,
             blocks,
             inputs,
-            world,
-            decoration,
+            survive,
+            states,
             state_count: inputs.blocks.state_count(),
             maps: snapshots[4].maps.clone(),
-            own: Vec::new(),
-            cubes,
-            block_entities: Vec::new(),
-            entities: Vec::new(),
-            ticks: Vec::new(),
-            denied_accesses: DeniedAccesses::default(),
+            writes,
+            biome,
         }
     }
 
@@ -206,12 +108,12 @@ impl<'a, D: Decoration> ColumnRegion<'a, D> {
         self.snapshots
     }
 
-    pub fn inputs(&self) -> &RegionInputs {
+    pub fn inputs(&self) -> &RegionInputs<'a> {
         self.inputs
     }
 
     pub fn spawn_entities(&mut self, entities: impl IntoIterator<Item = GeneratedEntity>) {
-        self.entities.extend(entities);
+        self.writes.entities.extend(entities);
     }
 
     #[inline]
@@ -228,50 +130,49 @@ impl<'a, D: Decoration> ColumnRegion<'a, D> {
     fn map_height(&self, kind: HeightmapName, x: i32, z: i32) -> Option<i32> {
         let (slot, lx, lz) = self.locate(BlockPos::new(x, 0, z))?;
         let snapshot = self.snapshots.get(slot)?;
-        let maps = || {
-            if slot == 4 {
-                self.maps.as_ref()
-            } else {
-                snapshot.maps.as_ref()
-            }
+        let maps = if slot == 4 {
+            &self.maps
+        } else {
+            &snapshot.maps
         };
         let heights = match kind {
-            HeightmapName::WorldSurfaceWg => &snapshot.terrain.as_ref()?.surface,
-            HeightmapName::OceanFloorWg => &snapshot.terrain.as_ref()?.solid,
-            HeightmapName::WorldSurface => &maps()?.surface.0,
-            HeightmapName::OceanFloor => &maps()?.solid.0,
-            HeightmapName::MotionBlocking => &maps()?.motion.0,
-            HeightmapName::MotionBlockingNoLeaves => &maps()?.no_leaves.0,
+            HeightmapName::WorldSurfaceWg => &snapshot.terrain.surface,
+            HeightmapName::OceanFloorWg => &snapshot.terrain.solid,
+            HeightmapName::WorldSurface => &maps.surface.0,
+            HeightmapName::OceanFloor => &maps.solid.0,
+            HeightmapName::MotionBlocking => &maps.motion.0,
+            HeightmapName::MotionBlockingNoLeaves => &maps.no_leaves.0,
         };
         Some(heights.get(lx, lz))
     }
 
-    fn stored_biome(&self, p: BlockPos) -> Result<u16, Unavailable> {
-        let slot = region_slot(self.center, ColumnPos::new(p.x >> 4, p.z >> 4))
-            .ok_or(Unavailable::Outside)?;
-        let snapshot = self.snapshots.get(slot).ok_or(Unavailable::Outside)?;
-        let &first = snapshot.y_sections.first().ok_or(Unavailable::Unloaded)?;
-        let (section, y) = column_cell(first, snapshot.y_sections.len(), p.y);
-        let (_, biomes) = snapshot
-            .sections
-            .get(section)
-            .and_then(Option::as_ref)
-            .ok_or(Unavailable::Unloaded)?;
-        let biome = biomes
-            .0
-            .get((p.x & 15) as usize, y, (p.z & 15) as usize)
-            .ok_or(Unavailable::Outside)?;
-        Ok(u16::from(biome))
+    fn stored_biome(&self, p: BlockPos) -> Option<u8> {
+        let slot = region_slot(self.center, ColumnPos::new(p.x >> 4, p.z >> 4))?;
+        let snapshot = self.snapshots.get(slot)?;
+        let layout = snapshot.layout;
+        let (section, y) = column_cell(
+            layout.min_section_y(),
+            layout.sections().get() as usize,
+            p.y,
+        );
+        let (_, biomes) = snapshot.sections.get(section)?.as_ref()?;
+        biomes.0.get((p.x & 15) as usize, y, (p.z & 15) as usize)
     }
 
     pub fn finish(self) -> Vec<(ColumnPos, ColumnDelta)> {
         let source_rank = rank(self.center);
-        let cubes = self.cubes;
+        let RegionWrites {
+            cubes,
+            own,
+            block_entities: held_block_entities,
+            entities: held_entities,
+            ticks: held_ticks,
+        } = self.writes;
         let mut writes: [Vec<(u32, VoxelId)>; 9] =
             std::array::from_fn(|slot| cubes.drain_writes(slot));
-        writes[4] = self.own;
+        writes[4] = own.clone();
         let mut block_entities: [Vec<GeneratedBlockEntity>; 9] = Default::default();
-        for entity in self.block_entities {
+        for entity in held_block_entities.drain(..) {
             let at = entity.position();
             let col = ColumnPos::new(at.x >> 4, at.z >> 4);
             match region_slot(self.center, col).and_then(|slot| block_entities.get_mut(slot)) {
@@ -284,7 +185,7 @@ impl<'a, D: Decoration> ColumnRegion<'a, D> {
             }
         }
         let mut entities: [Vec<GeneratedEntity>; 9] = Default::default();
-        for entity in self.entities {
+        for entity in held_entities.drain(..) {
             match region_slot(self.center, entity.column()).and_then(|slot| entities.get_mut(slot))
             {
                 Some(held) => held.push(entity),
@@ -296,7 +197,7 @@ impl<'a, D: Decoration> ColumnRegion<'a, D> {
             }
         }
         let mut ticks: [Vec<PendingTick<GenerationKinds>>; 9] = Default::default();
-        for tick in self.ticks {
+        for tick in held_ticks.drain(..) {
             let at = tick.pos();
             let col = ColumnPos::new(at.x >> 4, at.z >> 4);
             if let Some(held) = region_slot(self.center, col).and_then(|slot| ticks.get_mut(slot)) {
@@ -329,7 +230,7 @@ impl<'a, D: Decoration> ColumnRegion<'a, D> {
     }
 }
 
-impl<D: Decoration> Volume for ColumnRegion<'_, D> {
+impl Volume for ColumnRegion<'_> {
     fn bounds(&self) -> BoundingBox {
         BoundingBox {
             min: BlockPos::new(
@@ -339,7 +240,7 @@ impl<D: Decoration> Volume for ColumnRegion<'_, D> {
             ),
             max: BlockPos::new(
                 (self.center.x + 2) * 16 - 1,
-                self.layout.min_y() + self.layout.height() as i32 - 1,
+                self.layout.min_y() + self.layout.height().get() as i32 - 1,
                 (self.center.z + 2) * 16 - 1,
             ),
         }
@@ -347,18 +248,10 @@ impl<D: Decoration> Volume for ColumnRegion<'_, D> {
 
     fn access(&self, section: SectionPos) -> Access {
         let column = ColumnPos::new(section.x, section.z);
-        let Some(slot) = region_slot(self.center, column) else {
-            return Access::Outside;
-        };
-        if !self.layout.contains_section_y(section.y) {
-            return Access::Outside;
-        }
-        let Some(snapshot) = self.snapshots.get(slot) else {
-            return Access::Outside;
-        };
-        match snapshot.slot(section.y * 16) {
-            Some(_) => Access::Write,
-            None => Access::Unloaded,
+        if region_slot(self.center, column).is_some() && self.layout.contains_section_y(section.y) {
+            Access::Write
+        } else {
+            Access::Outside
         }
     }
 
@@ -375,13 +268,13 @@ fn filled_voxel(snapshot: &FilledSnapshot, section: usize, local: LocalPos) -> V
         .map_or(VoxelId::default(), |(blocks, _)| blocks.0.get_local(local))
 }
 
-impl<D: Decoration> ColumnRegion<'_, D> {
+impl ColumnRegion<'_> {
     fn state(&self, voxel: VoxelId) -> BlockStateId {
         BlockStateId::checked(voxel.0, self.state_count).unwrap_or(BlockStateId::AIR)
     }
 }
 
-impl<D: Decoration> VoxelStore for ColumnRegion<'_, D> {
+impl VoxelStore for ColumnRegion<'_> {
     fn voxel(&self, p: BlockPos) -> BlockStateId {
         let Some((slot, lx, lz)) = self.locate(p) else {
             debug_assert!(false, "a read at {p} left the region of {:?}", self.center);
@@ -398,7 +291,7 @@ impl<D: Decoration> VoxelStore for ColumnRegion<'_, D> {
             return BlockStateId::AIR;
         };
         let local = LocalPos::from(p);
-        let state = match self.cubes.get(slot, section, local.index()) {
+        let state = match self.writes.cubes.get(slot, section, local.index()) {
             Some(written) => written,
             None => filled_voxel(snapshot, section, local),
         };
@@ -406,7 +299,7 @@ impl<D: Decoration> VoxelStore for ColumnRegion<'_, D> {
     }
 }
 
-impl<D: Decoration> VoxelStoreMut for ColumnRegion<'_, D> {
+impl VoxelStoreMut for ColumnRegion<'_> {
     fn set_voxel(&mut self, p: BlockPos, state: BlockStateId) -> BlockStateId {
         let state = VoxelId(state.number());
         let Some((slot, lx, lz)) = self.locate(p) else {
@@ -423,6 +316,7 @@ impl<D: Decoration> VoxelStoreMut for ColumnRegion<'_, D> {
         let cell = cell_index(section, local);
         if slot != 4 {
             let old = self
+                .writes
                 .cubes
                 .replace(slot, section, local.index(), state)
                 .unwrap_or_else(|| filled_voxel(snapshot, section, local));
@@ -433,42 +327,35 @@ impl<D: Decoration> VoxelStoreMut for ColumnRegion<'_, D> {
             .get(lx as i32, p.y, lz as i32)
             .unwrap_or_default();
         self.blocks.set(lx as i32, p.y, lz as i32, state);
-        self.own.push((cell, state));
-        if let Some(maps) = self.maps.as_mut() {
-            let predicates = &self.inputs.predicates;
-            let kinds = predicates.get(state);
-            let read = |at: i32| {
-                self.blocks
-                    .get(lx as i32, at, lz as i32)
-                    .unwrap_or_default()
-            };
-            maps.apply_write(lx, lz, p.y, kinds, predicates, &read);
-        }
+        self.writes.own.push((cell, state));
+        let predicates = self.inputs.predicates;
+        let kinds = predicates.get(state);
+        let read = |at: i32| {
+            self.blocks
+                .get(lx as i32, at, lz as i32)
+                .unwrap_or_default()
+        };
+        self.maps.apply_write(lx, lz, p.y, kinds, predicates, &read);
         self.state(old)
     }
 }
 
-impl<D: Decoration> HeightVolume for ColumnRegion<'_, D> {
+impl HeightVolume for ColumnRegion<'_> {
     fn heightmap(&self, kind: HeightmapName, x: i32, z: i32) -> Result<i32, Unavailable> {
         if !self.contains(BlockPos::new(x, self.layout.min_y(), z)) {
             return Err(Unavailable::Outside);
         }
-        self.map_height(kind, x, z).ok_or(Unavailable::Unloaded)
+        self.map_height(kind, x, z).ok_or(Unavailable::Outside)
     }
 }
 
-impl<D: Decoration> BiomeVolume for ColumnRegion<'_, D> {
-    fn biome_at(&self, p: BlockPos) -> Result<u16, Unavailable> {
-        self.stored_biome(p)
-    }
-}
-
-impl<D: Decoration> BlockEntityVolume for ColumnRegion<'_, D> {
+impl BlockEntityVolume for ColumnRegion<'_> {
     type BlockEntity = GeneratedBlockEntity;
 
     fn block_entity(&self, at: BlockPos) -> Result<Option<&GeneratedBlockEntity>, Unavailable> {
         self.access(SectionPos::from(at)).check_read()?;
         if let Some(own) = self
+            .writes
             .block_entities
             .iter()
             .find(|held| held.position() == at)
@@ -486,14 +373,14 @@ impl<D: Decoration> BlockEntityVolume for ColumnRegion<'_, D> {
     }
 }
 
-impl<D: Decoration> BlockEntityVolumeMut for ColumnRegion<'_, D> {
+impl BlockEntityVolumeMut for ColumnRegion<'_> {
     fn set_block_entity(
         &mut self,
         at: BlockPos,
         entity: GeneratedBlockEntity,
     ) -> Result<Option<GeneratedBlockEntity>, Denied> {
         self.access(SectionPos::from(at)).check_write()?;
-        Ok(set_held(&mut self.block_entities, at, entity))
+        Ok(set_held(&mut self.writes.block_entities, at, entity))
     }
 
     fn block_entity_mut(
@@ -502,44 +389,29 @@ impl<D: Decoration> BlockEntityVolumeMut for ColumnRegion<'_, D> {
     ) -> Result<Option<&mut GeneratedBlockEntity>, Denied> {
         self.access(SectionPos::from(at)).check_write()?;
         Ok(self
+            .writes
             .block_entities
             .iter_mut()
             .find(|held| held.position() == at))
     }
 }
 
-impl<D: Decoration> ScheduleTicks<GenerationKinds> for ColumnRegion<'_, D> {
+impl ScheduleTicks<GenerationKinds> for ColumnRegion<'_> {
     fn schedule_tick(&mut self, tick: PendingTick<GenerationKinds>) -> Result<(), Denied> {
         let at = tick.pos();
         self.access(SectionPos::from(at)).check_write()?;
-        self.ticks.push(tick);
+        self.writes.ticks.push(tick);
         Ok(())
     }
 }
 
-impl<D: Decoration> WorldGenVolume for ColumnRegion<'_, D> {
-    fn world(&self) -> &WorldStates {
-        self.world
+impl WorldGenVolume for ColumnRegion<'_> {
+    fn voxel_in_area(&self, p: BlockPos) -> VoxelId {
+        VoxelId(self.voxel(p).number())
     }
 
-    fn denied_accesses(&mut self) -> &mut DeniedAccesses {
-        &mut self.denied_accesses
-    }
-
-    fn get(&mut self, p: BlockPos) -> VoxelId {
-        match self.reach(p) {
-            Reach::Area => VoxelId(self.voxel(p).number()),
-            Reach::OutsideExtent => self.world.void_air,
-            Reach::OutsideArea => {
-                self.denied_accesses
-                    .record(p, AccessKind::Read, Denied::Outside);
-                self.world.air
-            }
-        }
-    }
-
-    fn any_height_at_least(
-        &mut self,
+    fn reaches_height(
+        &self,
         kind: HeightmapName,
         xs: Range<i32>,
         zs: Range<i32>,
@@ -557,18 +429,12 @@ impl<D: Decoration> WorldGenVolume for ColumnRegion<'_, D> {
                 let z_from = zs.start.max(chunk_z * 16);
                 let z_to = zs.end.min(chunk_z * 16 + 16);
                 let Some(slot) = region_slot(self.center, ColumnPos::new(chunk_x, chunk_z)) else {
-                    let at = BlockPos::new(x_from, min_y, z_from);
-                    self.denied_accesses
-                        .record(at, AccessKind::Read, Denied::Outside);
                     if outside_reaches {
                         return true;
                     }
                     continue;
                 };
-                let Some(terrain) = self
-                    .snapshots
-                    .get(slot)
-                    .and_then(|snapshot| snapshot.terrain.as_ref())
+                let Some(terrain) = self.snapshots.get(slot).map(|snapshot| &snapshot.terrain)
                 else {
                     if outside_reaches {
                         return true;
@@ -583,52 +449,57 @@ impl<D: Decoration> WorldGenVolume for ColumnRegion<'_, D> {
         false
     }
 
-    fn set(&mut self, p: BlockPos, state: VoxelId) {
-        if self.reach(p) == Reach::OutsideExtent {
-            return;
+    fn write(&mut self, p: BlockPos, state: BlockStateId) -> Result<(), Denied> {
+        self.access(SectionPos::from(p)).check_write()?;
+        self.set_voxel(p, state);
+        Ok(())
+    }
+
+    fn biome(&mut self, p: BlockPos) -> u8 {
+        if let Some(biome) = self.stored_biome(p) {
+            return biome;
         }
-        let Some(state) = BlockStateId::checked(state.0, self.state_count) else {
-            return;
-        };
-        match self.access(SectionPos::from(p)).check_write() {
-            Ok(()) => {
-                self.set_voxel(p, state);
-            }
-            Err(why) => self.denied_accesses.record(p, AccessKind::Write, why),
-        }
+        let inputs = self.inputs;
+        inputs.biomes.stored_biome_at(
+            inputs.router,
+            self.biome,
+            inputs.zoom_seed,
+            inputs.layout.section_ys(),
+            p,
+        )
     }
 
     fn extent(&self) -> HeightContext {
         self.inputs.height
     }
 
-    fn would_survive(&mut self, state: VoxelId, p: BlockPos) -> bool {
-        let decoration = self.decoration;
-        decoration.would_survive(state, p, |q| self.get(q))
+    fn survives(&self, state: VoxelId, p: BlockPos, get: impl FnMut(BlockPos) -> VoxelId) -> bool {
+        self.states
+            .block_of(state)
+            .and_then(|block| self.survive.get(&block))
+            .is_none_or(|rule| rule.test(state, p, get))
     }
 }
 
-pub fn run_region<D: Decoration>(
-    inputs: &RegionInputs,
-    decoration: &D,
+pub fn run_region(
+    inputs: &RegionInputs<'_>,
+    survive: &SurviveRules,
+    states: &WorldStates,
     snapshots: &RegionSnapshots,
-    rung: usize,
-    starts: &[(ColumnPos, Start)],
-    scratch: &mut RegionScratch<D::Scratch>,
+    column: &mut ColumnBlocks,
+    buffers: &mut PlaceBuffers,
+    decorate: impl FnOnce(&mut ColumnRegion<'_>, &mut FeatureBuffers),
 ) -> Vec<(ColumnPos, ColumnDelta)> {
-    let Some(world) = decoration.world_states() else {
-        return Vec::new();
-    };
     let centre = &snapshots[4];
     let _span = info_span!("world::column_run").entered();
-    let RegionScratch {
-        column,
-        cubes,
-        decoration: host,
-    } = scratch;
-    column.reset(&centre.y_sections);
+    let PlaceBuffers {
+        writes,
+        feature,
+        biome,
+    } = buffers;
+    column.reset(centre.layout);
     column.unpack(&centre.sections);
-    let mut region = ColumnRegion::new(snapshots, column, inputs, world, decoration, cubes);
-    decoration.run(&mut region, rung, starts, host);
+    let mut region = ColumnRegion::new(snapshots, column, inputs, survive, states, writes, biome);
+    decorate(&mut region, feature);
     region.finish()
 }

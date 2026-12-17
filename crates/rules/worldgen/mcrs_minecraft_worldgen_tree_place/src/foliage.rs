@@ -4,11 +4,13 @@ use mcrs_minecraft_core::{Direction, Rotation};
 use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
 use mcrs_minecraft_value_provider::IntProvider;
-use mcrs_minecraft_worldgen_feature::placer::WorldGenVolume;
+use mcrs_minecraft_worldgen_feature::placer::{
+    FoliageAttachment, Site, TrunkFootprint, WorldGenVolume,
+};
 use mcrs_minecraft_worldgen_feature::tree::FoliagePlacer;
 use mcrs_voxel::BlockPos;
 
-use crate::trunk::{Axis, FoliageAttachment, TreeContext, TrunkWidth};
+use crate::trunk::{Axis, TreeContext};
 
 #[derive(Clone, Debug)]
 pub struct Foliage(pub FoliagePlacer);
@@ -66,17 +68,17 @@ impl Foliage {
 
     pub fn create_foliage<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         attachment: FoliageAttachment,
         foliage_height: i32,
         leaf_radius: i32,
     ) {
         let (_, offset) = self.base();
-        let offset = offset.sample(rng);
+        let offset = offset.sample(site.rng);
         let trunk_width = attachment.trunk_width;
         let radius_offset = attachment.radius_offset_xz;
-        let site = FoliageSite {
+        let foliage = FoliageSite {
             pos: attachment.pos,
             offset,
             foliage_height,
@@ -89,45 +91,66 @@ impl Foliage {
             FoliagePlacer::Blob { .. } => {
                 for yo in (offset - foliage_height..=offset).rev() {
                     let current_radius = 0.max(leaf_radius + radius_offset - 1 - yo / 2);
-                    self.place_leaves_row(cx, rng, attachment.pos, current_radius, yo, trunk_width);
+                    self.place_leaves_row(
+                        cx,
+                        site,
+                        attachment.pos,
+                        current_radius,
+                        yo,
+                        trunk_width,
+                    );
                 }
             }
             FoliagePlacer::Bush { .. } => {
                 for yo in (offset - foliage_height..=offset).rev() {
                     let current_radius = leaf_radius + radius_offset - 1 - yo;
-                    self.place_leaves_row(cx, rng, attachment.pos, current_radius, yo, trunk_width);
+                    self.place_leaves_row(
+                        cx,
+                        site,
+                        attachment.pos,
+                        current_radius,
+                        yo,
+                        trunk_width,
+                    );
                 }
             }
             FoliagePlacer::Fancy { .. } => {
                 for yo in (offset - foliage_height..=offset).rev() {
                     let current_radius =
                         leaf_radius + i32::from(yo != offset && yo != offset - foliage_height);
-                    self.place_leaves_row(cx, rng, attachment.pos, current_radius, yo, trunk_width);
+                    self.place_leaves_row(
+                        cx,
+                        site,
+                        attachment.pos,
+                        current_radius,
+                        yo,
+                        trunk_width,
+                    );
                 }
             }
             FoliagePlacer::Spruce { .. } => {
-                self.spruce(cx, rng, site);
+                self.spruce(cx, site, foliage);
             }
             FoliagePlacer::Pine { .. } => {
-                self.pine(cx, rng, site);
+                self.pine(cx, site, foliage);
             }
             FoliagePlacer::Acacia { .. } => {
-                self.acacia(cx, rng, site);
+                self.acacia(cx, site, foliage);
             }
             FoliagePlacer::DarkOak { .. } => {
-                self.dark_oak(cx, rng, site);
+                self.dark_oak(cx, site, foliage);
             }
             FoliagePlacer::MegaJungle { .. } => {
-                self.mega_jungle(cx, rng, site);
+                self.mega_jungle(cx, site, foliage);
             }
             FoliagePlacer::MegaPine { .. } => {
-                self.mega_pine(cx, rng, site);
+                self.mega_pine(cx, site, foliage);
             }
             FoliagePlacer::RandomSpread {
                 leaf_placement_attempts,
                 ..
             } => {
-                self.random_spread(cx, rng, site, leaf_placement_attempts.0);
+                self.random_spread(cx, site, foliage, leaf_placement_attempts.0);
             }
             FoliagePlacer::Cherry {
                 hanging_leaves_chance,
@@ -136,35 +159,44 @@ impl Foliage {
             } => {
                 self.cherry(
                     cx,
-                    rng,
                     site,
-                    hanging_leaves_chance.0 as f32,
-                    hanging_leaves_extension_chance.0 as f32,
+                    foliage,
+                    HangingLeaves {
+                        chance: hanging_leaves_chance.0 as f32,
+                        extension_chance: hanging_leaves_extension_chance.0 as f32,
+                    },
                 );
             }
             FoliagePlacer::Poplar {
                 side_hole_chance, ..
             } => {
-                self.poplar(cx, rng, site, side_hole_chance);
+                self.poplar(cx, site, foliage, side_hole_chance);
             }
         }
     }
 
     fn spruce<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
-        site: FoliageSite,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
+        foliage: FoliageSite,
     ) {
-        let mut current_radius = rng.next_i32_bound(2);
+        let mut current_radius = site.rng.next_i32_bound(2);
         let mut max_radius = 1;
         let mut min_radius = 0;
-        for yo in (-site.foliage_height..=site.offset).rev() {
-            self.place_leaves_row(cx, rng, site.pos, current_radius, yo, site.trunk_width);
+        for yo in (-foliage.foliage_height..=foliage.offset).rev() {
+            self.place_leaves_row(
+                cx,
+                site,
+                foliage.pos,
+                current_radius,
+                yo,
+                foliage.trunk_width,
+            );
             if current_radius >= max_radius {
                 current_radius = min_radius;
                 min_radius = 1;
-                max_radius = (max_radius + 1).min(site.leaf_radius + site.radius_offset);
+                max_radius = (max_radius + 1).min(foliage.leaf_radius + foliage.radius_offset);
             } else {
                 current_radius += 1;
             }
@@ -173,16 +205,23 @@ impl Foliage {
 
     fn pine<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
-        site: FoliageSite,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
+        foliage: FoliageSite,
     ) {
         let mut current_radius = 0;
-        for yo in (site.offset - site.foliage_height..=site.offset).rev() {
-            self.place_leaves_row(cx, rng, site.pos, current_radius, yo, site.trunk_width);
-            if current_radius >= 1 && yo == site.offset - site.foliage_height + 1 {
+        for yo in (foliage.offset - foliage.foliage_height..=foliage.offset).rev() {
+            self.place_leaves_row(
+                cx,
+                site,
+                foliage.pos,
+                current_radius,
+                yo,
+                foliage.trunk_width,
+            );
+            if current_radius >= 1 && yo == foliage.offset - foliage.foliage_height + 1 {
                 current_radius -= 1;
-            } else if current_radius < site.leaf_radius + site.radius_offset {
+            } else if current_radius < foliage.leaf_radius + foliage.radius_offset {
                 current_radius += 1;
             }
         }
@@ -190,89 +229,131 @@ impl Foliage {
 
     fn acacia<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
-        site: FoliageSite,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
+        foliage: FoliageSite,
     ) {
-        let foliage_pos = site.pos + IVec3::Y * site.offset;
+        let foliage_pos = foliage.pos + IVec3::Y * foliage.offset;
         self.place_leaves_row(
             cx,
-            rng,
+            site,
             foliage_pos,
-            site.leaf_radius + site.radius_offset,
-            -1 - site.foliage_height,
-            site.trunk_width,
+            foliage.leaf_radius + foliage.radius_offset,
+            -1 - foliage.foliage_height,
+            foliage.trunk_width,
         );
         self.place_leaves_row(
             cx,
-            rng,
+            site,
             foliage_pos,
-            site.leaf_radius - 1,
-            -site.foliage_height,
-            site.trunk_width,
+            foliage.leaf_radius - 1,
+            -foliage.foliage_height,
+            foliage.trunk_width,
         );
         self.place_leaves_row(
             cx,
-            rng,
+            site,
             foliage_pos,
-            site.leaf_radius + site.radius_offset - 1,
+            foliage.leaf_radius + foliage.radius_offset - 1,
             0,
-            site.trunk_width,
+            foliage.trunk_width,
         );
     }
 
     fn dark_oak<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
-        site: FoliageSite,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
+        foliage: FoliageSite,
     ) {
-        let at = site.pos + IVec3::Y * site.offset;
-        if site.trunk_width == TrunkWidth::Double {
-            self.place_leaves_row(cx, rng, at, site.leaf_radius + 2, -1, TrunkWidth::Double);
-            self.place_leaves_row(cx, rng, at, site.leaf_radius + 3, 0, TrunkWidth::Double);
-            self.place_leaves_row(cx, rng, at, site.leaf_radius + 2, 1, TrunkWidth::Double);
-            if rng.next_bool() {
-                self.place_leaves_row(cx, rng, at, site.leaf_radius, 2, TrunkWidth::Double);
+        let at = foliage.pos + IVec3::Y * foliage.offset;
+        if foliage.trunk_width == TrunkFootprint::Double {
+            self.place_leaves_row(
+                cx,
+                site,
+                at,
+                foliage.leaf_radius + 2,
+                -1,
+                TrunkFootprint::Double,
+            );
+            self.place_leaves_row(
+                cx,
+                site,
+                at,
+                foliage.leaf_radius + 3,
+                0,
+                TrunkFootprint::Double,
+            );
+            self.place_leaves_row(
+                cx,
+                site,
+                at,
+                foliage.leaf_radius + 2,
+                1,
+                TrunkFootprint::Double,
+            );
+            if site.rng.next_bool() {
+                self.place_leaves_row(cx, site, at, foliage.leaf_radius, 2, TrunkFootprint::Double);
             }
         } else {
-            self.place_leaves_row(cx, rng, at, site.leaf_radius + 2, -1, TrunkWidth::Single);
-            self.place_leaves_row(cx, rng, at, site.leaf_radius + 1, 0, TrunkWidth::Single);
+            self.place_leaves_row(
+                cx,
+                site,
+                at,
+                foliage.leaf_radius + 2,
+                -1,
+                TrunkFootprint::Single,
+            );
+            self.place_leaves_row(
+                cx,
+                site,
+                at,
+                foliage.leaf_radius + 1,
+                0,
+                TrunkFootprint::Single,
+            );
         }
     }
 
     fn mega_jungle<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
-        site: FoliageSite,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
+        foliage: FoliageSite,
     ) {
-        let leaf_height = if site.trunk_width == TrunkWidth::Double {
-            site.foliage_height
+        let leaf_height = if foliage.trunk_width == TrunkFootprint::Double {
+            foliage.foliage_height
         } else {
-            1 + rng.next_i32_bound(2)
+            1 + site.rng.next_i32_bound(2)
         };
-        for yo in (site.offset - leaf_height..=site.offset).rev() {
-            let current_radius = site.leaf_radius + site.radius_offset + 1 - yo;
-            self.place_leaves_row(cx, rng, site.pos, current_radius, yo, site.trunk_width);
+        for yo in (foliage.offset - leaf_height..=foliage.offset).rev() {
+            let current_radius = foliage.leaf_radius + foliage.radius_offset + 1 - yo;
+            self.place_leaves_row(
+                cx,
+                site,
+                foliage.pos,
+                current_radius,
+                yo,
+                foliage.trunk_width,
+            );
         }
     }
 
     fn mega_pine<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
-        site: FoliageSite,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
+        foliage: FoliageSite,
     ) {
-        let foliage_pos = site.pos;
+        let foliage_pos = foliage.pos;
         let mut previous_radius = 0;
-        for yy in
-            (foliage_pos.y - site.foliage_height + site.offset)..=(foliage_pos.y + site.offset)
+        for yy in (foliage_pos.y - foliage.foliage_height + foliage.offset)
+            ..=(foliage_pos.y + foliage.offset)
         {
             let yo = foliage_pos.y - yy;
-            let smooth_radius = site.leaf_radius
-                + site.radius_offset
-                + (yo as f32 / site.foliage_height as f32 * 3.5).floor() as i32;
+            let smooth_radius = foliage.leaf_radius
+                + foliage.radius_offset
+                + (yo as f32 / foliage.foliage_height as f32 * 3.5).floor() as i32;
             let jagged_radius = if yo > 0 && smooth_radius == previous_radius && (yy & 1) == 0 {
                 smooth_radius + 1
             } else {
@@ -280,11 +361,11 @@ impl Foliage {
             };
             self.place_leaves_row(
                 cx,
-                rng,
+                site,
                 BlockPos::new(foliage_pos.x, yy, foliage_pos.z),
                 jagged_radius,
                 0,
-                site.trunk_width,
+                foliage.trunk_width,
             );
             previous_radius = smooth_radius;
         }
@@ -292,148 +373,152 @@ impl Foliage {
 
     fn random_spread<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
-        site: FoliageSite,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
+        foliage: FoliageSite,
         leaf_placement_attempts: i32,
     ) {
-        let origin = site.pos;
+        let origin = foliage.pos;
         for _ in 0..leaf_placement_attempts {
             let at = origin
                 + IVec3::new(
-                    rng.next_i32_bound(site.leaf_radius) - rng.next_i32_bound(site.leaf_radius),
-                    rng.next_i32_bound(site.foliage_height)
-                        - rng.next_i32_bound(site.foliage_height),
-                    rng.next_i32_bound(site.leaf_radius) - rng.next_i32_bound(site.leaf_radius),
+                    site.rng.next_i32_bound(foliage.leaf_radius)
+                        - site.rng.next_i32_bound(foliage.leaf_radius),
+                    site.rng.next_i32_bound(foliage.foliage_height)
+                        - site.rng.next_i32_bound(foliage.foliage_height),
+                    site.rng.next_i32_bound(foliage.leaf_radius)
+                        - site.rng.next_i32_bound(foliage.leaf_radius),
                 );
-            cx.try_place_leaf(rng, at);
+            cx.try_place_leaf(site, at);
         }
     }
 
     fn cherry<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
-        site: FoliageSite,
-        hanging_leaves_chance: f32,
-        hanging_leaves_extension_chance: f32,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
+        foliage: FoliageSite,
+        hanging: HangingLeaves,
     ) {
-        let foliage_pos = site.pos + IVec3::Y * site.offset;
-        let current_radius = site.leaf_radius + site.radius_offset - 1;
+        let foliage_pos = foliage.pos + IVec3::Y * foliage.offset;
+        let current_radius = foliage.leaf_radius + foliage.radius_offset - 1;
         self.place_leaves_row(
             cx,
-            rng,
+            site,
             foliage_pos,
             current_radius - 2,
-            site.foliage_height - 3,
-            site.trunk_width,
+            foliage.foliage_height - 3,
+            foliage.trunk_width,
         );
         self.place_leaves_row(
             cx,
-            rng,
+            site,
             foliage_pos,
             current_radius - 1,
-            site.foliage_height - 4,
-            site.trunk_width,
+            foliage.foliage_height - 4,
+            foliage.trunk_width,
         );
-        for y in (0..=site.foliage_height - 5).rev() {
-            self.place_leaves_row(cx, rng, foliage_pos, current_radius, y, site.trunk_width);
+        for y in (0..=foliage.foliage_height - 5).rev() {
+            self.place_leaves_row(
+                cx,
+                site,
+                foliage_pos,
+                current_radius,
+                y,
+                foliage.trunk_width,
+            );
         }
         self.place_leaves_row_with_hanging_leaves_below(
             cx,
-            rng,
-            foliage_pos,
+            site,
+            foliage,
             current_radius,
             -1,
-            site.trunk_width,
-            hanging_leaves_chance,
-            hanging_leaves_extension_chance,
+            hanging,
         );
         self.place_leaves_row_with_hanging_leaves_below(
             cx,
-            rng,
-            foliage_pos,
+            site,
+            foliage,
             current_radius - 1,
             -2,
-            site.trunk_width,
-            hanging_leaves_chance,
-            hanging_leaves_extension_chance,
+            hanging,
         );
     }
 
     fn poplar<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
-        site: FoliageSite,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
+        foliage: FoliageSite,
         side_hole_chance: &UnitFloat,
     ) {
-        let foliage_pos = site.pos + IVec3::Y * site.offset;
-        let current_radius = site.leaf_radius + site.radius_offset - 1;
+        let foliage_pos = foliage.pos + IVec3::Y * foliage.offset;
+        let current_radius = foliage.leaf_radius + foliage.radius_offset - 1;
         let shape = PoplarShape {
             origin: foliage_pos,
-            trunk_width: site.trunk_width,
-            foliage_height: site.foliage_height,
-            flip_rhombus_shape: rng.next_bool(),
+            trunk_width: foliage.trunk_width,
+            foliage_height: foliage.foliage_height,
+            flip_rhombus_shape: site.rng.next_bool(),
         };
         let rows = [
-            (current_radius - 2, site.foliage_height - 1),
-            (current_radius - 1, site.foliage_height - 2),
-            (current_radius - 1, site.foliage_height - 3),
+            (current_radius - 2, foliage.foliage_height - 1),
+            (current_radius - 1, foliage.foliage_height - 2),
+            (current_radius - 1, foliage.foliage_height - 3),
         ]
         .into_iter()
         .chain(
-            (1..=site.foliage_height - 4)
+            (1..=foliage.foliage_height - 4)
                 .rev()
                 .map(|y| (current_radius, y)),
         );
         for (radius, y) in rows {
-            self.poplar_row(cx, rng, side_hole_chance, shape, radius, y);
+            self.poplar_row(cx, site, side_hole_chance, shape, radius, y);
         }
-        self.replace_leaves_with_log(cx, rng, shape, current_radius, site.foliage_height - 4);
-        self.poplar_row(cx, rng, side_hole_chance, shape, current_radius - 1, 0);
+        self.replace_leaves_with_log(cx, site, shape, current_radius, foliage.foliage_height - 4);
+        self.poplar_row(cx, site, side_hole_chance, shape, current_radius - 1, 0);
         let radius = (current_radius - 2).clamp(1, 2);
-        self.poplar_row(cx, rng, side_hole_chance, shape, radius, -1);
+        self.poplar_row(cx, site, side_hole_chance, shape, radius, -1);
     }
 
     fn place_leaves_row<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         origin: BlockPos,
         current_radius: i32,
         y: i32,
-        trunk_width: TrunkWidth,
+        trunk_width: TrunkFootprint,
     ) {
         let offset = trunk_width.offset();
         for dx in -current_radius..=current_radius + offset {
             for dz in -current_radius..=current_radius + offset {
-                if !self.should_skip_location_signed(rng, dx, y, dz, current_radius, trunk_width) {
-                    cx.try_place_leaf(rng, origin + IVec3::new(dx, y, dz));
+                if !self.should_skip_location_signed(
+                    site.rng,
+                    dx,
+                    y,
+                    dz,
+                    current_radius,
+                    trunk_width,
+                ) {
+                    cx.try_place_leaf(site, origin + IVec3::new(dx, y, dz));
                 }
             }
         }
     }
 
-    #[cfg_attr(
-        mcrs_lint,
-        expect(
-            mcrs::too_many_arguments,
-            reason = "independent inputs of one foliage row"
-        )
-    )]
     fn place_leaves_row_with_hanging_leaves_below<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
-        origin: BlockPos,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
+        foliage: FoliageSite,
         current_radius: i32,
         y: i32,
-        trunk_width: TrunkWidth,
-        hanging_leaves_chance: f32,
-        hanging_leaves_extension_chance: f32,
+        hanging: HangingLeaves,
     ) {
-        self.place_leaves_row(cx, rng, origin, current_radius, y, trunk_width);
+        let origin = foliage.pos + IVec3::Y * foliage.offset;
+        let trunk_width = foliage.trunk_width;
+        self.place_leaves_row(cx, site, origin, current_radius, y, trunk_width);
         let offset = trunk_width.offset();
         let log_pos = origin - IVec3::Y;
 
@@ -452,12 +537,12 @@ impl Foliage {
 
             while offset_along_edge < current_radius + offset {
                 if cx.is_leaf_set(at + IVec3::Y)
-                    && self.try_place_extension(cx, rng, hanging_leaves_chance, log_pos, at)
+                    && self.try_place_extension(cx, site, hanging.chance, log_pos, at)
                 {
                     self.try_place_extension(
                         cx,
-                        rng,
-                        hanging_leaves_extension_chance,
+                        site,
+                        hanging.extension_chance,
                         log_pos,
                         at - IVec3::Y,
                     );
@@ -475,17 +560,17 @@ impl Foliage {
         y: i32,
         dz: i32,
         current_radius: i32,
-        trunk_width: TrunkWidth,
+        trunk_width: TrunkFootprint,
     ) -> bool {
         if matches!(self.0, FoliagePlacer::DarkOak { .. })
             && y == 0
-            && trunk_width == TrunkWidth::Double
+            && trunk_width == TrunkFootprint::Double
             && !(dx != -current_radius && dx < current_radius)
             && !(dz != -current_radius && dz < current_radius)
         {
             return true;
         }
-        let (min_dx, min_dz) = if trunk_width == TrunkWidth::Double {
+        let (min_dx, min_dz) = if trunk_width == TrunkFootprint::Double {
             (dx.abs().min((dx - 1).abs()), dz.abs().min((dz - 1).abs()))
         } else {
             (dx.abs(), dz.abs())
@@ -500,7 +585,7 @@ impl Foliage {
         y: i32,
         dz: i32,
         current_radius: i32,
-        trunk_width: TrunkWidth,
+        trunk_width: TrunkFootprint,
     ) -> bool {
         match &self.0 {
             FoliagePlacer::Blob { .. } => {
@@ -527,7 +612,7 @@ impl Foliage {
                 }
             }
             FoliagePlacer::DarkOak { .. } => {
-                if y == -1 && trunk_width == TrunkWidth::Single {
+                if y == -1 && trunk_width == TrunkFootprint::Single {
                     dx == current_radius && dz == current_radius
                 } else if y == 1 {
                     dx + dz > current_radius * 2 - 2
@@ -564,8 +649,8 @@ impl Foliage {
     }
     fn try_place_extension<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         chance: f32,
         log_pos: BlockPos,
         at: BlockPos,
@@ -573,16 +658,16 @@ impl Foliage {
         if (*at - *log_pos).abs().element_sum() >= 7 {
             return false;
         }
-        if rng.next_f32() > chance {
+        if site.rng.next_f32() > chance {
             return false;
         }
-        cx.try_place_leaf(rng, at)
+        cx.try_place_leaf(site, at)
     }
 
     fn poplar_row<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         side_hole_chance: &UnitFloat,
         shape: PoplarShape,
         current_radius: i32,
@@ -612,7 +697,7 @@ impl Foliage {
                 let skip = if partial && rhombus_edge {
                     true
                 } else {
-                    let additional = i32::from(rng.next_f32() <= side_hole_chance.0 as f32);
+                    let additional = i32::from(site.rng.next_f32() <= side_hole_chance.0 as f32);
                     !is_within_rhombus_shape(
                         current_radius,
                         abs_dx,
@@ -622,7 +707,7 @@ impl Foliage {
                     )
                 };
                 if !skip {
-                    cx.try_place_leaf(rng, origin + IVec3::new(dx, y, dz));
+                    cx.try_place_leaf(site, origin + IVec3::new(dx, y, dz));
                 }
             }
         }
@@ -630,8 +715,8 @@ impl Foliage {
 
     fn replace_leaves_with_log<W: WorldGenVolume>(
         &self,
-        cx: &mut TreeContext<'_, W>,
-        rng: &mut WorldgenRandom,
+        cx: &mut TreeContext<'_>,
+        site: &mut Site<'_, W>,
         shape: PoplarShape,
         current_radius: i32,
         y: i32,
@@ -664,7 +749,7 @@ impl Foliage {
                     continue;
                 }
                 let axis = if abs_dz == 0 { Axis::X } else { Axis::Z };
-                cx.replace_leaf_with_log(rng, origin + IVec3::new(dx, y, dz), axis);
+                cx.replace_leaf_with_log(site, origin + IVec3::new(dx, y, dz), axis);
             }
         }
     }
@@ -677,13 +762,19 @@ struct FoliageSite {
     foliage_height: i32,
     leaf_radius: i32,
     radius_offset: i32,
-    trunk_width: TrunkWidth,
+    trunk_width: TrunkFootprint,
+}
+
+#[derive(Clone, Copy)]
+struct HangingLeaves {
+    chance: f32,
+    extension_chance: f32,
 }
 
 #[derive(Clone, Copy)]
 struct PoplarShape {
     origin: BlockPos,
-    trunk_width: TrunkWidth,
+    trunk_width: TrunkFootprint,
     foliage_height: i32,
     flip_rhombus_shape: bool,
 }
@@ -736,26 +827,12 @@ mod tests {
         Foliage(serde_json::from_str(&json).unwrap())
     }
 
-    fn cases() -> Vec<(&'static str, Foliage, i32, TrunkWidth)> {
+    fn cases() -> Vec<(&'static str, Foliage, i32, TrunkFootprint)> {
+        use TrunkFootprint::{Double, Single};
         vec![
-            (
-                "blob",
-                foliage("blob", 2, 0, r#","height":3"#),
-                5,
-                TrunkWidth::Single,
-            ),
-            (
-                "bush",
-                foliage("bush", 2, 0, r#","height":3"#),
-                5,
-                TrunkWidth::Single,
-            ),
-            (
-                "fancy",
-                foliage("fancy", 2, 0, r#","height":4"#),
-                5,
-                TrunkWidth::Single,
-            ),
+            ("blob", foliage("blob", 2, 0, r#","height":3"#), 5, Single),
+            ("bush", foliage("bush", 2, 0, r#","height":3"#), 5, Single),
+            ("fancy", foliage("fancy", 2, 0, r#","height":4"#), 5, Single),
             (
                 "spruce",
                 foliage(
@@ -765,26 +842,21 @@ mod tests {
                     &format!(r#","trunk_height":{}"#, uniform(1, 2)),
                 ),
                 10,
-                TrunkWidth::Single,
+                Single,
             ),
             (
                 "pine",
                 foliage("pine", 1, 1, &format!(r#","height":{}"#, uniform(3, 4))),
                 10,
-                TrunkWidth::Single,
+                Single,
             ),
-            ("acacia", foliage("acacia", 2, 0, ""), 6, TrunkWidth::Single),
-            (
-                "dark_oak",
-                foliage("dark_oak", 0, 0, ""),
-                6,
-                TrunkWidth::Double,
-            ),
+            ("acacia", foliage("acacia", 2, 0, ""), 6, Single),
+            ("dark_oak", foliage("dark_oak", 0, 0, ""), 6, Double),
             (
                 "mega_jungle",
                 foliage("jungle", 2, 0, r#","height":2"#),
                 12,
-                TrunkWidth::Double,
+                Double,
             ),
             (
                 "mega_pine",
@@ -795,7 +867,7 @@ mod tests {
                     &format!(r#","crown_height":{}"#, uniform(3, 7)),
                 ),
                 18,
-                TrunkWidth::Double,
+                Double,
             ),
             (
                 "random_spread",
@@ -806,7 +878,7 @@ mod tests {
                     r#","foliage_height":4,"leaf_placement_attempts":40"#,
                 ),
                 8,
-                TrunkWidth::Single,
+                Single,
             ),
             (
                 "cherry",
@@ -820,7 +892,7 @@ mod tests {
                     ),
                 ),
                 7,
-                TrunkWidth::Single,
+                Single,
             ),
             (
                 "poplar",
@@ -831,17 +903,17 @@ mod tests {
                     &format!(r#","height":{},"side_hole_chance":0.2"#, uniform(6, 8)),
                 ),
                 9,
-                TrunkWidth::Single,
+                Single,
             ),
         ]
     }
 
-    fn pin_of(placer: &Foliage, tree_height: i32, trunk_width: TrunkWidth) -> Pin {
-        run(42, |cx, rng| {
-            let foliage_height = placer.foliage_height(rng, tree_height);
-            let leaf_radius = placer.foliage_radius(rng, tree_height - foliage_height);
+    fn pin_of(placer: &Foliage, tree_height: i32, trunk_width: TrunkFootprint) -> Pin {
+        run(42, |cx, site| {
+            let foliage_height = placer.foliage_height(site.rng, tree_height);
+            let leaf_radius = placer.foliage_radius(site.rng, tree_height - foliage_height);
             let attachment = FoliageAttachment::new(BlockPos::new(8, 64, 8), 0, trunk_width);
-            placer.create_foliage(cx, rng, attachment, foliage_height, leaf_radius);
+            placer.create_foliage(cx, site, attachment, foliage_height, leaf_radius);
         })
     }
 
@@ -875,7 +947,7 @@ mod tests {
         let mut drew = |dx: i32, dz: i32| {
             let before = rng.clone().next_i64();
             let skip =
-                placer.should_skip_location_signed(&mut rng, dx, 1, dz, 1, TrunkWidth::Single);
+                placer.should_skip_location_signed(&mut rng, dx, 1, dz, 1, TrunkFootprint::Single);
             (skip, before != rng.clone().next_i64())
         };
 
@@ -899,9 +971,9 @@ mod tests {
     fn dark_oak_keeps_its_double_trunk_corners() {
         let placer = foliage("dark_oak", 0, 0, "");
         let mut rng = WorldgenRandom::new(1);
-        assert!(placer.should_skip_location_signed(&mut rng, -2, 0, -2, 2, TrunkWidth::Double));
-        assert!(placer.should_skip_location_signed(&mut rng, 3, 0, 3, 2, TrunkWidth::Double));
-        assert!(!placer.should_skip_location_signed(&mut rng, 0, 0, 0, 2, TrunkWidth::Double));
+        assert!(placer.should_skip_location_signed(&mut rng, -2, 0, -2, 2, TrunkFootprint::Double));
+        assert!(placer.should_skip_location_signed(&mut rng, 3, 0, 3, 2, TrunkFootprint::Double));
+        assert!(!placer.should_skip_location_signed(&mut rng, 0, 0, 0, 2, TrunkFootprint::Double));
     }
 
     const FOLIAGE_PINS: &[(&str, usize, u64, i64, i64)] = &[

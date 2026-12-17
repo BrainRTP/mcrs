@@ -13,7 +13,8 @@ use mcrs_minecraft_random::Random;
 use mcrs_minecraft_random::worldgen::WorldgenRandom;
 use mcrs_minecraft_volume::VoxelStore;
 use mcrs_minecraft_worldgen_feature::placer::{
-    BoxRegion, Predicate, StateMask, WorldGenVolume, WorldStates, mask_of,
+    BoxRegion, DeniedAccesses, Predicate, Site, StateMask, TreeBuffers, WorldGenVolume,
+    WorldStates, mask_of,
 };
 use mcrs_minecraft_worldgen_feature::proto::Feature;
 use mcrs_minecraft_worldgen_fixtures::{dump_placements, dump_string};
@@ -345,6 +346,7 @@ mod exhaustive {
         let mut covered = std::collections::BTreeSet::new();
         let mut compared = 0usize;
         let mut failures: Vec<String> = Vec::new();
+        let mut buffers = TreeBuffers::default();
         for case in &cases {
             let Some(tree) =
                 compiled(&case.feature, &blocks, &corpus).expect("a covered tree compiles")
@@ -358,14 +360,15 @@ mod exhaustive {
             let mut world = flat_world(&blocks, origin);
             let mut entities = NoMoss;
             let mut rng = WorldgenRandom::new(case.seed as u64);
-            let result = place_tree(
-                &tree,
-                &world.world.clone(),
-                &mut world,
-                &mut rng,
-                &mut entities,
-                origin,
-            );
+            let states = world.world.clone();
+            let mut denied = DeniedAccesses::default();
+            let mut site = Site {
+                volume: &mut world,
+                states: &states,
+                denied: &mut denied,
+                rng: &mut rng,
+            };
+            let result = place_tree(&tree, &mut site, &mut entities, &mut buffers, origin);
 
             let label = format!("{}@{}", case.feature, case.seed);
             if result != case.result {
@@ -384,7 +387,7 @@ mod exhaustive {
                 .map(|(pos, _)| {
                     (
                         pos.to_array(),
-                        blocks.names[world.get(*pos).0 as usize].clone(),
+                        blocks.names[world.voxel_in_area(*pos).0 as usize].clone(),
                     )
                 })
                 .collect();

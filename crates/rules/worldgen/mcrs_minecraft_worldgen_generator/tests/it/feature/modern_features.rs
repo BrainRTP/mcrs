@@ -1,8 +1,9 @@
 use crate::fault::Checked;
 use crate::fault::OrFault;
 use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocationBuf};
+use mcrs_minecraft_volume::ColumnLayout;
 use mcrs_minecraft_worldgen_feature::compile::LoadedFeatures;
-use mcrs_minecraft_worldgen_generator::DecorationScratch;
+use mcrs_minecraft_worldgen_feature::placer::FeatureBuffers;
 use std::sync::Arc;
 
 use mcrs_minecraft_block_predicate::provider::Holder;
@@ -16,22 +17,23 @@ use mcrs_voxel::ColumnPos;
 use mcrs_minecraft_worldgen_generator::feature_program::FeatureProgram;
 use mcrs_minecraft_worldgen_generator::features::FeatureTables;
 use mcrs_minecraft_worldgen_staging::ColumnBlocks;
+use mcrs_minecraft_worldgen_staging::ColumnRegion;
 use mcrs_minecraft_worldgen_staging::RegionSnapshots;
-use mcrs_minecraft_worldgen_staging::{ColumnRegion, Decoration};
-use mcrs_minecraft_worldgen_terrain::dimension_y_sections;
+use mcrs_minecraft_worldgen_terrain::dimension_layout;
 
 use mcrs_minecraft_block_key::fluid_keys::Fluid;
 use mcrs_minecraft_registry_fixtures::biome_registry;
 use mcrs_minecraft_registry_fixtures::blocks;
 use mcrs_minecraft_worldgen_corpus_fixtures::support::build_beta_router;
-use mcrs_minecraft_worldgen_generator_fixtures::feature_programs::TEMPERATE;
 use mcrs_minecraft_worldgen_generator_fixtures::feature_programs::block_state_of;
 use mcrs_minecraft_worldgen_generator_fixtures::feature_programs::build_program;
 use mcrs_minecraft_worldgen_generator_fixtures::feature_programs::one_step;
 use mcrs_minecraft_worldgen_generator_fixtures::feature_programs::try_build_program;
+use mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::TEMPERATE;
 use mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::bare_fill_context;
 use mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::flat_snapshot;
 use mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::region_of;
+use mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::with_program;
 
 const ORE: &str = r#"{
   "type": "minecraft:ore",
@@ -100,10 +102,10 @@ fn coal_ore() -> Checked<VoxelId> {
     Ok(VoxelId::from(state.number()))
 }
 
-fn region(center: ColumnPos, y_sections: &Arc<[i32]>) -> Checked<RegionSnapshots> {
+fn region(center: ColumnPos, layout: ColumnLayout) -> Checked<RegionSnapshots> {
     let stone = stone()?;
     Ok(region_of(center, |col| {
-        flat_snapshot(col, y_sections, |_| Some(stone), Some(100))
+        flat_snapshot(col, layout, |_| Some(stone), Some(100))
     }))
 }
 
@@ -116,25 +118,27 @@ fn run_tables(
     center: ColumnPos,
 ) -> Checked<Vec<(ColumnPos, Vec<(u32, VoxelId)>)>> {
     let terrain = Arc::new(build_beta_router()?);
-    let y_sections = dimension_y_sections(&terrain.router, -64, 24);
+    let layout = dimension_layout(&terrain.router, -64, 24).or_fault("a column extent")?;
     let registry = biome_registry(&[BIOME])?;
     let program = Arc::new(program_of(&tables, &registry));
     let ctx = bare_fill_context(terrain);
-    let decoration = ctx.with_program(Arc::clone(&program));
+    let decoration = with_program(&ctx, Arc::clone(&program));
 
-    let snapshots = region(center, &y_sections)?;
-    let mut column = ColumnBlocks::from_sections(&snapshots[4].sections, &y_sections);
-    let mut cubes = mcrs_minecraft_worldgen_staging::RingCubes::default();
+    let snapshots = region(center, layout)?;
+    let mut column = ColumnBlocks::from_sections(&snapshots[4].sections, layout);
+    let mut region_writes = mcrs_minecraft_worldgen_staging::RegionWrites::default();
+    let mut biome = mcrs_minecraft_worldgen_seed_map::BiomeBuffers::default();
     let inputs = ctx.terrain.region_inputs();
     let mut region = ColumnRegion::new(
         &snapshots,
         &mut column,
         &inputs,
-        mcrs_minecraft_worldgen_generator_fixtures::fill_contexts::world_states(),
-        &decoration,
-        &mut cubes,
+        decoration.survive_rules(),
+        decoration.world_states(),
+        &mut region_writes,
+        &mut biome,
     );
-    decoration.run(&mut region, 0, &[], &mut DecorationScratch::default());
+    decoration.run(&mut region, 0, &[], &mut FeatureBuffers::default());
     Ok(region
         .finish()
         .into_iter()
@@ -167,13 +171,11 @@ fn a_biome_the_source_cannot_answer_with_carries_no_features() -> Checked {
     let program = program_of(&tables()?, &registry);
     assert!(program.slot_of(0).is_some());
     assert!(program.slot_of(1).is_none());
-    assert!(
-        program
-            .present(&[])
-            .iter()
-            .all(fixedbitset::FixedBitSet::is_clear)
-    );
-    assert!(!program.present(&[0])[0].is_clear());
+    let mut present = Vec::new();
+    program.present(&[], &mut present);
+    assert!(present.iter().all(fixedbitset::FixedBitSet::is_clear));
+    program.present(&[0], &mut present);
+    assert!(!present[0].is_clear());
     Ok(())
 }
 
@@ -205,10 +207,9 @@ fn a_missing_name_fails_the_build_and_an_unsupported_shape_only_skips() -> Check
         program.generator_at(0, 0).is_none(),
         "stone has no canSurvive rule to answer the filter with"
     );
-    assert!(
-        program.present(&[0])[0].contains(0),
-        "the biome still carries it"
-    );
+    let mut present = Vec::new();
+    program.present(&[0], &mut present);
+    assert!(present[0].contains(0), "the biome still carries it");
     Ok(())
 }
 
@@ -288,9 +289,11 @@ fn a_biome_carries_a_feature_it_names_at_any_step() -> Checked {
             .collect(),
     };
     let program = program_of(&tables, &registry);
-    let other = mcrs_minecraft_registry_fixtures::biome_id(&registry, OTHER)
-        .unwrap()
-        .number();
+    let other = u8::try_from(
+        mcrs_minecraft_registry_fixtures::biome_id(&registry, OTHER)
+            .unwrap()
+            .number(),
+    )?;
 
     assert!(
         program.carries(other, 0, 0),

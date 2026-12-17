@@ -1,6 +1,6 @@
 use crate::feature_compile::{compile_generator, compile_nested, compile_placed};
 use crate::features::FeatureTables;
-use crate::generator::{Generator, Nested, Run, RunScratch, StepFeature};
+use crate::generator::{Generator, Nested, Run, StepFeature};
 use crate::resolver::{Compiled, Resolver, block_tag};
 use crate::trees::build_tree_tables;
 use fixedbitset::FixedBitSet;
@@ -8,12 +8,13 @@ use mcrs_minecraft_biome::DecorationStep;
 use mcrs_minecraft_biome::biome_climate::BiomeClimate;
 use mcrs_minecraft_block::definition::BlockDefinitions;
 use mcrs_minecraft_block_predicate::provider::Holder;
-use mcrs_minecraft_chunk::VoxelId;
 use mcrs_minecraft_registries::Registries;
 use mcrs_minecraft_resource::ResourceLocationBuf;
 use mcrs_minecraft_structure_piece::piece::LiquidSettings;
 use mcrs_minecraft_worldgen_feature::compile::{FeatureCompileError, LoadedFeatures};
-use mcrs_minecraft_worldgen_feature::placer::{FeatureRow, WorldStates};
+use mcrs_minecraft_worldgen_feature::placer::{
+    FeatureRow, OreBuffers, PlacerBuffers, SurviveRules, TreeBuffers, WorldStates,
+};
 use mcrs_minecraft_worldgen_feature::proto::{ProcessorList, processor_list};
 use mcrs_minecraft_worldgen_feature::template::{FrozenTemplate, TemplateManifest};
 use mcrs_minecraft_worldgen_structure::frozen::{
@@ -36,7 +37,6 @@ use mcrs_minecraft_worldgen_structure_place::template_piece::{
 use mcrs_minecraft_worldgen_structure_place::woodland_mansion::WoodlandMansionBlocks;
 use mcrs_minecraft_worldgen_template_place::{ChainKind, CompiledChain, compile_chain};
 use mcrs_minecraft_worldgen_tree_place::tree_tables::TreeTables;
-use mcrs_voxel::BlockPos;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -286,12 +286,11 @@ impl FeatureProgram {
         self.rungs.len()
     }
 
-    pub fn slot_of(&self, palette_biome: u16) -> Option<usize> {
-        let byte = u8::try_from(palette_biome).ok()?;
-        self.biome_slot[usize::from(byte)].map(usize::from)
+    pub fn slot_of(&self, palette_biome: u8) -> Option<usize> {
+        self.biome_slot[usize::from(palette_biome)].map(usize::from)
     }
 
-    pub fn carries(&self, palette_biome: u16, step: usize, index: usize) -> bool {
+    pub fn carries(&self, palette_biome: u8, step: usize, index: usize) -> bool {
         self.slot_of(palette_biome)
             .and_then(|slot| self.slots.get(slot))
             .is_some_and(|slot| {
@@ -302,12 +301,12 @@ impl FeatureProgram {
             })
     }
 
-    pub fn present(&self, slots: &[usize]) -> Vec<FixedBitSet> {
-        let mut present: Vec<FixedBitSet> = self
-            .features
-            .iter()
-            .map(|features| FixedBitSet::with_capacity(features.len()))
-            .collect();
+    pub fn present(&self, slots: &[usize], present: &mut Vec<FixedBitSet>) {
+        present.resize_with(self.features.len(), FixedBitSet::new);
+        for (bits, features) in present.iter_mut().zip(&self.features) {
+            bits.clear();
+            bits.grow(features.len());
+        }
         let selected = self
             .slots
             .iter()
@@ -318,15 +317,20 @@ impl FeatureProgram {
                 wanted.union_with(bits);
             }
         }
-        present
     }
 
-    pub fn run<'a>(&'a self, world: &'a WorldStates, scratch: RunScratch) -> Run<'a> {
+    pub fn run<'a>(
+        &'a self,
+        nested: &'a mut Vec<PlacerBuffers>,
+        ore: &'a mut OreBuffers,
+        tree: &'a mut Vec<TreeBuffers>,
+    ) -> Run<'a> {
         Run {
-            world,
             spawns: Vec::new(),
             moss_patch: self.moss_patch.as_deref(),
-            scratch,
+            nested,
+            ore,
+            tree,
         }
     }
 
@@ -339,17 +343,9 @@ impl FeatureProgram {
             .as_ref()
     }
 
-    pub fn would_survive(
-        &self,
-        world: &WorldStates,
-        state: VoxelId,
-        p: BlockPos,
-        get: impl FnMut(BlockPos) -> VoxelId,
-    ) -> bool {
-        world
-            .block_of(state)
-            .and_then(|block| self.trees.survive.get(&block))
-            .is_none_or(|rule| rule.test(state, p, get))
+    #[must_use]
+    pub fn survive_rules(&self) -> &SurviveRules {
+        &self.trees.survive
     }
 }
 

@@ -306,10 +306,13 @@ for it.
 
 **Wn2. The read rule.** A read at position `p` answers, in this order: the
 unit's own earlier write to `p` if there is one, anywhere in the 3×3; else the
-`Filled` block of the snapshot that holds `p`; else, outside the 3×3, air, and
-the placement reports one error. A heightmap read and a biome read outside the
-3×3 also answer fixed values (`spec/worldgen-feature.md`, FEA-BND-003,
-FEA-BND-005). The
+`Filled` block of the snapshot that holds `p`; else, outside the 3×3, air. A
+heightmap read outside the 3×3 also answers a fixed value. Neither read reports
+an error, and the placement records nothing for it
+(`spec/worldgen-feature.md`, FEA-BND-003).
+A biome read is not such a read: inside and outside the 3×3 it answers the
+stored biome that the column of `p` gets from the biomes step, and it reports
+no error (FEA-BND-007). The
 reference logs a read outside the write zone as unsafe, so the corpus does not do it; the fixed
 answer keeps the rule a pure function should a datapack do it anyway. Own
 writes are found through a written-mask of one bit per cell over the 3×3
@@ -512,7 +515,7 @@ The random source is shared by every modifier and by the generator, so the trave
 
 **Fe4. The chain is compiled to an enum and driven by reused stacks.** One
 `Vec<Modifier>` per placed feature, no boxing, no recursion; one
-`PlacerScratch` per worker with the position stack, the index stack and the
+`PlacerBuffers` per worker with the position stack, the index stack and the
 output buffer, cleared between objects and never reallocated in steady state
 (F5). The traversal is the reference's, reverse push included; a placer that
 processed outputs in emission order without reversing would draw in a

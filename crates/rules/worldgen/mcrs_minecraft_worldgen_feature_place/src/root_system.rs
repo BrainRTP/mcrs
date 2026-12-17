@@ -1,12 +1,11 @@
 use glam::IVec3;
 use mcrs_minecraft_core::HeightmapName;
 use mcrs_minecraft_random::Random;
-use mcrs_minecraft_random::worldgen::WorldgenRandom;
-use mcrs_minecraft_worldgen_feature::placer::{Predicate, StateMask, WorldGenVolume, WorldStates};
+use mcrs_minecraft_worldgen_feature::placer::{Predicate, Site, StateMask, WorldGenVolume};
 use mcrs_voxel::BlockPos;
 
+use mcrs_minecraft_worldgen_feature::placer::SurviveRule;
 use mcrs_minecraft_worldgen_tree_place::provider::StateProvider;
-use mcrs_minecraft_worldgen_tree_place::survive::SurviveRule;
 
 const BY_2D: [IVec3; 4] = [
     IVec3::new(0, 0, 1),
@@ -36,31 +35,27 @@ pub struct CompiledRootSystem {
 
 pub fn place_root_system<W>(
     config: &CompiledRootSystem,
-    world: &WorldStates,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     origin: BlockPos,
-    place_tree: impl FnMut(&mut W, &mut WorldgenRandom, BlockPos) -> bool,
+    place_tree: impl FnMut(&mut Site<'_, W>, BlockPos) -> bool,
 ) -> bool
 where
     W: WorldGenVolume,
 {
-    if !volume.is_air(origin) {
+    if !site.is_air(origin) {
         return false;
     }
-    if place_dirt_and_tree(config, world, volume, rng, origin, place_tree) {
-        place_hanging_roots(config, world, volume, rng, origin);
+    if place_dirt_and_tree(config, site, origin, place_tree) {
+        place_hanging_roots(config, site, origin);
     }
     true
 }
 
 fn place_dirt_and_tree<W>(
     config: &CompiledRootSystem,
-    world: &WorldStates,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     origin: BlockPos,
-    mut place_tree: impl FnMut(&mut W, &mut WorldgenRandom, BlockPos) -> bool,
+    mut place_tree: impl FnMut(&mut Site<'_, W>, BlockPos) -> bool,
 ) -> bool
 where
     W: WorldGenVolume,
@@ -68,20 +63,20 @@ where
     let mut working = origin;
     for step in 0..config.root_column_max_height {
         working.y += 1;
-        if volume.height(HeightmapName::WorldSurface, working.x, working.z) < working.y {
+        if site.height(HeightmapName::WorldSurface, working.x, working.z) < working.y {
             return false;
         }
-        if !config.allowed_tree_position.test(volume, working)
-            || !space_for_tree(config, world, volume, working)
+        if !config.allowed_tree_position.test(site, working)
+            || !space_for_tree(config, site, working)
         {
             continue;
         }
         let below = working - IVec3::Y;
-        if volume.holds(&world.lava_fluid, below) || !volume.holds(&world.solid, below) {
+        if site.holds(&site.states.lava_fluid, below) || !site.holds(&site.states.solid, below) {
             return false;
         }
-        if place_tree(volume, rng, working) {
-            place_dirt(config, volume, rng, origin, origin.y + step);
+        if place_tree(site, working) {
+            place_dirt(config, site, origin, origin.y + step);
             return true;
         }
     }
@@ -90,16 +85,15 @@ where
 
 fn space_for_tree<W: WorldGenVolume>(
     config: &CompiledRootSystem,
-    world: &WorldStates,
-    volume: &mut W,
+    site: &mut Site<'_, W>,
     pos: BlockPos,
 ) -> bool {
     let mut up = pos;
     for above_origin in 1..=config.required_vertical_space_for_tree {
         up.y += 1;
-        let air = volume.is_air(up);
+        let air = site.is_air(up);
         let shallow_water = above_origin < config.allowed_vertical_water_for_tree
-            && volume.holds(&world.water_fluid, up);
+            && site.holds(&site.states.water_fluid, up);
         if !air && !shallow_water {
             return false;
         }
@@ -109,7 +103,7 @@ fn space_for_tree<W: WorldGenVolume>(
         for offset in BY_2D {
             let corner = pos + offset * config.level_test_distance;
             let deviation = IVec3::Y * config.max_level_deviation;
-            if volume.is_air(corner - deviation) || !volume.is_air(corner + deviation) {
+            if site.is_air(corner - deviation) || !site.is_air(corner + deviation) {
                 return false;
             }
         }
@@ -119,21 +113,20 @@ fn space_for_tree<W: WorldGenVolume>(
 
 fn place_dirt<W: WorldGenVolume>(
     config: &CompiledRootSystem,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     origin: BlockPos,
     target_height: i32,
 ) {
     for y in origin.y..target_height {
         for _ in 0..config.root_placement_attempts {
-            let x = origin.x + rng.next_i32_bound(config.root_radius)
-                - rng.next_i32_bound(config.root_radius);
-            let z = origin.z + rng.next_i32_bound(config.root_radius)
-                - rng.next_i32_bound(config.root_radius);
+            let x = origin.x + site.rng.next_i32_bound(config.root_radius)
+                - site.rng.next_i32_bound(config.root_radius);
+            let z = origin.z + site.rng.next_i32_bound(config.root_radius)
+                - site.rng.next_i32_bound(config.root_radius);
             let at = BlockPos::new(x, y, z);
-            if volume.holds(&config.root_replaceable, at) {
-                let state = config.root_state_provider.state(volume, rng, at);
-                volume.set(at, state);
+            if site.holds(&config.root_replaceable, at) {
+                let state = config.root_state_provider.state(site, at);
+                site.set(at, state);
             }
         }
     }
@@ -141,29 +134,27 @@ fn place_dirt<W: WorldGenVolume>(
 
 fn place_hanging_roots<W: WorldGenVolume>(
     config: &CompiledRootSystem,
-    world: &WorldStates,
-    volume: &mut W,
-    rng: &mut WorldgenRandom,
+    site: &mut Site<'_, W>,
     origin: BlockPos,
 ) {
     for _ in 0..config.hanging_root_placement_attempts {
-        let x = rng.next_i32_bound(config.hanging_root_radius)
-            - rng.next_i32_bound(config.hanging_root_radius);
-        let y = rng.next_i32_bound(config.hanging_roots_vertical_span)
-            - rng.next_i32_bound(config.hanging_roots_vertical_span);
-        let z = rng.next_i32_bound(config.hanging_root_radius)
-            - rng.next_i32_bound(config.hanging_root_radius);
+        let x = site.rng.next_i32_bound(config.hanging_root_radius)
+            - site.rng.next_i32_bound(config.hanging_root_radius);
+        let y = site.rng.next_i32_bound(config.hanging_roots_vertical_span)
+            - site.rng.next_i32_bound(config.hanging_roots_vertical_span);
+        let z = site.rng.next_i32_bound(config.hanging_root_radius)
+            - site.rng.next_i32_bound(config.hanging_root_radius);
         let at = origin + IVec3::new(x, y, z);
-        if !volume.is_air(at) {
+        if !site.is_air(at) {
             continue;
         }
-        let state = config.hanging_root_state_provider.state(volume, rng, at);
+        let state = config.hanging_root_state_provider.state(site, at);
         let survives = config
             .hanging_survive
             .as_ref()
-            .is_none_or(|rule| rule.test(state, at, |q| volume.get(q)));
-        if survives && volume.holds(&world.solid, at + IVec3::Y) {
-            volume.set(at, state);
+            .is_none_or(|rule| rule.test(state, at, |q| site.get(q)));
+        if survives && site.holds(&site.states.solid, at + IVec3::Y) {
+            site.set(at, state);
         }
     }
 }
@@ -176,7 +167,8 @@ mod tests {
     use mcrs_minecraft_random::worldgen::WorldgenRandom;
 
     use super::*;
-    use mcrs_minecraft_worldgen_fixtures::{AIR, FakeVolume};
+    use mcrs_minecraft_worldgen_feature::placer::{BoxRegion, with_site};
+    use mcrs_minecraft_worldgen_fixtures::AIR;
 
     const DIRT: VoxelId = VoxelId(1);
     const ROOTED: VoxelId = VoxelId(2);
@@ -185,7 +177,7 @@ mod tests {
     const ORIGIN: BlockPos = BlockPos::new(0, 30, 0);
     const SURFACE: i32 = 63;
 
-    fn fixture() -> (CompiledRootSystem, FakeVolume) {
+    fn fixture() -> (CompiledRootSystem, BoxRegion) {
         let config = CompiledRootSystem {
             required_vertical_space_for_tree: 3,
             level_test_distance: 0,
@@ -207,17 +199,17 @@ mod tests {
             hanging_survive: None,
         };
 
-        let mut volume = FakeVolume::default();
+        let mut volume = BoxRegion::arena();
         volume.world.solid = mask_of([DIRT]);
         for x in -8..=8 {
             for z in -8..=8 {
                 for y in 0..=SURFACE {
-                    volume.blocks.insert((x, y, z), DIRT);
+                    volume.seed(BlockPos::new(x, y, z), DIRT);
                 }
-                volume.heights.insert((x, z), 200);
+                volume.set_height(x, z, 200);
             }
         }
-        volume.blocks.insert((ORIGIN.x, ORIGIN.y, ORIGIN.z), AIR);
+        volume.seed(BlockPos::new(ORIGIN.x, ORIGIN.y, ORIGIN.z), AIR);
         (config, volume)
     }
 
@@ -226,18 +218,15 @@ mod tests {
         let (config, mut volume) = fixture();
         let mut rng = WorldgenRandom::new(4242);
         let mut planted = None;
-        let world = volume.world.clone();
-        assert!(place_root_system(
+        assert!(with_site(&mut volume, &mut rng, |site| place_root_system(
             &config,
-            &world,
-            &mut volume,
-            &mut rng,
+            site,
             ORIGIN,
-            |_, _, at| {
+            |_, at| {
                 planted = Some(at);
                 true
             }
-        ));
+        )));
         assert_eq!(
             planted,
             Some(BlockPos::new(0, SURFACE + 1, 0)),
@@ -274,7 +263,7 @@ mod tests {
             volume
                 .writes
                 .iter()
-                .all(|((_, y, _), state)| *state != ROOTED || (ORIGIN.y..SURFACE).contains(y)),
+                .all(|(pos, state)| *state != ROOTED || (ORIGIN.y..SURFACE).contains(&pos.y)),
             "rooted dirt stays between the origin and the tree: {:?}",
             volume.writes
         );
@@ -283,18 +272,15 @@ mod tests {
     #[test]
     fn an_origin_that_is_not_air_places_nothing() {
         let (config, mut volume) = fixture();
-        volume.blocks.insert((ORIGIN.x, ORIGIN.y, ORIGIN.z), DIRT);
+        volume.seed(BlockPos::new(ORIGIN.x, ORIGIN.y, ORIGIN.z), DIRT);
         let mut rng = WorldgenRandom::new(4242);
         let before = rng.clone();
-        let world = volume.world.clone();
-        assert!(!place_root_system(
+        assert!(!with_site(&mut volume, &mut rng, |site| place_root_system(
             &config,
-            &world,
-            &mut volume,
-            &mut rng,
+            site,
             ORIGIN,
-            |_, _, _| panic!("no tree is planted")
-        ));
+            |_, _| panic!("no tree is planted")
+        )));
         assert!(volume.writes.is_empty());
         assert_eq!(rng, before, "and it draws nothing");
     }
@@ -304,18 +290,15 @@ mod tests {
         let (config, mut volume) = fixture();
         let mut rng = WorldgenRandom::new(4242);
         let mut attempts = 0;
-        let world = volume.world.clone();
-        assert!(place_root_system(
+        assert!(with_site(&mut volume, &mut rng, |site| place_root_system(
             &config,
-            &world,
-            &mut volume,
-            &mut rng,
+            site,
             ORIGIN,
-            |_, _, _| {
+            |_, _| {
                 attempts += 1;
                 false
             }
-        ));
+        )));
         assert!(attempts > 0, "the nested feature was offered a position");
         assert!(volume.writes.is_empty(), "{:?}", volume.writes);
     }
