@@ -1,7 +1,7 @@
 use crate::SimulationVolume;
-use crate::access::{PartitionKind, SectionProperties};
+use crate::access::SectionProperties;
 use crate::chain::{Frame, has_direction_after, neighbour, next_direction};
-use crate::message::{ChainOrigin, Message, MessageBody, UpdateRequest};
+use crate::message::{Message, MessageBody, UpdateRequest};
 use crate::output::{BlockWrite, Destroyed, StepOutput};
 use crate::region::Region;
 use crate::shard::{BlockShard, Env, KernelConfig, StepState};
@@ -9,9 +9,7 @@ use mcrs_minecraft_block_behaviour::{
     BlockBehaviour, BlockFacts, Movement, StepBlocks, StepSchedule, StepUpdates, StepWrites,
 };
 use mcrs_minecraft_core::Direction;
-use mcrs_minecraft_random_tick::{
-    BlockUpdateFlags, Footprints, GameTick, ShardId, SubTick, TickKey,
-};
+use mcrs_minecraft_random_tick::{BlockUpdateFlags, Footprints, GameTick, SubTick, TickKey};
 use mcrs_minecraft_scheduled_tick::{Kinds, TickUrgency};
 use mcrs_minecraft_simulation_queue::{BlockEvent, QueuedEvent};
 use mcrs_minecraft_simulation_queue::{ChainOrder, OrderingPolicy};
@@ -28,23 +26,19 @@ pub(crate) enum Lane {
     Dropped,
 }
 
-fn tick_lane(kind: PartitionKind, access: Access, properties: SectionProperties) -> Lane {
-    match (access, kind) {
-        (Access::Write, PartitionKind::Shard)
-            if properties.contains(SectionProperties::ACCEPTS_TICKS) =>
-        {
-            Lane::Own
-        }
-        (Access::Read | Access::Foreign, _) | (Access::Write, PartitionKind::Cell) => Lane::Away,
+fn tick_lane(access: Access, properties: SectionProperties) -> Lane {
+    match access {
+        Access::Write if properties.contains(SectionProperties::ACCEPTS_TICKS) => Lane::Own,
+        Access::Read | Access::Foreign => Lane::Away,
         _ => Lane::Dropped,
     }
 }
 
-fn event_lane(kind: PartitionKind, access: Access) -> Lane {
-    match (access, kind) {
-        (Access::Write | Access::Unloaded, PartitionKind::Shard) => Lane::Own,
-        (Access::Read | Access::Foreign, _) | (Access::Write, PartitionKind::Cell) => Lane::Away,
-        _ => Lane::Dropped,
+fn event_lane(access: Access) -> Lane {
+    match access {
+        Access::Write | Access::Unloaded => Lane::Own,
+        Access::Read | Access::Foreign => Lane::Away,
+        Access::Outside => Lane::Dropped,
     }
 }
 
@@ -65,8 +59,6 @@ pub(crate) struct Cx<'a, K: Kinds, V, F, B> {
     pub(crate) facts: &'a F,
     pub(crate) behaviour: &'a B,
     pub(crate) config: &'a KernelConfig,
-    pub(crate) kind: PartitionKind,
-    pub(crate) partition: ShardId,
     pub(crate) now: GameTick,
     pub(crate) chain_order: ChainOrder,
     pub(crate) task: Option<TileCx<'a, K>>,
@@ -107,8 +99,6 @@ where
             facts: env.facts,
             behaviour: env.behaviour,
             config: env.config,
-            kind: env.kind,
-            partition: env.partition,
             now,
             chain_order: env.policy.chain_order(),
             task: None,
@@ -151,22 +141,11 @@ where
 
     pub(crate) fn lane_for_tick(&self, pos: BlockPos) -> Lane {
         let section = SectionPos::from(pos);
-        tick_lane(
-            self.kind,
-            self.volume.access(section),
-            self.volume.properties(section),
-        )
+        tick_lane(self.volume.access(section), self.volume.properties(section))
     }
 
     pub(crate) fn lane_for_event(&self, pos: BlockPos) -> Lane {
-        event_lane(self.kind, self.volume.access(SectionPos::from(pos)))
-    }
-
-    pub(crate) fn origin_at(&self, stamp: SubTick) -> ChainOrigin {
-        ChainOrigin {
-            stamp,
-            partition: self.partition,
-        }
+        event_lane(self.volume.access(SectionPos::from(pos)))
     }
 
     pub(crate) fn send(&mut self, stamp: SubTick, body: MessageBody<K>) {
@@ -176,12 +155,7 @@ where
     }
 
     fn defer(&mut self, stamp: SubTick, body: MessageBody<K>) {
-        let origin = self.origin_at(stamp);
-        self.out.outbound.push(Message {
-            stamp,
-            origin,
-            body,
-        });
+        self.out.outbound.push(Message { stamp, body });
     }
 
     fn schedule_tick(
@@ -665,17 +639,12 @@ where
         }
         if outermost {
             self.drain_chain();
-            self.shard.chain.end(&mut self.out.chains);
+            self.shard.chain.end();
         }
     }
 
-    pub(crate) fn seed_chain(
-        &mut self,
-        origin: ChainOrigin,
-        offered: u32,
-        run: &[Message<K>],
-    ) -> u32 {
-        self.shard.chain.seed(origin, offered);
+    pub(crate) fn seed_chain(&mut self, run: &[Message<K>]) {
+        self.shard.chain.seed();
         for message in run {
             self.shard.clock.observe(message.stamp);
             if let MessageBody::Update(request) = message.body {
@@ -683,9 +652,7 @@ where
             }
         }
         self.drain_chain();
-        let ended = self.shard.chain.count();
-        self.shard.chain.end(&mut self.out.chains);
-        ended
+        self.shard.chain.end();
     }
 
     fn admit(&mut self, request: UpdateRequest<K>) {
@@ -706,11 +673,8 @@ where
             return;
         }
         let stamp = self.shard.clock.stamp(self.now);
-        let own = self.origin_at(stamp);
-        let origin = self.shard.chain.sent_from(own);
         self.out.outbound.push(Message {
             stamp,
-            origin,
             body: MessageBody::Update(request),
         });
     }

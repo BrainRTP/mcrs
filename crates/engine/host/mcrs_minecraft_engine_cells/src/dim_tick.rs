@@ -15,15 +15,13 @@ use mcrs_minecraft_engine_section::ColumnPosComponent;
 use mcrs_minecraft_environment::WorldClocks;
 use mcrs_voxel::SectionPos;
 
-use crate::cell_mail;
-use crate::cell_mail::{CellInbox, CellMail};
 use crate::own_players::OwnPlayers;
 use mcrs_minecraft_engine_access::{BanList, EditBans, EditWhitelist, Whitelist};
 use mcrs_minecraft_engine_bus::{ColumnRequest, EditClock, GameTime};
 use mcrs_minecraft_engine_channel::{
     ClientOutput, CommandHandoff, DimMail, ForeignPlayers, HeldJoins, RosterRow, ToDim,
 };
-use mcrs_minecraft_engine_column_streams::{ColumnRequests, RemoteTicket};
+use mcrs_minecraft_engine_column_streams::ColumnRequests;
 use mcrs_minecraft_engine_columns::{
     ColumnProduction, ColumnStoreInput, ColumnStoreLink, ColumnStoreOutput, GenerationWant,
 };
@@ -68,7 +66,6 @@ pub struct DimInput {
     pub(crate) serverbound: Vec<InboundPlayerPacket>,
     pub(crate) entity_id_grant: Option<EntityIdRange>,
     pub(crate) column_requests: Vec<ColumnRequest>,
-    pub(crate) cell_mail: CellMail,
     pub(crate) store_answers: Vec<ColumnStoreOutput>,
     pub(crate) generated_answers: Vec<ColumnStoreOutput>,
 }
@@ -85,7 +82,6 @@ pub struct DimOutput {
     pub(crate) ban_edits: Vec<EditBans>,
     pub(crate) ops_edits: Vec<EditOps>,
     pub(crate) server_edits: Vec<ServerEdit>,
-    pub(crate) cell_mail: CellMail,
     pub(crate) store_inputs: Vec<ColumnStoreInput>,
     pub(crate) generation_asks: Vec<GenerationWant>,
     pub(crate) player_save_failed: bool,
@@ -125,9 +121,6 @@ fn is_idle(world: &mut World) -> bool {
         .get_resource::<DimInbox>()
         .is_none_or(DimInbox::is_empty)
         && world
-            .get_resource::<CellInbox>()
-            .is_none_or(|inbox| inbox.0.is_empty())
-        && world
             .get_resource::<ColumnRequests>()
             .is_none_or(|requests| requests.0.is_empty())
         && world
@@ -146,9 +139,8 @@ fn is_idle(world: &mut World) -> bool {
 }
 
 fn holds_busy_entity(world: &World) -> bool {
-    let busy: [Option<ComponentId>; 4] = [
+    let busy: [Option<ComponentId>; 3] = [
         world.component_id::<Player>(),
-        world.component_id::<RemoteTicket>(),
         world.component_id::<SectionPos>(),
         world.component_id::<ColumnPosComponent>(),
     ];
@@ -219,12 +211,6 @@ fn apply_input(world: &mut World, _tick: Tick, input: DimInput) {
         inbox.control.extend(input.control);
         inbox.serverbound.extend(input.serverbound);
     }
-    if !input.cell_mail.is_empty()
-        && let Some(mut inbox) = world.get_resource_mut::<CellInbox>()
-    {
-        let mut mail = input.cell_mail;
-        inbox.0.append(&mut mail);
-    }
     if !input.column_requests.is_empty()
         && let Some(mut requests) = world.get_resource_mut::<ColumnRequests>()
     {
@@ -246,7 +232,6 @@ fn take_output(world: &mut World) -> DimOutput {
     let mut output = DimOutput::default();
     world.remove_resource::<mcrs_minecraft_engine_columns::SaveRequest>();
     mcrs_minecraft_engine_player_flow::depart_players(world, &mut output.departures);
-    cell_mail::take_cell_mail(world, &mut output.cell_mail);
     drain_into(world, &mut output.client.packets);
     if let Some(mut released) = world.get_resource_mut::<Messages<OutboundPlayerReleased>>() {
         output
@@ -368,7 +353,6 @@ mod tests {
             serverbound: Vec::new(),
             entity_id_grant: None,
             column_requests: Vec::new(),
-            cell_mail: CellMail::default(),
             store_answers: Vec::new(),
             generated_answers: Vec::new(),
         }

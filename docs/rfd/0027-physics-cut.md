@@ -74,7 +74,7 @@ the witnesses.
 
 `server_part` with `server_jump`, `ColliderEnds`, and `limit_piston` with `PistonSums` have
 callers only in `tests/it`. `docs/physics-architecture.md` plans a caller for each of them:
-section 8.6 for the server part of a player, section 3.5 for `ColliderEnds`. The specification
+section 8.6 for the server part of a player, section 6.2 for `ColliderEnds`. The specification
 `docs/spec/entity-physics.md` gives the rule of each. Thus they are not speculative code, and
 this RFD keeps them.
 
@@ -594,7 +594,7 @@ write this RFD reads it. Its objections go here.
 - RFD 26: The cut criteria for a crate that has no witness.
   `docs/rfd/0026-crate-cut-criteria.md`.
 - `AGENTS.md`, sections "Layers" and "Ownership, locks, dispatch and allocation".
-- `docs/physics-architecture.md`, sections 3.5, 8.6 and 8.7.
+- `docs/physics-architecture.md`, sections 8.6 and 8.7.
 - `docs/spec/entity-physics.md`.
 - `docs/spec/movement-checks.md`, MVC-VAN-008 and MVC-VAN-009, and the table of layers.
 

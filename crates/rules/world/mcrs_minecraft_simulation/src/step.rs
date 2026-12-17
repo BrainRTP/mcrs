@@ -1,5 +1,5 @@
 use crate::SimulationVolume;
-use crate::access::{PartitionKind, SimulatedSections};
+use crate::access::SimulatedSections;
 use crate::cx::{Cx, Lane, bump};
 use crate::message::{Message, MessageBody};
 use crate::output::{StepError, StepOutput};
@@ -12,7 +12,6 @@ use mcrs_minecraft_simulation_queue::OrderingPolicy;
 use mcrs_minecraft_simulation_queue::{BlockEvent, Drained};
 use mcrs_minecraft_volume::{Access, Volume};
 use mcrs_voxel::SectionPos;
-use rustc_hash::FxHashMap;
 use std::mem::take;
 
 fn runs_ticks<V: SimulatedSections>(volume: &V, section: SectionPos) -> bool {
@@ -29,22 +28,11 @@ fn delivers_events<V: SimulatedSections>(volume: &V, section: SectionPos) -> boo
             .contains(crate::SectionProperties::DELIVERS_BLOCK_EVENTS)
 }
 
-fn validate<K: Kinds, V: Volume>(
-    volume: &V,
-    kind: PartitionKind,
-    inbound: &[Message<K>],
-) -> Result<(), StepError> {
+fn validate<K: Kinds, V: Volume>(volume: &V, inbound: &[Message<K>]) -> Result<(), StepError> {
     for message in inbound {
         let section = message.section();
         if matches!(volume.access(section), Access::Read | Access::Foreign) {
             return Err(StepError::NotOwned { section });
-        }
-        let queued = !matches!(
-            message.body,
-            MessageBody::Set { .. } | MessageBody::Update(_)
-        );
-        if kind == PartitionKind::Cell && queued {
-            return Err(StepError::NoQueues { section });
         }
     }
     Ok(())
@@ -66,7 +54,7 @@ where
     P: OrderingPolicy,
 {
     state.shard.chain.reset();
-    validate(&*volume, env.kind, input.inbound)?;
+    validate(&*volume, input.inbound)?;
     let mut cx = Cx::new(state, volume, out, env, at.now);
     ingress(&mut cx, input);
     match at.phase {
@@ -89,7 +77,6 @@ where
     F: BlockFacts<K>,
     B: BlockBehaviour<K>,
 {
-    let mut carried = FxHashMap::default();
     let mut rest = input.inbound;
     while let Some((first, tail)) = rest.split_first() {
         if !is_update(first) {
@@ -97,24 +84,11 @@ where
             rest = tail;
             continue;
         }
-        let length = rest
-            .iter()
-            .take_while(|message| is_update(message) && message.origin == first.origin)
-            .count();
+        let length = rest.iter().take_while(|message| is_update(message)).count();
         let Some((run, after)) = rest.split_at_checked(length) else {
             return;
         };
-        let offered = carried.get(&first.origin).copied().unwrap_or_else(|| {
-            input
-                .ledgers
-                .iter()
-                .filter(|ledger| ledger.origin == first.origin)
-                .map(|ledger| ledger.offered)
-                .max()
-                .unwrap_or(0)
-        });
-        let ended = cx.seed_chain(first.origin, offered, run);
-        carried.insert(first.origin, ended);
+        cx.seed_chain(run);
         rest = after;
     }
 }
