@@ -14,6 +14,7 @@ pub enum Check {
     ExampleDependencies,
     Wasm32,
     NoStd,
+    OwnFeatures,
     Keys,
     CrateMap,
     Debt,
@@ -37,6 +38,7 @@ impl Check {
             Check::ExampleDependencies => "example-dependencies",
             Check::Wasm32 => "wasm32",
             Check::NoStd => "no-std",
+            Check::OwnFeatures => "own-features",
             Check::Keys => "keys",
             Check::CrateMap => "crate-map",
             Check::Debt => "debt",
@@ -53,6 +55,7 @@ impl Check {
                 | Check::NoBevy
                 | Check::Wasm32
                 | Check::NoStd
+                | Check::OwnFeatures
         )
     }
 
@@ -119,7 +122,7 @@ impl Trigger {
                 "in CI on every pull request and every push to main: the tests of the changed crates and their dependents"
             }
             Trigger::Portability => {
-                "in CI on every pull request and every push to main: the layer and profile dependency checks, the builds without Bevy, for wasm32 and for a target without std"
+                "on demand, not in CI: the layer and profile dependency checks, the builds without Bevy, for wasm32 and for a target without std, and each changed crate and its direct dependents built with only their own features"
             }
             Trigger::Full => "the whole test suite, exhaustive sweeps included",
             Trigger::Gpu => "the tests that need a Metal GPU",
@@ -140,10 +143,7 @@ impl Trigger {
 
     #[cfg(test)]
     pub const fn runs_on_every_pull_request(self) -> bool {
-        matches!(
-            self,
-            Trigger::Lint | Trigger::Clippy | Trigger::Test | Trigger::Portability
-        )
+        matches!(self, Trigger::Lint | Trigger::Clippy | Trigger::Test)
     }
 
     pub fn parse(name: &str) -> Option<Trigger> {
@@ -154,8 +154,8 @@ impl Trigger {
 pub const fn checks(trigger: Trigger) -> &'static [Check] {
     use Check::{
         Clippy, Comments, CrateMap, Debt, EcsLint, ExampleDependencies, Fmt, Keys,
-        LayerDependencies, Layers, NoBevy, NoStd, Parity, Profiles, RegistryModel, Test,
-        UnusedDependencies, Wasm32,
+        LayerDependencies, Layers, NoBevy, NoStd, OwnFeatures, Parity, Profiles, RegistryModel,
+        Test, UnusedDependencies, Wasm32,
     };
     match trigger {
         Trigger::Edit => &[Fmt],
@@ -182,6 +182,7 @@ pub const fn checks(trigger: Trigger) -> &'static [Check] {
             ExampleDependencies,
             Wasm32,
             NoStd,
+            OwnFeatures,
         ],
     }
 }
@@ -244,15 +245,7 @@ mod tests {
             .into_iter()
             .filter(|t| t.runs_on_every_pull_request())
             .collect();
-        assert_eq!(
-            every,
-            [
-                Trigger::Lint,
-                Trigger::Clippy,
-                Trigger::Test,
-                Trigger::Portability
-            ]
-        );
+        assert_eq!(every, [Trigger::Lint, Trigger::Clippy, Trigger::Test]);
     }
 
     #[test]
