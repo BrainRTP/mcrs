@@ -1261,8 +1261,11 @@ these conditions is true. A parity test compares the result, and not which condi
    or `minecraft:charged_projectiles` has a count larger than its own maximum stack size.
 3. The count is larger than the maximum stack size.
 4. The stack is broken (STK-DMG-004).
+5. An effective component `minecraft:bundle_contents` has a weight out of range (`bundle.md`,
+   BND-WGT-004). A weight larger than 1 is not a reason to reject.
 
-A document for bundles states one more condition for `minecraft:bundle_contents`.
+Condition 5 is `source_suggested_black_box_confirmed` (`bundle.md`, experiment BND-E1:
+`bundle-out-of-range-strict`).
 
 **STK-VAL-002** (`source_suggested`, semantic). Strict validation applies in these places:
 
@@ -2675,9 +2678,9 @@ are not equal.
 |-------|------------|-------|--------|-----------|
 | `(value)` | list of item template (STK-SHP-050) | no limit on the length | necessary | list of item template |
 
-The order of the list has a meaning. The writers keep the order. The value has no other field. A
-document for bundles states the weight of the contents, the selected element and the extra check of
-strict validation (STK-VAL-001).
+The order of the list has a meaning. The writers keep the order. The value has no other field.
+`bundle.md` states the weight of the contents and a write into its entries. The selected element
+and the extra check of strict validation (STK-VAL-001) are in section "Unresolved".
 
 For example, `["minecraft:arrow",{"id":"minecraft:arrow","count":1,"components":{"minecraft:max_stack_size":64}}]`
 gives the saved form
@@ -3968,6 +3971,9 @@ component. Most of them have the key `minecraft:default`.
   integer of an int field of a text, with no limit of 64 bits. D13 gives the nearest limit for a
   number out of the range -2^63 to 2^64 − 1, and the nearest double for more than 15 significant
   digits. Does D13 also apply to a text, or does the reader of a text keep the exact value?
+- **U9**: STK-SHP-051. The selected element of `minecraft:bundle_contents` has no rule.
+  `bundle.md` states the weight, the condition of strict validation (BND-WGT-004) and the writes
+  into the entries only.
 
 ## 11. Experiments
 
