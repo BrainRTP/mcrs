@@ -1,0 +1,104 @@
+{
+  "target": {
+    "operators": [
+      "killaprobe"
+    ]
+  },
+  "steps": [
+    {
+      "id": "join-a",
+      "join": "killaprobe"
+    },
+    {
+      "id": "join-b",
+      "join": "killbprobe"
+    },
+    {
+      "id": "console-no-entity",
+      "console": {
+        "lines": [
+          "kill"
+        ]
+      }
+    },
+    {
+      "id": "prepare",
+      "console": {
+        "lines": [
+          "difficulty peaceful",
+          "kill @e[type=!player]",
+          "gamerule immediate_respawn false",
+          "summon minecraft:pig ~ ~ ~ {NoAI:1b,UUID:[I;1,2,3,4]}",
+          "summon minecraft:marker ~ ~ ~ {UUID:[I;5,6,7,8]}"
+        ]
+      }
+    },
+    {
+      "id": "pig-twice",
+      "console": {
+        "lines": [
+          "kill @e[type=minecraft:pig]",
+          "kill @e[type=minecraft:pig]",
+          "kill 00000001-0000-0002-0000-000300000004",
+          "execute if entity 00000001-0000-0002-0000-000300000004"
+        ]
+      }
+    },
+    {
+      "id": "marker-twice",
+      "console": {
+        "lines": [
+          "kill 00000005-0000-0006-0000-000700000008",
+          "kill 00000005-0000-0006-0000-000700000008",
+          "kill @e[type=minecraft:marker]"
+        ]
+      }
+    },
+    {
+      "id": "dead-player",
+      "console": {
+        "lines": [
+          "kill killbprobe",
+          "execute if entity @a",
+          "execute if entity @e[type=minecraft:player]",
+          "kill killbprobe",
+          "kill @e[type=minecraft:player,name=killbprobe]"
+        ]
+      }
+    },
+    {
+      "id": "stand-prepare",
+      "console": {
+        "lines": [
+          "kill @e[type=!player]",
+          "kill @e[type=minecraft:item]",
+          "summon minecraft:armor_stand ~ ~ ~ {UUID:[I;9,10,11,12],equipment:{head:{id:\"minecraft:iron_helmet\",count:1}}}"
+        ]
+      }
+    },
+    {
+      "id": "stand-twice",
+      "console": {
+        "lines": [
+          "kill 00000009-0000-000a-0000-000b0000000c",
+          "kill 00000009-0000-000a-0000-000b0000000c",
+          "execute if entity 00000009-0000-000a-0000-000b0000000c"
+        ]
+      }
+    },
+    {
+      "id": "stand-drops.wait",
+      "wait": {
+        "ms": 2000
+      }
+    },
+    {
+      "id": "stand-drops",
+      "console": {
+        "lines": [
+          "execute if entity @e[type=minecraft:item]"
+        ]
+      }
+    }
+  ]
+}
