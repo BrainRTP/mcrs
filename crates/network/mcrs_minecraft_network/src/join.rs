@@ -22,8 +22,10 @@ use mcrs_minecraft_protocol::configuration::{
     ServerboundClientInformation, ServerboundCustomPayload, ServerboundFinishConfiguration,
     ServerboundKeepAlive, ServerboundSelectKnownPacks,
 };
+use mcrs_minecraft_protocol::frame::Identity;
 use mcrs_minecraft_protocol::handshake::Intent;
 use mcrs_minecraft_protocol::handshake::ServerboundHandshake;
+use mcrs_minecraft_protocol::login::GameProfile;
 use mcrs_minecraft_protocol::login::{
     ClientboundApplyOptions, ClientboundKey, ClientboundLoginDisconnect, ClientboundLoginFinished,
     LoginCompression, OptionFlags,
@@ -33,8 +35,10 @@ use mcrs_minecraft_protocol::login::{
 };
 use mcrs_minecraft_protocol::login_26_3;
 use mcrs_minecraft_protocol::uuid::Uuid;
-use mcrs_minecraft_protocol::{Bounded, CompressionThreshold, Packet, VarInt, WritePacket};
-use mcrs_minecraft_protocol::{KeyForm, LoginVersion, SwitchMode};
+use mcrs_minecraft_protocol::{
+    Bounded, CompressionThreshold, Decode, PROTOCOL_26_2, Packet, VarInt, WritePacket,
+};
+use mcrs_minecraft_protocol::{EndpointProfile, KeyForm, SwitchMode};
 use mcrs_minecraft_session::JoinFailure;
 #[cfg(not(target_family = "wasm"))]
 use mcrs_minecraft_session::{DEFAULT_JOIN_URL, JoinRequest, SessionCall};
@@ -132,6 +136,11 @@ pub struct ServerProfile {
     pub username: String,
 }
 
+pub struct LoggedIn {
+    pub profile: ServerProfile,
+    pub endpoint: &'static EndpointProfile,
+}
+
 pub struct Joined {
     pub connection: RawConnection,
     pub profile: ServerProfile,
@@ -148,7 +157,7 @@ pub async fn join<S: ByteStream>(io: PacketIo<S>, join: Join) -> anyhow::Result<
 }
 
 pub async fn configure<S: ByteStream>(mut io: PacketIo<S>, join: Join) -> anyhow::Result<Joined> {
-    let (profile, login_version) = log_in(&mut io, &join).await?;
+    let LoggedIn { profile, endpoint } = log_in(&mut io, &join).await?;
     write_first_configuration_packets(&mut io, join.view_distance);
     io.flush().await?;
 
@@ -175,23 +184,26 @@ pub async fn configure<S: ByteStream>(mut io: PacketIo<S>, join: Join) -> anyhow
         join.server_address, join.server_port, profile.username
     );
     Ok(Joined {
-        connection: io.into_raw_connection(join.remote_addr, login_version, Inbound::FromServer),
+        connection: io.into_raw_connection(
+            join.remote_addr,
+            endpoint,
+            Inbound::FromServer,
+            Identity,
+            None,
+        ),
         profile,
         configuration,
     })
 }
 
-async fn log_in<S: ByteStream>(
-    io: &mut PacketIo<S>,
-    join: &Join,
-) -> anyhow::Result<(ServerProfile, LoginVersion)> {
-    let Some(login_version) = LoginVersion::of(join.protocol_version) else {
+pub async fn log_in<S: ByteStream>(io: &mut PacketIo<S>, join: &Join) -> anyhow::Result<LoggedIn> {
+    let Some(endpoint) = EndpointProfile::of(join.protocol_version) else {
         bail!(
             "no login switch mode is known for protocol version {}",
             join.protocol_version
         );
     };
-    let switch_mode = login_version.switch_mode();
+    let switch_mode = endpoint.switch_mode();
     io.send_packet(&ServerboundHandshake {
         protocol_version: VarInt(join.protocol_version),
         server_address: Bounded(join.server_address.as_str()),
@@ -221,10 +233,10 @@ async fn log_in<S: ByteStream>(
                 !io.cipher_inbound_is_on() && keys.is_none(),
                 "a second key exchange"
             );
-            match login_version.key_form() {
+            match endpoint.key_form() {
                 KeyForm::Rsa => rsa_key_exchange(io, join, &body).await?,
                 KeyForm::X25519 => {
-                    keys = Some(x25519_key_exchange(io, join, login_version, &body).await?);
+                    keys = Some(x25519_key_exchange(io, join, endpoint, &body).await?);
                 }
             }
         } else if id == ClientboundApplyOptions::ID && switch_mode == SwitchMode::Acknowledged {
@@ -237,6 +249,16 @@ async fn log_in<S: ByteStream>(
             io.compression_announced(threshold, switch_mode);
         } else if id == ClientboundLoginFinished::ID {
             let (profile, options) = match switch_mode {
+                SwitchMode::Immediate if endpoint.protocol() < PROTOCOL_26_2 => {
+                    let mut rest = body.as_ref();
+                    let profile = GameProfile::decode(&mut rest)?;
+                    ensure!(
+                        rest.is_empty(),
+                        "{} bytes left over in login_finished",
+                        rest.len()
+                    );
+                    (profile, OptionFlags::new())
+                }
                 SwitchMode::Immediate => (
                     decode_body::<login_26_3::ClientboundLoginFinished>(&body)?.profile,
                     OptionFlags::new(),
@@ -257,7 +279,7 @@ async fn log_in<S: ByteStream>(
             bail!("unexpected login packet {id:#04x}");
         }
     };
-    Ok((profile, login_version))
+    Ok(LoggedIn { profile, endpoint })
 }
 
 async fn rsa_key_exchange<S: ByteStream>(
@@ -294,7 +316,7 @@ async fn rsa_key_exchange<S: ByteStream>(
 async fn x25519_key_exchange<S: ByteStream>(
     io: &mut PacketIo<S>,
     join: &Join,
-    login_version: LoginVersion,
+    endpoint: &EndpointProfile,
     body: &[u8],
 ) -> anyhow::Result<StreamKeyPair> {
     let key = decode_body::<ClientboundKey>(body)?;
@@ -303,7 +325,7 @@ async fn x25519_key_exchange<S: ByteStream>(
     let secret = pair.agree(&server_key)?;
     let public = pair.public();
     let parameters = LoginParameters {
-        protocol_version: u32::try_from(login_version.protocol_version())?,
+        protocol_version: u32::try_from(endpoint.protocol())?,
         salt: key.salt,
         authenticate: key.authenticate,
         name_a: key.server_id.0,
