@@ -3,7 +3,7 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::message::{Message, Messages};
 use bevy_ecs::query::Has;
 use bevy_ecs::system::{Commands, Local, Query, Res, ResMut};
-use mcrs_minecraft_damage::{HealthState, HitRecordState, HurtTimersState};
+use mcrs_minecraft_damage::{HURT_COOLDOWN, HealthState, HitRecordState, HurtTimersState};
 use mcrs_minecraft_engine_entity::Player;
 
 use crate::health::TimerWork;
@@ -25,6 +25,35 @@ impl HealthRequest {
     }
 
     #[must_use]
+    pub const fn received(target: Entity, health: f32) -> Self {
+        Self {
+            target,
+            write: HealthWrite::Received { health },
+        }
+    }
+
+    #[must_use]
+    pub const fn set_damage_cooldown(target: Entity, ticks: u8) -> Self {
+        Self {
+            target,
+            write: HealthWrite::SetDamageCooldown { ticks },
+        }
+    }
+
+    #[must_use]
+    pub const fn damage_event(target: Entity) -> Self {
+        Self::set_damage_cooldown(target, HURT_COOLDOWN)
+    }
+
+    #[must_use]
+    pub const fn set_absorption(target: Entity, absorption: f32) -> Self {
+        Self {
+            target,
+            write: HealthWrite::SetAbsorption { absorption },
+        }
+    }
+
+    #[must_use]
     pub const fn reset(target: Entity, max_health: f32) -> Self {
         Self {
             target,
@@ -37,6 +66,9 @@ impl HealthRequest {
 pub enum HealthWrite {
     Reset { max_health: f32 },
     Set { health: f32 },
+    Received { health: f32 },
+    SetDamageCooldown { ticks: u8 },
+    SetAbsorption { absorption: f32 },
 }
 
 type Targets<'w, 's> = Query<
@@ -86,6 +118,12 @@ pub(crate) fn apply_health_requests(
                     next_record = HitRecordState::default();
                 }
                 HealthWrite::Set { health } => next_health.health = health,
+                HealthWrite::Received { health } => {
+                    next_timers.follow_received_health(next_health.health, health);
+                    next_health.health = health;
+                }
+                HealthWrite::SetDamageCooldown { ticks } => next_timers.damage_cooldown = ticks,
+                HealthWrite::SetAbsorption { absorption } => next_health.absorption = absorption,
             }
         }
         health.set_if_neq(Health::new(next_health));

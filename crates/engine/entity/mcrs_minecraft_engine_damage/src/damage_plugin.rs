@@ -42,6 +42,33 @@ impl Plugin for HealthRequestPlugin {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+pub struct HurtTimerCountPlugin;
+
+impl Plugin for HurtTimerCountPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<TimerWork>();
+        app.configure_sets(
+            FixedUpdate,
+            DamageSet::Count
+                .run_if(tick_runs_normally)
+                .in_set(GameTickSystems),
+        );
+        app.configure_sets(FixedUpdate, DamageSet::PlayerCount.in_set(GameTickSystems));
+        app.add_systems(
+            FixedUpdate,
+            (
+                count_timers
+                    .run_if(has_other_timers)
+                    .in_set(DamageSet::Count),
+                count_player_timers
+                    .run_if(has_player_timers)
+                    .in_set(DamageSet::PlayerCount),
+            ),
+        );
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
 pub struct DamagePlugin;
 
 impl Plugin for DamagePlugin {
@@ -49,7 +76,9 @@ impl Plugin for DamagePlugin {
         app.init_resource::<PendingHits>();
         app.init_resource::<CommandHits>();
         app.init_resource::<DamageTypeRules>();
-        app.init_resource::<TimerWork>();
+        if !app.is_plugin_added::<HurtTimerCountPlugin>() {
+            app.add_plugins(HurtTimerCountPlugin);
+        }
         app.add_message::<Damaged>();
         app.add_message::<Died>();
         app.add_message::<HealthRequest>();
@@ -72,9 +101,7 @@ impl Plugin for DamagePlugin {
             DamageSet::Count
                 .after(DamageSet::PacketReport)
                 .before(TickSet::Simulate)
-                .before(MotionPass)
-                .run_if(tick_runs_normally)
-                .in_set(GameTickSystems),
+                .before(MotionPass),
         );
         app.configure_sets(
             FixedUpdate,
@@ -96,7 +123,6 @@ impl Plugin for DamagePlugin {
                 .in_set(TickSet::WorldWrite)
                 .after(DamageSet::Report),
         );
-        app.configure_sets(FixedUpdate, DamageSet::PlayerCount.in_set(GameTickSystems));
         add_command_settle(app);
         app.add_systems(
             FixedUpdate,
@@ -111,16 +137,10 @@ impl Plugin for DamagePlugin {
                     .with_input(ApplyOrder::Queue)
                     .run_if(has_pending_hits)
                     .in_set(DamageSet::PacketApply),
-                count_timers
-                    .run_if(has_other_timers)
-                    .in_set(DamageSet::Count),
                 apply_hits
                     .with_input(ApplyOrder::Target)
                     .run_if(has_pending_hits)
                     .in_set(DamageSet::Apply),
-                count_player_timers
-                    .run_if(has_player_timers)
-                    .in_set(DamageSet::PlayerCount),
                 apply_health_requests
                     .run_if(has_health_requests)
                     .in_set(DamageSet::Requests),
