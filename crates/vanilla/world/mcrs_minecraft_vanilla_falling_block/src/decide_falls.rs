@@ -7,6 +7,7 @@ use bevy_ecs::system::Single;
 use mcrs_minecraft_block::definition::BlockDefinitions;
 use mcrs_minecraft_block::definition::Blocks;
 use mcrs_minecraft_block_key::block_keys::Block;
+use mcrs_minecraft_block_support::Spot;
 use mcrs_minecraft_collision_world::block_at;
 use mcrs_minecraft_engine_dimension::{Dimension, DimensionTypeConfig, GameRules};
 use mcrs_minecraft_engine_entity_motion_state::MotionState;
@@ -26,8 +27,6 @@ use mcrs_minecraft_falling_block::Silence;
 use mcrs_minecraft_falling_block::TargetCell;
 use mcrs_minecraft_falling_block::WorldHeight;
 use mcrs_minecraft_game_rule_key::game_rule_keys::GameRule;
-use mcrs_minecraft_vanilla_block_place::Spot;
-use mcrs_minecraft_vanilla_block_place::replaceable;
 use mcrs_minecraft_volume::BlockVolume;
 use mcrs_minecraft_volume::Unavailable;
 use mcrs_voxel::BlockPos;
@@ -161,7 +160,11 @@ impl<S: Fn(BlockPos) -> Option<BlockStateId> + Copy> Tick<'_, S> {
         let table = &self.rules.table;
         let target = touchdown.cell.pos;
         let replaceable_at = |state| {
-            if replaceable(self.definitions, state, Block::Barrier.id(), Spot::Adjacent) {
+            if self
+                .rules
+                .placing
+                .replaceable(state, Block::Barrier.id(), Spot::Adjacent)
+            {
                 Replaceable::Replaceable
             } else {
                 Replaceable::Occupied

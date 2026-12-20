@@ -1,17 +1,16 @@
 use bevy_app::{App, Last};
 use bevy_ecs::entity::Entity;
-use bevy_ecs::message::Messages;
 use bevy_math::{DVec3, IVec3, Vec3};
 use mcrs_minecraft_block::definition::Blocks;
+use mcrs_minecraft_block_support::SupportAndConnections;
 use mcrs_minecraft_core::{Direction, Look};
-use mcrs_minecraft_engine_block_update::BlockSetRequest;
+use mcrs_minecraft_engine_block::BlockRules;
 use mcrs_minecraft_engine_bus::{PacketPayload, PacketTarget};
 use mcrs_minecraft_engine_column_streams::ColumnStreams;
 use mcrs_minecraft_engine_dimension::{DimensionTypeConfig, InDimension};
 use mcrs_minecraft_engine_entity::Transform;
 use mcrs_minecraft_engine_item::HolderCommandsExt;
 use mcrs_minecraft_engine_player_state::TeleportState;
-use mcrs_minecraft_engine_registries::install_item_table;
 use mcrs_minecraft_engine_section::{RandomTickIndex, SectionIndex, Ticking, air_section};
 use mcrs_minecraft_engine_session::PlayerSession;
 use mcrs_minecraft_engine_slots::Slots;
@@ -28,14 +27,16 @@ use mcrs_minecraft_protocol_serverbound::serverbound::{
 use mcrs_minecraft_random_tick::BlockUpdateFlags;
 use mcrs_minecraft_registry_fixtures::test_item_table;
 use mcrs_minecraft_server::{
-    VanillaBlockPlacePlugin, VanillaBlocksPlugin, VanillaEntityPhysicsPlugin,
-    VanillaItemEntityPlugin,
+    VanillaBlocksPlugin, VanillaEntityPhysicsPlugin, VanillaItemEntityPlugin,
 };
 use mcrs_minecraft_text::TextContent;
 use mcrs_voxel::{BlockPos, BlockStateId, ColumnPos, SectionPos};
 
 use crate::host_app::{self, PlayServer};
-use crate::support::{Captured, Out, capture, chats, stone_items, ticks};
+use crate::support::{
+    Captured, Out, add_placing_plugins, capture, chats, placing_app_with, stone_items, ticks,
+    write_block,
+};
 
 const PLACER: Uuid = Uuid::from_u128(1);
 const STONE: Kind = Kind(1);
@@ -84,11 +85,7 @@ pub(super) fn stone(server: &mut PlayServer) -> BlockStateId {
 fn placing_app() -> App {
     let mut app = host_app::make_host_app();
     app.insert_resource(stone_items());
-    app.add_plugins((
-        VanillaEntityPhysicsPlugin,
-        VanillaItemEntityPlugin,
-        VanillaBlockPlacePlugin,
-    ));
+    add_placing_plugins(&mut app);
     app
 }
 
@@ -119,16 +116,13 @@ pub(super) fn placer_in(
         .insert(ColumnStreams::subscribed_to([ColumnPos::from(ground)]));
     add_section(&mut server, dimension, ground);
     let state = stone(&mut server);
-    server
-        .world()
-        .resource_mut::<Messages<BlockSetRequest>>()
-        .write(BlockSetRequest {
-            dimension,
-            pos: ground,
-            new_state: state,
-            flags: BlockUpdateFlags::all(),
-            recursion_left: 1,
-        });
+    write_block(
+        &mut server,
+        dimension,
+        ground,
+        state,
+        BlockUpdateFlags::all(),
+    );
     ticks(&mut server, 2);
     let world = server.world();
     world
@@ -173,7 +167,7 @@ fn move_to(server: &mut PlayServer, placer: &Placer, to: DVec3) {
     ticks(server, 2);
 }
 
-fn use_on(pos: BlockPos, face: Direction, sequence: i32) -> ServerboundUseItemOn {
+pub(super) fn use_on(pos: BlockPos, face: Direction, sequence: i32) -> ServerboundUseItemOn {
     let cursor = Vec3::splat(0.5) + face.normal().as_vec3() * 0.5;
     ServerboundUseItemOn {
         hand: Hand::Main,
@@ -368,6 +362,19 @@ fn plc_tel_001_an_open_teleport_refuses_with_a_refresh() {
 }
 
 #[test]
+fn plc_tck_005_a_place_that_no_block_rules_write_is_answered_as_refused() {
+    let (mut server, placer, ground) = placer_beside(on_the_ground);
+    let stone = stone(&mut server).number();
+    host_app::sub_app(&mut server.app, server.dim)
+        .world_mut()
+        .remove_resource::<BlockRules<SupportAndConnections>>();
+
+    let answer = send(&mut server, &placer, &use_on(ground, Direction::Up, 5));
+
+    assert_refused_with_a_refresh(&answer, stone, 5);
+}
+
+#[test]
 fn plc_inv_006_a_survival_placer_spends_its_last_block_once() {
     let (mut server, placer, ground) = placer_beside(on_the_ground);
     let stone = stone(&mut server).number();
@@ -392,16 +399,34 @@ fn plc_inv_006_a_survival_placer_spends_its_last_block_once() {
 }
 
 #[test]
+fn plc_tck_007_two_placements_refused_at_their_turn_return_both_items_to_the_hand_slot() {
+    let (mut server, placer, ground) = placer_beside(on_the_ground);
+    let world = server.world();
+    world.get_mut::<PlayerGameMode>(placer.player).unwrap().0 = GameMode::Survival;
+    let stack = world.get::<Slots>(placer.player).unwrap().get(0).unwrap();
+    world.entity_mut(stack).insert(Count::new(2).unwrap());
+    move_to(
+        &mut server,
+        &placer,
+        (ground + IVec3::Y).as_dvec3() + DVec3::new(0.5, 0.0, 0.5),
+    );
+    server.queue(placer.anchor, &use_on(ground, Direction::Up, 1));
+
+    send(&mut server, &placer, &use_on(ground, Direction::Up, 2));
+
+    let world = server.world();
+    let held = world
+        .get::<Slots>(placer.player)
+        .unwrap()
+        .get(0)
+        .expect("the hand slot holds the returned items");
+    assert_eq!(world.get::<Count>(held).copied(), Count::new(2));
+}
+
+#[test]
 fn plc_sup_001_a_poppy_is_placed_only_where_it_can_stay() {
-    let mut app = host_app::make_host_app();
-    install_item_table(app.world_mut(), test_item_table()).unwrap();
-    app.add_plugins((
-        VanillaBlocksPlugin::default(),
-        VanillaEntityPhysicsPlugin,
-        VanillaItemEntityPlugin,
-        VanillaBlockPlacePlugin,
-    ));
-    let (mut server, placer, ground) = placer_in(app, on_the_ground);
+    let (mut server, placer, ground) =
+        placer_in(placing_app_with(test_item_table()), on_the_ground);
     let stone = stone(&mut server).number();
     let blocks = server.world().resource::<Blocks>();
     let dirt = blocks.default_state("minecraft:dirt").unwrap();
@@ -416,17 +441,34 @@ fn plc_sup_001_a_poppy_is_placed_only_where_it_can_stay() {
     assert_refused_with_a_refresh(&refused, stone, 3);
 
     let dimension = server.world().get::<InDimension>(placer.player).unwrap().0;
-    server
-        .world()
-        .resource_mut::<Messages<BlockSetRequest>>()
-        .write(BlockSetRequest {
-            dimension,
-            pos: ground,
-            new_state: dirt,
-            flags: BlockUpdateFlags::all(),
-            recursion_left: 1,
-        });
+    write_block(
+        &mut server,
+        dimension,
+        ground,
+        dirt,
+        BlockUpdateFlags::all(),
+    );
     ticks(&mut server, 2);
     let placed = send(&mut server, &placer, &use_on(ground, Direction::Up, 4));
     assert_eq!(placed.watcher, [format!("block_update 65 {poppy}")]);
+}
+
+#[test]
+fn plc_rep_001_a_server_without_the_placement_plugin_places_nothing() {
+    let mut app = host_app::make_host_app();
+    app.insert_resource(stone_items());
+    app.add_plugins((
+        VanillaBlocksPlugin::default(),
+        VanillaEntityPhysicsPlugin,
+        VanillaItemEntityPlugin,
+    ));
+    let (mut server, placer, ground) = placer_in(app, on_the_ground);
+    let dimension = server.world().get::<InDimension>(placer.player).unwrap().0;
+    let above = ground.offset(0, 1, 0);
+
+    let answer = send(&mut server, &placer, &use_on(ground, Direction::Up, 1));
+
+    assert!(answer.watcher.is_empty());
+    let air = super::block_support::block_at(&mut server, dimension, above);
+    assert_eq!(air, BlockStateId::AIR);
 }
