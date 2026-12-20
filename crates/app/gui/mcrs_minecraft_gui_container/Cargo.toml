@@ -38,7 +38,7 @@ mcrs_minecraft_item = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_item_icon = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_item_stack.workspace = true
 mcrs_minecraft_item_table = { workspace = true, features = ["bevy"] }
-mcrs_minecraft_item_tooltip.workspace = true
+mcrs_minecraft_item_tooltip = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_font = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_gui_atlas.workspace = true
 mcrs_minecraft_gui_item_icon.workspace = true
@@ -49,6 +49,7 @@ mcrs_minecraft_gui_slots.workspace = true
 mcrs_minecraft_gui_menu.workspace = true
 mcrs_minecraft_menu_geometry.workspace = true
 mcrs_minecraft_engine_packet_events.workspace = true
+mcrs_minecraft_engine_registry_derived.workspace = true
 mcrs_minecraft_registries = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_text.workspace = true
 bevy = { version = "0.20.1", default-features = false, features = [
@@ -73,6 +74,8 @@ mcrs_minecraft_registry_fixtures.workspace = true
 mcrs_minecraft_inventory_file.workspace = true
 mcrs_minecraft_resource_set = { workspace = true, features = ["test-support"] }
 mcrs_test_alloc.workspace = true
+mcrs_minecraft_enchantment.workspace = true
 mcrs_minecraft_item_stack = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_item_stack_fixtures.workspace = true
 mcrs_minecraft_item_shape.workspace = true
 mcrs_minecraft_resource.workspace = true
