@@ -328,21 +328,6 @@
     },
     {
       "rule": "impl-away-from-type",
-      "key": "mcrs_minecraft_simulation::random_step::impl Cx<K, V, F, B>",
-      "fingerprint": "c53acabd3ebb8d73"
-    },
-    {
-      "rule": "impl-away-from-type",
-      "key": "mcrs_minecraft_simulation::step::impl Cx<K, V, F, B>",
-      "fingerprint": "b36f73a8dfa3db11"
-    },
-    {
-      "rule": "impl-away-from-type",
-      "key": "mcrs_minecraft_simulation::tile_task::impl Cx<K, V, F, B>",
-      "fingerprint": "9c0ff62400128151"
-    },
-    {
-      "rule": "impl-away-from-type",
       "key": "mcrs_minecraft_worldgen_blueprint::parts::impl Canvas",
       "fingerprint": "cd6c7da133554424"
     },
@@ -800,11 +785,6 @@
       "rule": "panic-reachable-from-pub",
       "key": "mcrs_minecraft_render_terrain::draws::DrawList::flush",
       "fingerprint": "77b5741b5a5efd64"
-    },
-    {
-      "rule": "panic-reachable-from-pub",
-      "key": "mcrs_minecraft_simulation::tile_task::Cx::undo",
-      "fingerprint": "2bebdecee48b3fad"
     },
     {
       "rule": "panic-reachable-from-pub",
