@@ -26,7 +26,8 @@ use mcrs_minecraft_engine_entity::Transform;
 use mcrs_minecraft_engine_item::{
     HolderCommandsExt, StackCommandsExt, Stacks, capacity, spawn_stack,
 };
-use mcrs_minecraft_engine_player_state::TeleportState;
+use mcrs_minecraft_engine_mob_attributes::Attributes;
+use mcrs_minecraft_engine_player_state::TeleportSync;
 use mcrs_minecraft_engine_player_state::{PlayerBody, ShiftKey};
 use mcrs_minecraft_engine_player_swing::SwingPlayer;
 use mcrs_minecraft_engine_section::WorldView;
@@ -113,7 +114,7 @@ type PlacerItem<'a> = (
     &'a Transform,
     Option<&'a ShiftKey>,
     Option<&'a PlayerOpLevel>,
-    Option<&'a TeleportState>,
+    Option<&'a TeleportSync>,
     Option<&'a Slots>,
     Option<&'a Selected>,
 );
@@ -199,7 +200,7 @@ fn request_placements(
         let clicked = request.block_pos;
         let dimensions = body.dimensions();
         let eye = eye_position(transform.translation, dimensions);
-        let limit = reach(body.attributes);
+        let limit = reach(body.attributes.map(Attributes::instances));
         if !limit.is_some_and(|limit| in_reach(eye, clicked, limit))
             || !cursor_in_range(request.cursor.to_array())
         {

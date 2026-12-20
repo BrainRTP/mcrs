@@ -1,15 +1,24 @@
+use core::ops::DerefMut;
+
 use bevy_ecs::batching::BatchingStrategy;
 use bevy_ecs::change_detection::DetectChanges;
 use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::query::Has;
+use bevy_ecs::query::QueryData;
+use bevy_ecs::resource::Resource;
 use bevy_ecs::system::Local;
-use bevy_ecs::system::Query;
+use bevy_ecs::system::Populated;
+use bevy_ecs::system::ReadOnlySystemParam;
 use bevy_ecs::system::Res;
 use bevy_ecs::system::ResMut;
+use bevy_ecs::system::StaticSystemParam;
 use bevy_ecs::system::SystemParam;
+use bevy_ecs::system::SystemParamItem;
 use bevy_ecs::world::Mut;
+use bevy_ecs::world::Ref;
 use bevy_utils::Parallel;
+use glam::DVec2;
 use glam::DVec3;
 use glam::IVec3;
 use mcrs_minecraft_body_grid::BodyGrid;
@@ -34,60 +43,108 @@ use mcrs_minecraft_engine_damage::Dying;
 use mcrs_minecraft_engine_damage::HurtTimers;
 use mcrs_minecraft_engine_damage::Seat;
 use mcrs_minecraft_engine_damage::{CrowdCounts, CrowdMember};
-use mcrs_minecraft_engine_entity_motion_state::MobIntent;
 use mcrs_minecraft_engine_entity_motion_state::MotionHold;
 use mcrs_minecraft_engine_entity_motion_state::MotionId;
-use mcrs_minecraft_engine_entity_motion_state::MotionKind;
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
 use mcrs_minecraft_engine_entity_motion_state::StepOutcome;
+use mcrs_minecraft_engine_entity_motion_state::ticked;
+use mcrs_minecraft_engine_mob_attributes::Attributes;
+use mcrs_minecraft_engine_tick::BirthClock;
+use mcrs_minecraft_entity_key::EntityUuid;
 use mcrs_minecraft_entity_key::KeyedStream;
 use mcrs_minecraft_entity_key::TileKey;
 use mcrs_minecraft_entity_tick::BlockAction;
-use mcrs_minecraft_entity_tick::EntityState;
 use mcrs_minecraft_entity_tick::Liveness;
+use mcrs_minecraft_entity_tick::LivingMoving;
 use mcrs_minecraft_entity_tick::MovePath;
-use mcrs_minecraft_entity_tick::Rest;
+use mcrs_minecraft_entity_tick::Moving;
+use mcrs_minecraft_entity_tick::RestState;
 use mcrs_minecraft_entity_tick::Side;
+use mcrs_minecraft_entity_tick::TickOutcome;
 use mcrs_minecraft_entity_tick::same_bits;
 use mcrs_minecraft_entity_tick::tick_entity;
-use mcrs_minecraft_motion_state::Body;
-use mcrs_minecraft_motion_state::Living;
+use mcrs_minecraft_entity_tick::turn_body;
+use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
+use mcrs_minecraft_entity_visual::ClientEntity;
+use mcrs_minecraft_motion_state::Age;
+use mcrs_minecraft_motion_state::BodyState;
+use mcrs_minecraft_motion_state::GaitState;
+use mcrs_minecraft_motion_state::MotionAttributes;
+use mcrs_minecraft_motion_state::MotionEffects;
 use mcrs_minecraft_motion_state::MotionRow;
+use mcrs_minecraft_motion_state::OrientationState;
 use mcrs_minecraft_motion_state::Steering;
+use mcrs_minecraft_motion_state::TravelState;
 use mcrs_voxel::BlockStateId;
 use mcrs_voxel::LocalPos;
 use mcrs_voxel::SectionPos;
 
+use crate::Body;
 use crate::CrowdCandidates;
 use crate::Expired;
 use crate::Expiry;
 use crate::ExpiryCause;
+use crate::Gait;
+use crate::NoGravity;
+use crate::Orientation;
+use crate::Rest;
 use crate::StirredTiles;
+use crate::Travel;
 use crate::crowd_candidates::CrowdList;
 use crate::living_flags::{liveness, living_flags};
 use crate::motion_collection::MoverQueues;
+use crate::motion_row::motion_row;
 use crate::pass_queue::PassQueue;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Crowding {
     pub rules: PushRules,
     pub damage_type: Option<u32>,
 }
 
-const STILL_INPUT: f64 = 1.0e-7;
+pub trait BlockSource: ReadOnlySystemParam {
+    fn lend(source: &SystemParamItem<'_, '_, Self>, pass: impl BlockPass);
+}
 
-type Moving<'a> = (
-    Entity,
-    Mut<'a, MotionState>,
-    &'a MotionKind,
-    Mut<'a, StepOutcome>,
-    Option<Mut<'a, MobIntent>>,
-    Option<&'a Steering>,
-    Option<&'a MotionId>,
-    Option<&'a HurtTimers>,
-    Option<&'a Dying>,
-    bool,
-);
+pub trait BlockPass {
+    fn run<W: CollisionWorld + Sync>(self, blocks: &W, tables: &Tables);
+}
+
+const STILL_INPUT: f64 = 1.0e-7;
+const VIEWER_LAG: u32 = 1;
+
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub(crate) struct Drifter {
+    entity: Entity,
+    body: &'static mut Body,
+    no_gravity: Ref<'static, NoGravity>,
+    rest: &'static mut Rest,
+    outcome: &'static mut StepOutcome,
+    held: Has<MotionHold>,
+}
+
+impl DrifterItem<'_, '_> {
+    fn written(&self) -> bool {
+        self.body.is_changed() || self.rest.is_changed() || self.no_gravity.is_changed()
+    }
+
+    fn external(&self) -> bool {
+        self.written() && !self.body.is_added()
+    }
+}
+
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub(crate) struct Stepped {
+    drifter: Drifter,
+    living: Option<(&'static mut Gait, &'static mut Orientation)>,
+    travel: &'static Travel,
+    steering: Option<&'static Steering>,
+    attributes: Option<Ref<'static, Attributes>>,
+    id: Option<&'static MotionId>,
+    timers: Option<&'static HurtTimers>,
+    dying: Option<&'static Dying>,
+}
 
 #[derive(Default)]
 pub(crate) struct StepBuffers {
@@ -96,299 +153,557 @@ pub(crate) struct StepBuffers {
 }
 
 #[derive(SystemParam)]
-pub struct MotionStep<'w, 's> {
+pub(crate) struct DriftParts<'w, 's> {
     stirred: Res<'w, StirredTiles>,
-    grid: Res<'w, BodyGrid>,
     movers: ResMut<'w, MoverQueues>,
-    crowds: ResMut<'w, CrowdCandidates>,
     expired: ResMut<'w, Expired>,
     buffers: Local<'s, Parallel<StepBuffers>>,
-    entities: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static mut MotionState,
-            &'static MotionKind,
-            &'static mut StepOutcome,
-            Option<&'static mut MobIntent>,
-            Option<&'static Steering>,
-            Option<&'static MotionId>,
-            Option<&'static HurtTimers>,
-            Option<&'static Dying>,
-            Has<MotionHold>,
-        ),
-    >,
 }
 
-impl MotionStep<'_, '_> {
-    pub fn run<W: CollisionWorld + Sync>(
-        &mut self,
-        world: &W,
-        tables: &Tables,
-        side: Side,
-        tick: u64,
-        crowding: &Crowding,
-    ) {
-        let Self {
-            stirred,
-            grid,
-            movers,
-            crowds,
-            expired,
-            buffers,
-            entities,
-        } = self;
-        let pass = &PassInput {
-            world,
-            tables,
-            side,
-            tick,
-            crowding,
-            stirred,
-            grid,
-            movers: &movers.0,
-            crowds: crowds.queues(),
-            expired: &expired.queues,
-        };
-        let buffers = &**buffers;
-        entities
+#[derive(SystemParam)]
+pub(crate) struct PassParts<'w, 's> {
+    drift: DriftParts<'w, 's>,
+    grid: Res<'w, BodyGrid>,
+    crowding: Res<'w, Crowding>,
+    crowds: ResMut<'w, CrowdCandidates>,
+}
+
+type ServerBodies<'w, 's> = Populated<
+    'w,
+    's,
+    (
+        Stepped,
+        &'static EntityUuid,
+        &'static mut Age,
+        &'static EntityType,
+    ),
+>;
+type ViewerBodies<'w, 's> = Populated<'w, 's, (Drifter, &'static ClientEntity, Ref<'static, Age>)>;
+
+pub(crate) fn step_server_bodies<S: BlockSource>(
+    source: StaticSystemParam<S>,
+    clock: Res<BirthClock>,
+    mut parts: PassParts,
+    mut bodies: ServerBodies,
+) {
+    S::lend(
+        &*source,
+        ServerPass {
+            parts: &mut parts,
+            bodies: &mut bodies,
+            tick: clock.0,
+        },
+    );
+}
+
+pub(crate) fn step_viewer_bodies<S: BlockSource>(
+    source: StaticSystemParam<S>,
+    mut parts: DriftParts,
+    mut bodies: ViewerBodies,
+) {
+    S::lend(
+        &*source,
+        ViewerPass {
+            parts: &mut parts,
+            bodies: &mut bodies,
+        },
+    );
+}
+
+struct ServerPass<'a, 'w, 's, 'qw, 'qs> {
+    parts: &'a mut PassParts<'w, 's>,
+    bodies: &'a mut ServerBodies<'qw, 'qs>,
+    tick: u64,
+}
+
+impl BlockPass for ServerPass<'_, '_, '_, '_, '_> {
+    fn run<W: CollisionWorld + Sync>(self, blocks: &W, tables: &Tables) {
+        let side = Side::Server { authority: true };
+        let (pass, buffers) = self.parts.input(blocks, tables, side, self.tick);
+        let pass = &pass;
+        self.bodies
             .par_iter_mut()
             .batching_strategy(BatchingStrategy::new().batches_per_thread(4))
             .for_each_init(
                 || buffers.borrow_local_mut(),
-                |buffers, moving| {
+                |buffers, (stepped, key, age, &entity_type)| {
                     let StepBuffers { scratch, actions } = &mut **buffers;
-                    step(moving, pass, scratch, actions);
+                    let Some(row) = motion_row(entity_type) else {
+                        return;
+                    };
+                    let body = StepBody { key: *key, row };
+                    step(stepped, body, age, pass, scratch, actions);
                 },
             );
-        movers.0.recount();
-        crowds.recount();
-        expired.queues.recount();
+        self.parts.recount();
     }
 }
 
-struct PassInput<'a, W> {
+struct ViewerPass<'a, 'w, 's, 'qw, 'qs> {
+    parts: &'a mut DriftParts<'w, 's>,
+    bodies: &'a mut ViewerBodies<'qw, 'qs>,
+}
+
+impl BlockPass for ViewerPass<'_, '_, '_, '_, '_> {
+    fn run<W: CollisionWorld + Sync>(self, blocks: &W, tables: &Tables) {
+        let (pass, buffers) = self.parts.input(blocks, tables, Side::Viewer);
+        let pass = &pass;
+        self.bodies
+            .par_iter_mut()
+            .batching_strategy(BatchingStrategy::new().batches_per_thread(4))
+            .for_each_init(
+                || buffers.borrow_local_mut(),
+                |buffers, (mut drifter, client, age)| {
+                    let StepBuffers { scratch, actions } = &mut **buffers;
+                    let Some(row) = motion_row(client.kind) else {
+                        return;
+                    };
+                    let first_orb_tick = client.kind == EntityType::ExperienceOrb && age.get() == 1;
+                    drifter.held = !ticked(&age) || first_orb_tick;
+                    let mut steps = Age::new(age.get().saturating_sub(VIEWER_LAG));
+                    let body = StepBody {
+                        key: EntityUuid(client.uuid),
+                        row,
+                    };
+                    drift(drifter, &body, &mut steps, pass, scratch, actions);
+                },
+            );
+        self.parts.recount();
+    }
+}
+
+impl DriftParts<'_, '_> {
+    fn input<'a, W>(
+        &'a self,
+        world: &'a W,
+        tables: &'a Tables,
+        side: Side,
+    ) -> (DriftInput<'a, W>, &'a Parallel<StepBuffers>) {
+        let Self {
+            stirred,
+            movers,
+            expired,
+            buffers,
+        } = self;
+        let pass = DriftInput {
+            world,
+            tables,
+            side,
+            stirred,
+            movers: &movers.0,
+            expired: &expired.queues,
+        };
+        (pass, &**buffers)
+    }
+
+    fn recount(&mut self) {
+        self.movers.0.recount();
+        self.expired.queues.recount();
+    }
+}
+
+impl PassParts<'_, '_> {
+    fn input<'a, W>(
+        &'a self,
+        world: &'a W,
+        tables: &'a Tables,
+        side: Side,
+        tick: u64,
+    ) -> (PassInput<'a, W>, &'a Parallel<StepBuffers>) {
+        let (drift, buffers) = self.drift.input(world, tables, side);
+        let pass = PassInput {
+            drift,
+            tick,
+            crowding: &self.crowding,
+            grid: &self.grid,
+            crowds: self.crowds.queues(),
+        };
+        (pass, buffers)
+    }
+
+    fn recount(&mut self) {
+        self.drift.recount();
+        self.crowds.recount();
+    }
+}
+
+struct DriftInput<'a, W> {
     world: &'a W,
     tables: &'a Tables,
     side: Side,
-    tick: u64,
-    crowding: &'a Crowding,
     stirred: &'a StirredTiles,
-    grid: &'a BodyGrid,
     movers: &'a PassQueue<Vec<Entity>>,
-    crowds: &'a PassQueue<CrowdList>,
     expired: &'a PassQueue<Vec<Expiry>>,
 }
 
-impl<W> PassInput<'_, W> {
+struct PassInput<'a, W> {
+    drift: DriftInput<'a, W>,
+    tick: u64,
+    crowding: &'a Crowding,
+    grid: &'a BodyGrid,
+    crowds: &'a PassQueue<CrowdList>,
+}
+
+impl<'a, W> DriftInput<'a, W> {
     fn moved(&self, entity: Entity) {
         self.movers.push(entity);
     }
+
+    fn section_cache(&self, position: DVec3, held: bool) -> Option<SectionCache<'a, W>>
+    where
+        W: CollisionWorld,
+    {
+        if held {
+            return None;
+        }
+        let cache = SectionCache::cover(self.world, position);
+        loaded(&cache, position).then_some(cache)
+    }
+
+    fn stay(&self, entity: Entity, rest: Mut<'_, Rest>, wake: bool, external: bool) {
+        if wake {
+            awaken(rest);
+        }
+        if external {
+            self.moved(entity);
+        }
+    }
+}
+
+struct StepBody {
+    key: EntityUuid,
+    row: MotionRow,
 }
 
 struct Stepping<'a> {
     entity: Entity,
+    key: EntityUuid,
     kind: &'a MotionRow,
     dying: Option<&'a Dying>,
     liveness: Liveness,
     own: Option<GridRow>,
-    start: Body,
-    looked: Option<[u32; 3]>,
+    start: BodyState,
+    looked: [u32; 3],
     steering: Option<&'a Steering>,
+    attributes: MotionAttributes,
+    no_gravity: bool,
+    travel: TravelState,
     wake: bool,
     external: bool,
 }
 
+struct Lent<'a, 'w> {
+    body: &'a mut BodyState,
+    orientation: &'a mut Mut<'w, Orientation>,
+    gait: &'a mut GaitState,
+    rest: &'a mut RestState,
+    path: &'a mut MovePath,
+}
+
 fn step<W: CollisionWorld>(
-    (entity, mut state, kind, mut outcome, intent, steering, id, timers, dying, held): Moving<'_>,
+    stepped: SteppedItem<'_, '_>,
+    step_body: StepBody,
+    age: Mut<'_, Age>,
     pass: &PassInput<'_, W>,
     scratch: &mut Scratch,
     actions: &mut Vec<BlockAction>,
 ) {
-    if intent.is_none() && state.0.living.is_none() {
-        let drifting = Drifting {
-            entity,
-            state,
-            kind,
-            outcome,
-            held,
-        };
-        return drift(drifting, pass, scratch, actions);
-    }
-    let written = state.is_changed();
-    let external = written && !state.is_added();
-    let motion = &mut state.bypass_change_detection().0;
-    let looked = motion.living.as_ref().map(rotations);
+    let SteppedItem {
+        drifter,
+        living,
+        travel,
+        steering,
+        attributes,
+        id,
+        timers,
+        dying,
+    } = stepped;
+    let Some((gait, orientation)) = living else {
+        return drift(drifter, &step_body, age, &pass.drift, scratch, actions);
+    };
+    let StepBody { key, row } = step_body;
+    let written = drifter.written();
+    let external = drifter.external();
+    let DrifterItem {
+        entity,
+        body,
+        no_gravity,
+        mut rest,
+        outcome,
+        held,
+    } = drifter;
+    let reread = attributes.as_ref().is_some_and(DetectChanges::is_changed);
     let liveness = liveness(dying);
-    let flags = living_flags(liveness);
     let steering = steering.filter(|_| liveness == Liveness::Alive);
     let counting =
         liveness == Liveness::Dying || timers.is_some_and(|timers| timers.state().is_counting());
-    if steer(motion, liveness, intent.as_deref(), steering) || counting {
-        motion.rest = Rest::Awake;
+    let looked = rotations(orientation.state());
+    let steered = steering
+        .is_some_and(|steering| steering.input.length_squared() >= STILL_INPUT || steering.jump);
+    if steered || counting || reread {
+        awaken(rest.reborrow());
     }
-    if let Some(mut intent) = intent {
-        *intent.bypass_change_detection() = MobIntent::default();
-    }
-    let start = motion.body;
+    let start = *body.state();
+    let wake = written || reread || pass.drift.stirred.wakes(TileKey::at(start.position));
+    let Some(cache) = pass.drift.section_cache(start.position, held) else {
+        pass.drift.stay(entity, rest.reborrow(), wake, external);
+        if id.is_some() {
+            outcome
+                .map_unchanged(|outcome| &mut outcome.path)
+                .set_if_neq(MovePath::at(start.position));
+        }
+        return;
+    };
+    let attributes = attributes.map_or_else(MotionAttributes::default, |attributes| {
+        MotionAttributes::of(attributes.instances())
+    });
+    let flags = living_flags(liveness);
+    let path = outcome.path;
     let at = Stepping {
         entity,
-        kind: &kind.0,
+        key,
+        kind: &row,
         dying,
         liveness,
-        own: id.and_then(|id| grid_row(motion, &kind.0, id.0, flags)),
+        own: id.map(|id| grid_row(key, &start, path, &row, attributes.scale, id.0, flags)),
         start,
         looked,
         steering,
-        wake: written || pass.stirred.wakes(TileKey::at(start.position)),
+        attributes,
+        no_gravity: no_gravity.get(),
+        travel: travel.state(),
+        wake,
         external,
     };
-    let cache = SectionCache::cover(pass.world, start.position);
-    let cache = takes_step(&cache, start.position, held).then_some(cache);
-    let changed = if let Some(cache) = cache {
-        if let Some(expiry) = removed(&at, motion) {
-            pass.expired.push(expiry);
-            false
-        } else {
-            let changed = simulate(
-                &at,
-                &cache,
-                motion,
-                outcome.reborrow(),
-                pass,
-                scratch,
-                actions,
-            );
-            if let Some(expiry) = expire(&at, motion) {
-                pass.expired.push(expiry);
-            }
-            changed
-        }
-    } else {
-        if at.wake {
-            motion.rest = Rest::Awake;
-        }
-        let turned = turned(&at, motion);
-        if external || turned {
-            pass.moved(entity);
-        }
-        turned
+    let living = Living {
+        body,
+        orientation,
+        gait,
+        rest,
+        outcome,
     };
-    let row = at.own.and_then(|own| {
-        motion.last_path = MovePath {
-            start: start.position,
-            end: motion.body.position,
-        };
-        grid_row(motion, &kind.0, own.id, flags)
-    });
-    if changed || at.own.is_some() && row != at.own {
-        state.set_changed();
-    }
+    advance(&at, &cache, living, age, pass, scratch, actions);
 }
 
-struct Drifting<'a> {
-    entity: Entity,
-    state: Mut<'a, MotionState>,
-    kind: &'a MotionKind,
+struct Living<'a> {
+    body: Mut<'a, Body>,
+    orientation: Mut<'a, Orientation>,
+    gait: Mut<'a, Gait>,
+    rest: Mut<'a, Rest>,
     outcome: Mut<'a, StepOutcome>,
-    held: bool,
 }
 
-fn drift<W: CollisionWorld>(
-    drifting: Drifting<'_>,
+fn advance<W: CollisionWorld>(
+    at: &Stepping<'_>,
+    cache: &SectionCache<'_, W>,
+    living: Living<'_>,
+    mut age: Mut<'_, Age>,
     pass: &PassInput<'_, W>,
     scratch: &mut Scratch,
     actions: &mut Vec<BlockAction>,
 ) {
-    let Drifting {
+    let Living {
+        mut body,
+        mut orientation,
+        mut gait,
+        mut rest,
+        mut outcome,
+    } = living;
+    if let Some(expiry) = removed(at) {
+        pass.drift.expired.push(expiry);
+        if at.own.is_some() {
+            outcome
+                .map_unchanged(|outcome| &mut outcome.path)
+                .set_if_neq(MovePath::at(at.start.position));
+        }
+        return;
+    }
+    if let Some(steering) = at.steering {
+        face(orientation.reborrow(), steering);
+    }
+    let gait_before = gait_bits(gait.state());
+    let rest_before = *rest.state();
+    let mut path = outcome.path;
+    let mut lent = Lent {
+        body: body.bypass_change_detection().step(),
+        orientation: &mut orientation,
+        gait: gait.bypass_change_detection().step(),
+        rest: rest.bypass_change_detection().step(),
+        path: &mut path,
+    };
+    let kernel = simulate(at, cache, &mut lent, age.reborrow(), pass, scratch, actions);
+    if !same_bits(&at.start, body.state()) {
+        body.set_changed();
+    }
+    if gait_bits(gait.state()) != gait_before {
+        gait.set_changed();
+    }
+    if !same_rest(&rest_before, rest.state()) {
+        rest.set_changed();
+    }
+    outcome.set_if_neq(StepOutcome {
+        start: at.start.position,
+        kernel,
+        path,
+    });
+    if let Some(expiry) = expire(at.entity, at.key, at.kind, age.get()) {
+        pass.drift.expired.push(expiry);
+    }
+}
+
+fn drift<W: CollisionWorld, A: DerefMut<Target = Age>>(
+    drifter: DrifterItem<'_, '_>,
+    &StepBody { key, row: ref kind }: &StepBody,
+    mut age: A,
+    pass: &DriftInput<'_, W>,
+    scratch: &mut Scratch,
+    actions: &mut Vec<BlockAction>,
+) {
+    let written = drifter.written();
+    let external = drifter.external();
+    let DrifterItem {
         entity,
-        mut state,
-        kind,
+        mut body,
+        no_gravity,
+        mut rest,
         mut outcome,
         held,
-    } = drifting;
-    let written = state.is_changed();
-    let external = written && !state.is_added();
-    let motion = &mut state.bypass_change_detection().0;
-    let start = motion.body;
+    } = drifter;
+    let no_gravity = no_gravity.get();
+    let start = *body.state();
     let wake = written || pass.stirred.wakes(TileKey::at(start.position));
-    let skipped = |motion: &mut EntityState| {
-        if wake {
-            motion.rest = Rest::Awake;
-        }
-        if external {
-            pass.moved(entity);
-        }
+    let Some(cache) = pass.section_cache(start.position, held) else {
+        pass.stay(entity, rest, wake, external);
+        return;
     };
-    let cache = SectionCache::cover(pass.world, start.position);
-    if !takes_step(&cache, start.position, held) {
-        return skipped(motion);
-    }
     let view = View::new(&cache, &NoBodies, pass.tables);
-    let moving = mcrs_minecraft_entity_tick::Moving {
-        kind: &kind.0,
-        state: motion,
-        steering: None,
-        liveness: Liveness::Alive,
+    let mut path = outcome.path;
+    let rest_before = *rest.state();
+    let moving = Moving {
+        key,
+        kind,
+        body: body.bypass_change_detection().step(),
+        age: age.get(),
+        phase: key.phase_offset(),
+        last_path: &mut path,
+        rest: rest.bypass_change_detection().step(),
+        no_gravity,
+        living: None,
     };
     let kernel = tick_entity(view, pass.side, moving, wake, actions, scratch);
     actions.clear();
-    motion.age = motion.age.wrapping_add(1);
-    let stepped_at = Some(pass.tick);
-    outcome.bypass_change_detection().stepped_at = stepped_at;
+    if !same_rest(&rest_before, rest.state()) {
+        rest.set_changed();
+    }
+    age.advance();
     outcome.set_if_neq(StepOutcome {
         start: start.position,
         kernel,
-        stepped_at,
+        path,
     });
-    if (kind.0.lifetime).is_some_and(|lifetime| motion.age >= lifetime) {
-        let expiry = Expiry {
-            entity,
-            key: motion.key,
-            cause: ExpiryCause::Lifetime,
-        };
+    if let Some(expiry) = expire(entity, key, kind, age.get()) {
         pass.expired.push(expiry);
     }
-    if same_bits(&start, &motion.body) {
+    let body_after = *body.state();
+    if same_bits(&start, &body_after) {
         if external {
             pass.moved(entity);
         }
         return;
     }
-    let body = motion.body;
-    state.set_changed();
+    body.set_changed();
     let moved = external
-        || body.position != start.position
-        || body.flags != start.flags
+        || body_after.position != start.position
+        || body_after.flags != start.flags
         || kernel.bounced
-        || wake && body.velocity != start.velocity;
+        || wake && body_after.velocity != start.velocity;
     if moved {
         pass.moved(entity);
+    }
+}
+
+fn awaken(mut rest: Mut<'_, Rest>) {
+    if *rest.state() != RestState::Awake {
+        *rest.step() = RestState::Awake;
+    }
+}
+
+fn same_rest(before: &RestState, after: &RestState) -> bool {
+    match (before, after) {
+        (RestState::Awake, RestState::Awake) => true,
+        (RestState::Candidate(before), RestState::Candidate(after))
+        | (RestState::Resting(before), RestState::Resting(after)) => same_bits(before, after),
+        _ => false,
+    }
+}
+
+fn gait_bits(gait: &GaitState) -> (u8, bool, u32, u8) {
+    (
+        gait.jump_delay,
+        gait.in_powder_snow,
+        gait.stable_head_yaw.to_bits(),
+        gait.stable_count,
+    )
+}
+
+fn face(orientation: Mut<'_, Orientation>, steering: &Steering) {
+    let wanted = steering.wanted;
+    let turned = OrientationState {
+        yaw: wanted.yaw,
+        pitch: wanted.pitch,
+        head_yaw: wanted.head_yaw,
+        ..*orientation.state()
+    };
+    set_orientation(orientation, turned);
+}
+
+fn set_orientation(mut orientation: Mut<'_, Orientation>, next: OrientationState) {
+    let bits = |state: &OrientationState| {
+        [state.yaw, state.pitch, state.head_yaw, state.body_yaw].map(f32::to_bits)
+    };
+    if bits(orientation.state()) != bits(&next) {
+        *orientation.step() = next;
     }
 }
 
 fn simulate<W: CollisionWorld>(
     at: &Stepping<'_>,
     cache: &SectionCache<'_, W>,
-    motion: &mut EntityState,
-    mut outcome: Mut<'_, StepOutcome>,
+    lent: &mut Lent<'_, '_>,
+    mut age: Mut<'_, Age>,
     pass: &PassInput<'_, W>,
     scratch: &mut Scratch,
     actions: &mut Vec<BlockAction>,
-) -> bool {
+) -> TickOutcome {
     let crowd = at
         .own
-        .and_then(|own| Some((own, push(pass, at, &own, motion, scratch)?)));
-    let view = View::new(cache, pass.grid, pass.tables);
-    let moving = mcrs_minecraft_entity_tick::Moving {
+        .and_then(|own| Some((own, push(pass, at, &own, lent, scratch)?)));
+    let view = View::new(cache, pass.grid, pass.drift.tables);
+    let moving = Moving {
+        key: at.key,
         kind: at.kind,
-        state: motion,
-        steering: at.steering,
-        liveness: at.liveness,
+        body: lent.body,
+        age: age.get(),
+        phase: at.key.phase_offset(),
+        last_path: lent.path,
+        rest: lent.rest,
+        no_gravity: at.no_gravity,
+        living: Some(LivingMoving {
+            steering: at.steering,
+            gait: lent.gait,
+            orientation: lent.orientation.state(),
+            attributes: at.attributes,
+            effects: MotionEffects::default(),
+            travel: at.travel,
+            walks_on_powder_snow: false,
+            liveness: at.liveness,
+        }),
     };
-    let kernel = tick_entity(view, pass.side, moving, at.wake, actions, scratch);
+    let kernel = tick_entity(view, pass.drift.side, moving, at.wake, actions, scratch);
     actions.clear();
+    if let Some(head_yaw_limit) = at.kind.head_yaw_limit {
+        turn(at, lent, head_yaw_limit);
+    }
     if let Some((own, crowd)) = crowd {
         let members = scratch
             .neighbours
@@ -406,125 +721,102 @@ fn simulate<W: CollisionWorld>(
             candidates: crowd.candidates,
             free: crowd.free_candidates,
         };
-        let position = motion.body.position;
+        let position = lent.body.position;
         pass.crowds
             .scope(|list| list.push(at.entity, own.key, position, counts, members));
     }
-    let body = motion.body;
-    let changed = !same_bits(&at.start, &body) || turned(at, motion);
-    motion.age = motion.age.wrapping_add(1);
-    let stepped_at = Some(pass.tick);
-    outcome.bypass_change_detection().stepped_at = stepped_at;
-    outcome.set_if_neq(StepOutcome {
-        start: at.start.position,
-        kernel,
-        stepped_at,
-    });
-    let start = at.start;
-    let moved = at.external
-        || changed
-            && (at.looked.is_some()
-                || body.position != start.position
-                || body.flags != start.flags
-                || kernel.bounced
-                || at.wake && body.velocity != start.velocity);
-    if moved {
-        pass.moved(at.entity);
+    let body = *lent.body;
+    let changed = !same_bits(&at.start, &body) || turned(at, lent.orientation.state());
+    age.advance();
+    if at.own.is_some() {
+        *lent.path = MovePath {
+            start: at.start.position,
+            end: body.position,
+        };
     }
-    changed
+    if at.external || changed {
+        pass.drift.moved(at.entity);
+    }
+    kernel
+}
+
+fn turn(at: &Stepping<'_>, lent: &mut Lent<'_, '_>, head_yaw_limit: f32) {
+    let end = lent.body.position;
+    let moved = DVec2::new(end.x - at.start.position.x, end.z - at.start.position.z);
+    let mut orientation = *lent.orientation.state();
+    let before = (turn_bits(&orientation, lent.gait), lent.gait.stable_count);
+    turn_body(moved, head_yaw_limit, &mut orientation, lent.gait);
+    if (turn_bits(&orientation, lent.gait), lent.gait.stable_count) == before {
+        return;
+    }
+    set_orientation(lent.orientation.reborrow(), orientation);
+    *lent.rest = RestState::Awake;
+}
+
+fn turn_bits(orientation: &OrientationState, gait: &GaitState) -> [u32; 3] {
+    [
+        orientation.head_yaw,
+        orientation.body_yaw,
+        gait.stable_head_yaw,
+    ]
+    .map(f32::to_bits)
 }
 
 fn push<W>(
     pass: &PassInput<'_, W>,
     at: &Stepping<'_>,
     own: &GridRow,
-    motion: &mut EntityState,
+    lent: &mut Lent<'_, '_>,
     scratch: &mut Scratch,
 ) -> Option<PushOutcome> {
     let rules = &pass.crowding.rules;
-    let stream = KeyedStream::new(&motion.key, pass.tick);
-    let velocity = &mut motion.body.velocity;
+    let stream = KeyedStream::new(&at.key, pass.tick);
+    let velocity = &mut lent.body.velocity;
     let pushed = push_entity(pass.grid, own, rules, &stream, velocity, scratch);
     let crowded = rules.max_entity_cramming > 0
         && i64::from(pushed.candidates) > i64::from(rules.max_entity_cramming) - 1;
     if pushed.pushed || crowded {
-        motion.rest = Rest::Awake;
+        *lent.rest = RestState::Awake;
     }
-    let alive = motion.living.is_some() && at.liveness == Liveness::Alive;
+    let alive = at.liveness == Liveness::Alive;
     (pushed.crowd_damage && pass.crowding.damage_type.is_some() && alive).then_some(pushed)
 }
 
-fn removed(at: &Stepping<'_>, motion: &EntityState) -> Option<Expiry> {
-    let living = motion.living.is_some();
-    let died = living && at.dying.is_some_and(|dying| dying.state().corpse_removed());
+fn removed(at: &Stepping<'_>) -> Option<Expiry> {
+    let died = at.dying.is_some_and(|dying| dying.state().corpse_removed());
     died.then_some(Expiry {
         entity: at.entity,
-        key: motion.key,
+        key: at.key,
         cause: ExpiryCause::Death,
     })
 }
 
-fn expire(at: &Stepping<'_>, motion: &EntityState) -> Option<Expiry> {
-    let expires = (at.kind.lifetime).is_some_and(|lifetime| motion.age >= lifetime);
+fn expire(entity: Entity, key: EntityUuid, kind: &MotionRow, age: u32) -> Option<Expiry> {
+    let expires = kind.lifetime.is_some_and(|lifetime| age >= lifetime);
     expires.then_some(Expiry {
-        entity: at.entity,
-        key: motion.key,
+        entity,
+        key,
         cause: ExpiryCause::Lifetime,
     })
 }
 
-fn steer(
-    motion: &mut EntityState,
-    liveness: Liveness,
-    intent: Option<&MobIntent>,
-    steering: Option<&Steering>,
-) -> bool {
-    let Some(living) = motion.living.as_mut() else {
-        return false;
-    };
-    if liveness == Liveness::Dying {
-        return false;
-    }
-    if let Some(intent) = intent {
-        apply_intent(intent, living);
-    }
-    steering.is_some_and(|steering| steering.input.length_squared() >= STILL_INPUT || steering.jump)
+fn turned(at: &Stepping<'_>, orientation: &OrientationState) -> bool {
+    rotations(orientation) != at.looked
 }
 
-fn apply_intent(intent: &MobIntent, living: &mut Living) {
-    let turns = [
-        (intent.yaw, &mut living.orientation.yaw),
-        (intent.pitch, &mut living.orientation.pitch),
-        (intent.head_yaw, &mut living.orientation.head_yaw),
-        (intent.body_yaw, &mut living.orientation.body_yaw),
-    ];
-    for (turn, angle) in turns {
-        if let Some(turn) = turn {
-            *angle = turn;
-        }
-    }
-}
-
-fn turned(at: &Stepping<'_>, motion: &EntityState) -> bool {
-    at.looked
-        .is_some_and(|looked| motion.living.as_ref().map(rotations) != Some(looked))
-}
-
-fn rotations(living: &Living) -> [u32; 3] {
-    [
-        living.orientation.yaw,
-        living.orientation.pitch,
-        living.orientation.head_yaw,
-    ]
-    .map(f32::to_bits)
+fn rotations(orientation: &OrientationState) -> [u32; 3] {
+    [orientation.yaw, orientation.pitch, orientation.head_yaw].map(f32::to_bits)
 }
 
 pub fn takes_step<W: CollisionWorld>(world: &W, position: DVec3, held: bool) -> bool {
-    !held
-        && !matches!(
-            world.section(SectionPos::from(block_at(position))),
-            SectionLookup::Unloaded
-        )
+    !held && loaded(world, position)
+}
+
+fn loaded<W: CollisionWorld>(world: &W, position: DVec3) -> bool {
+    !matches!(
+        world.section(SectionPos::from(block_at(position))),
+        SectionLookup::Unloaded
+    )
 }
 
 const WINDOW_SECTIONS: usize = 8;

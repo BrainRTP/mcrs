@@ -1,6 +1,10 @@
-use bevy_ecs::system::EntityCommands;
-use bevy_ecs::world::EntityWorldMut;
-use mcrs_minecraft_damage::{DyingState, HealthState, HitRecordState, HurtTimersState};
+use bevy_ecs::lifecycle::Add;
+use bevy_ecs::observer::On;
+use bevy_ecs::system::{Commands, EntityCommands, Query};
+use mcrs_minecraft_damage::{DyingState, HealthState, HitRecordState, HurtTimersState, max_health};
+use mcrs_minecraft_engine_mob_attributes::Attributes;
+use mcrs_minecraft_entity_attribute::AttributeInstances;
+use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 
 use crate::health::{Dying, DyingCause, Health, HitRecord, HurtTimers};
 
@@ -24,6 +28,20 @@ impl InitialHealth {
             dying: DyingCause::NoHealth,
         }
     }
+}
+
+#[must_use]
+pub fn player_max_health(attributes: Option<&Attributes>) -> f32 {
+    match attributes {
+        Some(attributes) => max_health(attributes.instances()),
+        None => type_max_health(EntityType::Player),
+    }
+}
+
+#[must_use]
+pub fn type_max_health(entity_type: EntityType) -> f32 {
+    mcrs_minecraft_entity::attribute_bases(entity_type)
+        .map_or(0.0, |bases| max_health(&AttributeInstances::new(bases)))
 }
 
 struct HealthParts {
@@ -62,18 +80,21 @@ impl HealthParts {
 
 pub fn spawn_health(mut entity: EntityCommands, initial: InitialHealth) {
     let parts = HealthParts::new(initial);
-    entity.insert(parts.components);
     match parts.dying {
-        Some(dying) => entity.insert(dying),
-        None => entity.remove::<Dying>(),
+        Some(dying) => entity.insert((parts.components, dying)),
+        None => entity.insert(parts.components),
     };
 }
 
-pub fn spawn_health_now(entity: &mut EntityWorldMut, initial: InitialHealth) {
-    let parts = HealthParts::new(initial);
-    entity.insert(parts.components);
-    match parts.dying {
-        Some(dying) => entity.insert(dying),
-        None => entity.remove::<Dying>(),
+pub(crate) fn give_start_health(
+    add: On<Add<Attributes>>,
+    attributes: Query<&Attributes>,
+    mut commands: Commands,
+) {
+    let entity = add.event().entity;
+    let Ok(attributes) = attributes.get(entity) else {
+        return;
     };
+    let health = HealthState::new(max_health(attributes.instances()));
+    commands.entity(entity).insert_if_new(Health::new(health));
 }

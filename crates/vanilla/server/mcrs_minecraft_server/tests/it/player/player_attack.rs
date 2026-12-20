@@ -5,17 +5,18 @@ use bevy_time::TimeUpdateStrategy;
 use mcrs_minecraft_attack_cooldown::AttackCounter;
 use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
 use mcrs_minecraft_command_engine::CommandPlugin;
-use mcrs_minecraft_damage::Defence;
-use mcrs_minecraft_engine_bus::{OutboundPlayerPacket, PacketPayload, PacketTarget};
-use mcrs_minecraft_engine_damage::{DamageSet, PendingHits};
+use mcrs_minecraft_engine_bus::{GameTime, OutboundPlayerPacket, PacketPayload, PacketTarget};
+use mcrs_minecraft_engine_damage::{DamageSet, HitRecord, PendingHits};
 use mcrs_minecraft_engine_dimension::{AddDimensionPlugins, GameRules};
 use mcrs_minecraft_engine_entity::Transform;
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
+use mcrs_minecraft_engine_entity_motion::Body;
+use mcrs_minecraft_engine_entity_motion_state::Movers;
 use mcrs_minecraft_engine_host::BirthClockPlugin;
+use mcrs_minecraft_engine_mob_attributes::AttributeEdit;
 use mcrs_minecraft_engine_player_state::PlayerSprinting;
 use mcrs_minecraft_engine_player_state::player_network_id;
-use mcrs_minecraft_engine_tick::BirthClock;
-use mcrs_minecraft_entity_attribute::{AttributeInstances, InstanceEdit};
+use mcrs_minecraft_engine_tick::{BirthClock, PaceEdit, TickPace};
+use mcrs_minecraft_entity_attribute::InstanceEdit;
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
 use mcrs_minecraft_game_rule_key::game_rule_keys::GameRule;
 use mcrs_minecraft_network::Instant;
@@ -47,7 +48,7 @@ const DEFAULT_KNOCKBACK: f64 = 0.4000000059604645;
 struct Cancelled;
 
 fn cancel_hits(mut pending: ResMut<PendingHits>, cancelled: Query<(), With<Cancelled>>) {
-    pending.retain(|request| !cancelled.contains(request.target));
+    pending.retain(|request| !cancelled.contains(request.target.entity));
 }
 
 fn cancel_plugin(app: &mut App) {
@@ -160,15 +161,6 @@ impl Arena {
                 pig
             }
             Target::FarPig => self.summon_pig(DVec3::new(14.5, 64.0, 15.5), Summoned::NoAi),
-            Target::InvulnerablePig => {
-                let pig = self.summon_pig(near, Summoned::NoAi);
-                self.server
-                    .world()
-                    .get_mut::<Defence>(pig.0)
-                    .unwrap()
-                    .invulnerable = true;
-                pig
-            }
             Target::CancelledPig => {
                 let pig = self.summon_pig(near, Summoned::NoAi);
                 self.server.world().entity_mut(pig.0).insert(Cancelled);
@@ -300,7 +292,6 @@ enum Target {
     Herself,
     Pig(Summoned),
     DyingPig,
-    InvulnerablePig,
     FarPig,
     CancelledPig,
     UnknownId,
@@ -321,7 +312,7 @@ enum Ends {
     Dying,
 }
 
-const CASES: [Case; 14] = [
+const CASES: [Case; 12] = [
     Case {
         name: "a pig with NoAI and OnGround hit by an empty hand at full strength",
         attacker: GameMode::Survival,
@@ -379,20 +370,6 @@ const CASES: [Case; 14] = [
         },
         lost: 1.0,
         ends: Ends::Unchecked,
-    },
-    Case {
-        name: "an invulnerable pig hit in survival",
-        attacker: GameMode::Survival,
-        target: Target::InvulnerablePig,
-        lost: 0.0,
-        ends: Ends::Unchecked,
-    },
-    Case {
-        name: "an invulnerable pig hit in creative",
-        attacker: GameMode::Creative,
-        target: Target::InvulnerablePig,
-        lost: 1.0,
-        ends: Ends::Hurt,
     },
     Case {
         name: "a pig hit by a spectator",
@@ -480,6 +457,59 @@ fn birth_tick(server: &mut PlayServer) -> u64 {
     server.world().resource::<BirthClock>().0
 }
 
+#[derive(Clone, Copy, Debug)]
+enum HitWriter {
+    Attack,
+    Command,
+}
+
+#[test]
+fn goal_pnc_001_a_hit_before_the_tick_records_the_game_time_of_the_last_tick() {
+    const GAME_TIME: i64 = 5_000_000_000;
+    for (writer, frozen, recorded) in [
+        (HitWriter::Attack, false, 4_999_999_999),
+        (HitWriter::Command, false, 4_999_999_999),
+        (HitWriter::Attack, true, 5_000_000_000),
+    ] {
+        let mut arena = Arena::start();
+        arena.set_mode(arena.alice_player, GameMode::Survival);
+        let (pig, id) = arena.summon_pig(DVec3::new(6.5, 64.0, 10.5), Summoned::NoAi);
+        arena.server.app.insert_resource(GameTime(GAME_TIME));
+        if frozen {
+            let mut pace = TickPace::new(20);
+            pace.edit(PaceEdit::Freeze);
+            pace.begin_tick();
+            arena.server.app.insert_resource(pace.state());
+            arena.server.app.insert_resource(pace);
+        }
+        let _ = arena.server.ticks_all(2);
+        match writer {
+            HitWriter::Attack => arena.server.queue(
+                arena.alice,
+                &ServerboundAttack {
+                    entity_id: VarInt(id),
+                },
+            ),
+            HitWriter::Command => arena.server.queue(
+                arena.alice,
+                &ServerboundChatCommand {
+                    command: Bounded("damage @e[type=minecraft:pig,limit=1] 1 minecraft:cactus"),
+                },
+            ),
+        }
+        let _ = arena.server.ticks_all(3);
+        let last = (arena.server.world().get::<HitRecord>(pig))
+            .and_then(|record| record.state().last())
+            .map(|hit| hit.tick);
+        assert_eq!(
+            last,
+            Some(recorded),
+            "{writer:?}, frozen {frozen}: a hit before the tick of the dimension gets the game time \
+             of the last tick"
+        );
+    }
+}
+
 #[test]
 fn the_server_accepts_or_refuses_an_attack() {
     let mut arena = Arena::start();
@@ -549,7 +579,7 @@ fn the_server_accepts_or_refuses_an_attack() {
                         .world()
                         .get::<PlayerSprinting>(arena.alice_player)
                         .unwrap()
-                        .0;
+                        .is_sprinting();
                     assert!(!sprinting, "{}: the sprint ends", case.name);
                 }
             }
@@ -628,13 +658,18 @@ fn velocity_after_two_hits(other_pig: OtherPig) -> DVec3 {
         .get_mut::<Transform>(arena.alice_player)
         .unwrap()
         .translation = DVec3::new(5.5, 64.0, 10.5);
-    let mut attributes = arena
-        .server
-        .world()
-        .get_mut::<AttributeInstances>(arena.bob_player)
-        .unwrap();
-    let _ = attributes.apply(Attribute::AttackDamage, &InstanceEdit::SetBase(5.0));
-    let _ = attributes.apply(Attribute::AttackKnockback, &InstanceEdit::SetBase(1.0));
+    let bob = arena.bob_player;
+    let world = arena.server.world();
+    world.write_message(AttributeEdit::instance(
+        bob,
+        Attribute::AttackDamage,
+        InstanceEdit::SetBase(5.0),
+    ));
+    world.write_message(AttributeEdit::instance(
+        bob,
+        Attribute::AttackKnockback,
+        InstanceEdit::SetBase(1.0),
+    ));
     let (pig, pig_id) = arena.summon_pig(DVec3::new(7.0, 64.0, 10.5), Summoned::NoAiOnGround);
     let (_, other_id) = arena.summon_pig(DVec3::new(7.0, 64.0, 12.5), Summoned::NoAiOnGround);
     let _ = arena.server.ticks_all(10);
@@ -664,10 +699,9 @@ fn velocity_after_two_hits(other_pig: OtherPig) -> DVec3 {
     arena
         .server
         .world()
-        .get::<MotionState>(pig)
+        .get::<Body>(pig)
         .unwrap()
-        .0
-        .body
+        .state()
         .velocity
 }
 
@@ -680,4 +714,88 @@ fn a_hit_on_another_pig_between_two_hits_keeps_the_composed_knockback() {
         between.abs_diff_eq(adjacent, 1.0E-9),
         "the second knockback starts from the velocity after the first: {between} != {adjacent}"
     );
+}
+
+#[test]
+fn a_knockback_in_a_frozen_tick_moves_the_velocity_and_reaches_the_viewers() {
+    let mut arena = Arena::start();
+    arena.set_mode(arena.alice_player, GameMode::Survival);
+    let near = DVec3::new(6.5, 64.0, 10.5);
+    let (pig, id) = arena.summon_pig(near, Summoned::Ai);
+    let mut pace = TickPace::new(20);
+    pace.edit(PaceEdit::Freeze);
+    pace.begin_tick();
+    arena.server.app.insert_resource(pace.state());
+    arena.server.app.insert_resource(pace);
+    let _ = arena.server.ticks_all(2);
+    let body = |arena: &mut Arena| *arena.server.world().get::<Body>(pig).unwrap().state();
+    let before = body(&mut arena);
+
+    arena.server.queue(
+        arena.alice,
+        &ServerboundAttack {
+            entity_id: VarInt(id),
+        },
+    );
+    let session = arena.server.session_of(arena.bob).unwrap();
+    let mut seen = Vec::new();
+    let mut listed = false;
+    for _ in 0..3 {
+        seen.extend(sent_to(session, arena.server.ticks_all(1)));
+        listed |= (arena.server.world().resource::<Movers>().entities()).contains(&pig);
+    }
+
+    let after = body(&mut arena);
+    assert_eq!(
+        after.position, before.position,
+        "the frozen pig does not step"
+    );
+    assert_ne!(
+        after.velocity, before.velocity,
+        "ATK-KB-005: the knockback applies"
+    );
+    assert!(listed, "the knocked pig is a mover of its tick");
+    let pushed = decoded::<ClientboundSetEntityMotion>(&seen)
+        .into_iter()
+        .find(|motion| motion.entity_id.0 == id)
+        .expect("the viewer sees the knockback of the pig")
+        .velocity
+        .0;
+    let alice = arena
+        .server
+        .world()
+        .get::<Transform>(arena.alice_player)
+        .unwrap()
+        .translation;
+    let away = (near - alice).with_y(0.0).normalize() * DEFAULT_KNOCKBACK;
+    assert!(
+        pushed.with_y(0.0).abs_diff_eq(away, 1.0E-4),
+        "ATK-KB-005: the frozen tick sends the undamped knockback: {pushed} != {away}"
+    );
+}
+
+#[test]
+fn a_pig_with_a_full_knockback_resistance_from_an_edit_keeps_its_velocity() {
+    let mut arena = Arena::start();
+    arena.set_mode(arena.alice_player, GameMode::Survival);
+    let near = DVec3::new(6.5, 64.0, 10.5);
+    let (pig, id) = arena.summon_pig(near, Summoned::Ai);
+    arena.server.world().write_message(AttributeEdit::instance(
+        pig,
+        Attribute::KnockbackResistance,
+        InstanceEdit::SetBase(1.0),
+    ));
+    let mut pace = TickPace::new(20);
+    pace.edit(PaceEdit::Freeze);
+    pace.begin_tick();
+    arena.server.app.insert_resource(pace.state());
+    arena.server.app.insert_resource(pace);
+    let _ = arena.server.ticks_all(2);
+    let body = |arena: &mut Arena| *arena.server.world().get::<Body>(pig).unwrap().state();
+    let before = body(&mut arena);
+
+    let attack = arena.attack(pig, id);
+
+    assert!(attack.after_hit.is_some(), "the attack hits the pig");
+    assert_eq!(body(&mut arena).velocity, before.velocity);
 }

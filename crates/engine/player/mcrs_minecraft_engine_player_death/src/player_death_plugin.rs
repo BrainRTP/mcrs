@@ -6,22 +6,14 @@ use crate::signal_hits::signal_player_hits;
 use crate::unload_dead_players::unload_dead_players;
 use crate::{DeathMessage, PlayerDeathSet};
 use bevy_app::{App, FixedUpdate, Plugin};
-use bevy_ecs::lifecycle::Add;
-use bevy_ecs::observer::On;
-use bevy_ecs::query::With;
 use bevy_ecs::schedule::common_conditions::{any_with_component, on_message};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemCondition};
-use bevy_ecs::system::{Commands, Query};
-use mcrs_minecraft_damage::Defence;
-use mcrs_minecraft_engine_damage::{
-    DamagePlugin, DamageSet, Damaged, Died, Health, InitialHealth, RespawnRequest, spawn_health,
-};
-use mcrs_minecraft_engine_entity::{ChangeDimensionRequest, Player};
+use mcrs_minecraft_engine_damage::{DamagePlugin, DamageSet, Damaged, Died, RespawnRequest};
+use mcrs_minecraft_engine_entity::ChangeDimensionRequest;
+use mcrs_minecraft_engine_mob_attributes::MobAttributesPlugin;
 use mcrs_minecraft_engine_player::PoseSystems;
-use mcrs_minecraft_engine_player_flow::max_health;
 use mcrs_minecraft_engine_player_state::OwnAttributesSet;
 use mcrs_minecraft_engine_tick::TickSet;
-use mcrs_minecraft_entity_attribute::AttributeInstances;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PlayerDeathPlugin;
@@ -31,12 +23,15 @@ impl Plugin for PlayerDeathPlugin {
         if !app.is_plugin_added::<DamagePlugin>() {
             app.add_plugins(DamagePlugin);
         }
-        app.add_observer(give_spawned_player_health);
+        if !app.is_plugin_added::<MobAttributesPlugin>() {
+            app.add_plugins(MobAttributesPlugin);
+        }
         app.add_systems(
             FixedUpdate,
             send_health
                 .in_set(TickSet::Project)
                 .after(DamageSet::Report)
+                .after(DamageSet::Clamp)
                 .after(OwnAttributesSet),
         );
         app.add_systems(
@@ -97,22 +92,4 @@ impl Plugin for PlayerDeathPlugin {
                 .before(DamageSet::Requests),
         );
     }
-}
-
-fn give_spawned_player_health(
-    add: On<Add<Player>>,
-    attributes: Query<&AttributeInstances>,
-    healthy: Query<(), With<Health>>,
-    mut commands: Commands,
-) {
-    let player = add.event().entity;
-    let mut spawned = commands.entity(player);
-    spawned.insert_if_new(Defence::default());
-    if healthy.contains(player) {
-        return;
-    }
-    spawn_health(
-        spawned,
-        InitialHealth::new(max_health(attributes.get(player).ok())),
-    );
 }

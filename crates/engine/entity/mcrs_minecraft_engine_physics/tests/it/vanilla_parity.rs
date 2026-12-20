@@ -1,7 +1,12 @@
 use bevy_ecs::entity::Entity;
 use mcrs_minecraft_collision_query::Tables;
+use mcrs_minecraft_engine_entity_motion::LifelessStart;
+use mcrs_minecraft_engine_mob_attributes::spawn_attributes;
 use mcrs_minecraft_engine_physics_fixtures::TestScene;
+use mcrs_minecraft_engine_physics_fixtures::body_start;
 use mcrs_minecraft_entity_key::{EntityId, EntityUuid};
+use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
+use mcrs_minecraft_motion_state::MotionEffects;
 use mcrs_voxel::BlockPos;
 use mcrs_voxel::BlockStateId;
 use mcrs_voxel::SectionPos;
@@ -46,15 +51,44 @@ fn fill(scene: &mut TestScene, min: BlockPos, max: BlockPos, state: BlockStateId
     }
 }
 
+fn entity_type_of(kind: &str) -> EntityType {
+    match kind {
+        "armor_stand" => EntityType::ArmorStand,
+        "item" => EntityType::Item,
+        "falling_block" => EntityType::FallingBlock,
+        "tnt" => EntityType::Tnt,
+        "experience_orb" => EntityType::ExperienceOrb,
+        "zombie" => EntityType::Zombie,
+        _ => panic!("the fixture has no type {kind}"),
+    }
+}
+
 fn replay(fixture: &Fixture, phase: u8) -> Vec<Failure> {
     let mut scene = scene_of(fixture);
     let recorded: Vec<_> = fixture::simulated(fixture).collect();
-    let mut entities: Vec<Entity> = Vec::new();
+    let mut entities: Vec<(Entity, bool)> = Vec::new();
     for (index, (entity, row)) in recorded.iter().enumerate() {
         let first = entity.ticks.first().copied().flatten().unwrap();
-        let key = EntityUuid::from_u128(u128::from(index as u32));
-        let state = start_state(entity, row, key, &first, phase);
-        entities.push(scene.spawn(EntityId(index as u64 + 1), state, *row));
+        let key = EntityUuid::from_u128((index as u128) << 2 | u128::from(phase));
+        let start = start_state(entity, row, &first);
+        let entity_type = entity_type_of(&entity.kind);
+        let body = body_start(
+            entity_type,
+            LifelessStart {
+                body: start.body,
+                travel: start.travel,
+                no_gravity: start.no_gravity,
+            },
+        );
+        let spawned = scene
+            .spawn(EntityId(index as u64 + 1), key, body, entity_type)
+            .expect("the start follows the motion row of the type");
+        if let Some(instances) = start.instances {
+            let world = scene.app.world_mut();
+            spawn_attributes(world.commands().entity(spawned), instances);
+            world.flush();
+        }
+        entities.push((spawned, start.effects == MotionEffects::default()));
     }
     let mut failures: Vec<Failure> = vec![None; recorded.len()];
     let ticks = recorded.iter().map(|(entity, _)| entity.ticks.len()).max();
@@ -63,13 +97,16 @@ fn replay(fixture: &Fixture, phase: u8) -> Vec<Failure> {
             fill(&mut scene, min, max, state);
         }
         scene.step();
-        for (((entity, _), failure), &spawned) in recorded.iter().zip(&mut failures).zip(&entities)
+        for (((entity, _), failure), &(spawned, compared)) in
+            recorded.iter().zip(&mut failures).zip(&entities)
         {
-            let (None, Some(Some(expected))) = (&failure, entity.ticks.get(tick).copied()) else {
+            let (true, None, Some(Some(expected))) =
+                (compared, &failure, entity.ticks.get(tick).copied())
+            else {
                 continue;
             };
-            *failure = match scene.state(spawned) {
-                Some(state) => compare(&state.body, &expected),
+            *failure = match scene.body(spawned) {
+                Some(body) => compare(&body, &expected),
                 None => Some("the entity is gone".to_owned()),
             }
             .map(|text| (tick, text));

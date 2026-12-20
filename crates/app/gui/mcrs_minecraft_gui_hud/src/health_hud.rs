@@ -4,8 +4,8 @@ use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
 use mcrs_minecraft_client_player::{FoodLevel, HardcoreMode, LocalPlayerTick};
 use mcrs_minecraft_client_session::Player;
 use mcrs_minecraft_client_world::GuiTick;
-use mcrs_minecraft_engine_damage::{DamageSet, Health, HurtTimers};
-use mcrs_minecraft_entity_attribute::AttributeInstances;
+use mcrs_minecraft_engine_damage::{DamageSet, Health, HurtTimers, player_max_health};
+use mcrs_minecraft_engine_mob_attributes::Attributes;
 use mcrs_minecraft_entity_visual::SyncedData;
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
 use mcrs_minecraft_gui_atlas::{GuiAtlasLayout, StitchRequest, StitchRequests};
@@ -138,7 +138,7 @@ impl Plugin for HealthHudPlugin {
                                         Changed<PlayerGameMode>,
                                         Changed<Health>,
                                         Changed<FoodLevel>,
-                                        Changed<AttributeInstances>,
+                                        Changed<Attributes>,
                                         Changed<HardcoreMode>,
                                     )>,
                                 )>,
@@ -147,7 +147,7 @@ impl Plugin for HealthHudPlugin {
                             .or_else(any_component_removed::<PlayerGameMode>)
                             .or_else(any_component_removed::<Health>)
                             .or_else(any_component_removed::<FoodLevel>)
-                            .or_else(any_component_removed::<AttributeInstances>)
+                            .or_else(any_component_removed::<Attributes>)
                             .or_else(any_component_removed::<HardcoreMode>),
                     )
                     .in_set(GuiPhase::Draw),
@@ -436,7 +436,7 @@ fn draw_health_hud(
             &PlayerGameMode,
             &Health,
             &FoodLevel,
-            Option<&AttributeInstances>,
+            Option<&Attributes>,
             Option<&HardcoreMode>,
             Option<&SyncedData>,
         ),
@@ -471,9 +471,7 @@ fn draw_health_hud(
     let state = health.state();
     let hearts = Hearts {
         health: state.health,
-        max_health: attributes
-            .and_then(|attributes| attributes.value(Attribute::MaxHealth))
-            .unwrap_or(Attribute::MaxHealth.definition().default) as f32,
+        max_health: player_max_health(attributes),
         absorption: state.absorption,
         old_health: old.0,
         hardcore: hardcore.copied().unwrap_or_default(),
@@ -638,7 +636,7 @@ mod tests {
     use super::*;
     use core::time::Duration;
     use mcrs_minecraft_engine_damage::{
-        HealthRequest, HealthRequestPlugin, InitialHealth, spawn_health_now,
+        HealthRequest, HealthRequestPlugin, InitialHealth, spawn_health,
     };
     use mcrs_minecraft_gui_scene::GuiQuad;
 
@@ -748,7 +746,9 @@ mod tests {
             .world_mut()
             .spawn((Player, PlayerGameMode(GameMode::Survival), food))
             .id();
-        spawn_health_now(&mut app.world_mut().entity_mut(player), initial);
+        let world = app.world_mut();
+        spawn_health(world.commands().entity(player), initial);
+        world.flush();
         (app, player)
     }
 

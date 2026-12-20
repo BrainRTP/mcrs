@@ -19,12 +19,15 @@ use mcrs_minecraft_chunk::ChunkBlocks;
 use mcrs_minecraft_collision_query::Tables;
 use mcrs_minecraft_collision_table::collision_table;
 use mcrs_minecraft_engine_block::BlockSimulationPlugin;
+use mcrs_minecraft_engine_block::BlockSimulationSet;
 use mcrs_minecraft_engine_bus::{ColumnChange, GameTime, PacketPayload};
 use mcrs_minecraft_engine_dimension::{
     CellEntityIds, Dimension, DimensionTypeConfig, EntityIdRange,
 };
 use mcrs_minecraft_engine_entity_motion_replication::EntityMotionReplicationPlugin;
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
+use mcrs_minecraft_engine_entity_motion_state::BodyRequest;
+use mcrs_minecraft_engine_entity_motion_state::BodySet;
+use mcrs_minecraft_engine_entity_motion_state::BodyWrite;
 use mcrs_minecraft_engine_item::ItemPlugin;
 use mcrs_minecraft_engine_mob::MobPublish;
 use mcrs_minecraft_engine_mob::PhysicsTables;
@@ -108,6 +111,7 @@ pub fn app(settings: Settings) -> App {
             .chain(),
     )
     .configure_sets(FixedUpdate, MobPublish.in_set(TickSet::Project))
+    .configure_sets(FixedUpdate, BlockSimulationSet.before(BodySet::Requests))
     .insert_resource(ids)
     .insert_resource(blocks.clone())
     .insert_resource(items.clone())
@@ -168,6 +172,7 @@ fn advance_clock(mut clock: ResMut<BirthClock>) {
 
 pub fn run(app: &mut App, ticks: u32) {
     for _ in 0..ticks {
+        app.world_mut().run_schedule(FixedFirst);
         app.world_mut().run_schedule(FixedUpdate);
     }
 }
@@ -209,12 +214,7 @@ pub fn falling_blocks(world: &mut World) -> Vec<(Entity, Falling)> {
 }
 
 pub fn set_velocity(world: &mut World, entity: Entity, velocity: DVec3) {
-    world
-        .get_mut::<MotionState>(entity)
-        .unwrap()
-        .0
-        .body
-        .velocity = velocity;
+    world.write_message(BodyRequest::new(entity, BodyWrite::Velocity(velocity)));
 }
 
 pub fn item_kinds(world: &mut World) -> Vec<Kind> {

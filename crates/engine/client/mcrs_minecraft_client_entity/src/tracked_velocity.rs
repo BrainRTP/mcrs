@@ -1,9 +1,10 @@
 use bevy_ecs::prelude::*;
 use glam::DVec3;
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
-use mcrs_minecraft_engine_entity_visual::ticked;
+use mcrs_minecraft_engine_entity_motion::Body;
+use mcrs_minecraft_engine_entity_motion_state::ticked;
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
-use mcrs_minecraft_entity_visual::{Age, ClientEntity, Living, Motion};
+use mcrs_minecraft_entity_visual::{ClientEntity, Living, Motion};
+use mcrs_minecraft_motion_state::Age;
 
 const DECAY: f64 = 0.98;
 const CUTOFF: f64 = 0.003;
@@ -75,7 +76,7 @@ impl TrackedVelocity {
 pub(crate) fn tick_velocities(
     mut entities: Populated<
         (&ClientEntity, Ref<Age>, &Motion, &mut TrackedVelocity),
-        (With<Living>, Without<MotionState>),
+        (With<Living>, Without<Body>),
     >,
 ) {
     for (client, age, motion, mut velocity) in &mut entities {

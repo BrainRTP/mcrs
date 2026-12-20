@@ -1,27 +1,32 @@
 use crate::despawn_inbound_player::despawn_inbound_player;
-use crate::movement::MovementPlugin;
 use crate::pose_systems::PoseSystems;
 use crate::publish_pose::{OwnPoseEntries, publish_pose};
 use crate::send_own_attributes::send_own_attributes;
-use bevy_app::{App, FixedPreUpdate, FixedUpdate, Plugin, Update};
+use bevy_app::{App, FixedPostUpdate, FixedPreUpdate, FixedUpdate, Plugin, Update};
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::schedule::SystemCondition;
 use bevy_ecs::schedule::SystemSet;
 use bevy_ecs::schedule::common_conditions::on_message;
 use bevy_ecs::system::Commands;
 use bevy_ecs::system::Res;
+use mcrs_minecraft_engine_block_update::VoxelUpdateSet;
 use mcrs_minecraft_engine_column_streams::ColumnStreamPlugin;
+use mcrs_minecraft_engine_damage::DamageSet;
 use mcrs_minecraft_engine_entity::Player;
+use mcrs_minecraft_engine_mob_attributes::{AttributeChanged, AttributeEdits};
 use mcrs_minecraft_engine_player_flow::{
     InboundPlayerDespawnSet, InboundPlayerSpawnSet, PlayerFlowPlugin,
 };
 use mcrs_minecraft_engine_player_state::{
-    ClientInfoPlugin, GameModePlugin, GameModeSendSet, LoadedClientPlugin, OwnAttributesSet,
-    PlayerSprintingPlugin, ShiftKeyPlugin,
+    ClientInfoPlugin, GameModePlugin, GameModeSendSet, LoadedClientPlugin, MovementPlugin,
+    OwnAttributesSet, PlayerMotionSet, PlayerSprintingPlugin, ShiftKeyPlugin,
 };
 use mcrs_minecraft_engine_player_swing::PlayerSwingPlugin;
 use mcrs_minecraft_engine_session::DimPlayerIndex;
-use mcrs_minecraft_engine_shared::{DimInboxDrain, InboundPlayerDespawn, InboundPlayerPacket};
+use mcrs_minecraft_engine_shared::{
+    DimInboxDrain, InboundPlayerDespawn, InboundPlayerPacket, OpLevelAnnounced,
+};
 use mcrs_minecraft_engine_tick::{GameTickSystems, TickSet};
 use mcrs_minecraft_pose::Pose;
 
@@ -57,8 +62,15 @@ impl Plugin for DimPlayerPlugin {
                     .in_set(GameTickSystems),
                 PoseSystems::Publish
                     .in_set(TickSet::Project)
+                    .after(DamageSet::Clamp)
                     .before(OwnAttributesSet),
             ),
+        );
+        app.add_message::<AttributeChanged>();
+        app.configure_sets(FixedUpdate, OwnAttributesSet.after(AttributeEdits));
+        app.configure_sets(
+            FixedPostUpdate,
+            PlayerMotionSet::Teleport.before(VoxelUpdateSet::NetworkSync),
         );
         app.add_systems(FixedUpdate, publish_pose.in_set(PoseSystems::Publish));
         app.add_systems(
@@ -80,6 +92,7 @@ impl Plugin for DimPlayerPlugin {
         app.add_systems(
             FixedUpdate,
             send_own_attributes
+                .run_if(on_message::<AttributeChanged>.or_else(on_message::<OpLevelAnnounced>))
                 .in_set(TickSet::Project)
                 .in_set(OwnAttributesSet),
         );

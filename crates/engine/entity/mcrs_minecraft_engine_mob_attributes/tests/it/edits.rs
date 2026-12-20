@@ -1,14 +1,14 @@
-use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::entity::Entity;
 use mcrs_minecraft_attribute_key::ModifierOperation;
 use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
-use mcrs_minecraft_engine_mob_attributes::MobAttributes;
+use mcrs_minecraft_engine_mob_attributes::Attributes;
 use mcrs_minecraft_engine_physics_fixtures::TestScene;
 use mcrs_minecraft_entity_attribute::{InstanceEdit, InstanceModifier, ModifierKind};
-use mcrs_minecraft_entity_tick::Rest;
-use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
+use mcrs_minecraft_entity_tick::RestState;
+use mcrs_minecraft_physics_fixtures::TestBlocks;
 use mcrs_minecraft_resource::ResourceLocationBuf;
+use mcrs_voxel::BlockStateId;
+use mcrs_voxel::SectionPos;
 
 use crate::fixture::{edit, scene, spawn_pig, tick};
 
@@ -25,13 +25,14 @@ fn add_four() -> InstanceEdit {
     ))
 }
 
-fn attributes(scene: &TestScene, pig: Entity) -> Option<&MobAttributes> {
-    scene.app.world().get::<MobAttributes>(pig)
+fn attributes(scene: &TestScene, pig: Entity) -> Option<&Attributes> {
+    scene.app.world().get::<Attributes>(pig)
 }
 
 fn edited(scene: &TestScene, pig: Entity) -> bool {
     attributes(scene, pig)
         .expect("a mob has attributes")
+        .instances()
         .set()
         .instances()
         .next()
@@ -44,7 +45,7 @@ fn a_mob_holds_its_attributes_from_spawn_until_it_leaves_the_world() {
     let pig = spawn_pig(&mut scene, 7);
     let speed = |scene: &TestScene| {
         attributes(scene, pig)
-            .and_then(|attributes| attributes.value(EntityType::Pig, Attribute::MovementSpeed))
+            .and_then(|attributes| attributes.instances().value(Attribute::MovementSpeed))
     };
     tick(&mut scene);
     assert!(!edited(&scene, pig));
@@ -85,11 +86,11 @@ fn speed_modifier_reaches_motion_and_removal_restores_base() {
     let pig = spawn_pig(&mut scene, 7);
     let motion_speed = |scene: &TestScene| {
         scene
-            .state(pig)
-            .and_then(|state| state.living)
-            .expect("a pig is living")
-            .attributes
-            .movement_speed
+            .app
+            .world()
+            .get::<Attributes>(pig)
+            .and_then(|attributes| attributes.instances().value(Attribute::MovementSpeed))
+            .expect("a pig has a movement speed")
     };
     let half_more = InstanceEdit::Put(InstanceModifier::new(
         id(),
@@ -117,14 +118,22 @@ fn speed_modifier_reaches_motion_and_removal_restores_base() {
 #[test]
 fn a_new_gravity_wakes_a_resting_mob() {
     let mut scene = scene();
+    let stone = TestBlocks::new().stone;
+    for x in -1..=1 {
+        for z in -1..=1 {
+            scene.load_section(SectionPos::new(x, 3, z), stone);
+            scene.load_section(SectionPos::new(x, 4, z), BlockStateId::AIR);
+        }
+    }
     let pig = spawn_pig(&mut scene, 7);
-    let mut state = scene
-        .app
-        .world_mut()
-        .get_mut::<MotionState>(pig)
-        .expect("a mob moves");
-    let motion = &mut state.bypass_change_detection().0;
-    motion.rest = Rest::Resting(motion.body);
+    let resting = |scene: &TestScene| matches!(scene.rest(pig), Some(RestState::Resting(_)));
+    for _ in 0..100 {
+        if resting(&scene) {
+            break;
+        }
+        tick(&mut scene);
+    }
+    assert!(resting(&scene), "the pig comes to rest on the floor");
 
     edit(
         &mut scene,
@@ -132,7 +141,12 @@ fn a_new_gravity_wakes_a_resting_mob() {
         Attribute::Gravity,
         InstanceEdit::SetBase(0.01),
     );
+    tick(&mut scene);
 
-    let rest = scene.state(pig).map(|state| state.rest);
-    assert_eq!(rest, Some(Rest::Awake));
+    let rest = scene.rest(pig);
+    assert_eq!(
+        rest,
+        Some(RestState::Awake),
+        "the next pass reads the new gravity"
+    );
 }

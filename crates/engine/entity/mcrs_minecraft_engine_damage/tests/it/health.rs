@@ -4,8 +4,8 @@ use bevy_ecs::message::Messages;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::DVec3;
 use mcrs_minecraft_engine_damage::{
-    Died, Dying, Health, HealthRequest, HealthRequestPlugin, HealthWrite, HurtTimerCountPlugin,
-    HurtTimers, InitialHealth, PendingHits,
+    Died, Dying, Health, HealthRequest, HealthRequestPlugin, HealthWrite, HitRecord, HurtTimers,
+    InitialHealth, PendingHits,
 };
 use mcrs_minecraft_engine_entity::{Player, Transform};
 use mcrs_minecraft_engine_tick::{
@@ -70,10 +70,7 @@ fn a_lethal_hit_dies_once_and_the_counters_run_down_on_the_hit_mob_only() {
 
 #[test]
 fn the_client_plugins_beside_the_damage_plugin_count_once_per_tick_until_the_death_ends() {
-    let mut app = scene::app_after(
-        Executor::Single,
-        (HealthRequestPlugin, HurtTimerCountPlugin),
-    );
+    let mut app = scene::app_after(Executor::Single, HealthRequestPlugin);
     let doomed = scene::living(&mut app, 1, 10.0);
     scene::push(
         &mut app,
@@ -257,7 +254,7 @@ fn the_settle_of_a_command_applies_the_hits_of_commands_and_keeps_the_others() {
         .resource::<PendingHits>()
         .requests()
         .iter()
-        .map(|request| request.target)
+        .map(|request| request.target.entity)
         .collect();
     scene::tick(&mut app);
     assert_eq!(
@@ -364,6 +361,28 @@ fn a_reset_and_a_lethal_set_in_one_batch_start_a_fresh_death() {
         counters(&app, entity),
         (0, 0, Some(1)),
         "the reset drops the old death time, and the new death counts its first tick"
+    );
+}
+
+#[test]
+fn a_hit_that_the_cooldown_rejects_strikes_and_keeps_the_last_accepted_hit() {
+    let mut app = scene::app(Executor::Single);
+    let mob = scene::living(&mut app, 1, 10.0);
+    for (sequence, damage_type) in [(0, 0), (1, 1)] {
+        scene::push(
+            &mut app,
+            scene::request(mob, 1.0, damage_type, WriterKey::Command { sequence }),
+        );
+        scene::tick(&mut app);
+    }
+    let record = *app
+        .world()
+        .get::<HitRecord>(mob)
+        .expect("a living entity")
+        .state();
+    assert_eq!(
+        (record.strikes(), record.last().map(|hit| hit.damage_type)),
+        (2, Some(0))
     );
 }
 

@@ -1,7 +1,7 @@
 use glam::DVec3;
 use mcrs_minecraft_client_entity::TrackedVelocity;
 use mcrs_minecraft_core::Look;
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
+use mcrs_minecraft_engine_entity_motion::Body;
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_protocol::{Decode, Encode, VarInt};
 use mcrs_minecraft_protocol_clientbound::PositionFlag;
@@ -188,9 +188,9 @@ fn the_velocity_follows_the_packet_rule_of_each_entity_class() {
     let state = item
         .app
         .world()
-        .get::<MotionState>(entity)
+        .get::<Body>(entity)
         .expect("an item is simulated");
-    assert_eq!(state.0.body.velocity, wire(DVec3::new(0.0, 0.5, 0.0)));
+    assert_eq!(state.state().velocity, wire(DVec3::new(0.0, 0.5, 0.0)));
 
     let mut pig = Client::new();
     pig.receive(add_entity(ID, EntityType::Pig, start, 0.0, 0.0));
@@ -405,10 +405,10 @@ fn an_impulse_adds_to_the_velocity_of_each_entity_class() {
     let state = item
         .app
         .world()
-        .get::<MotionState>(entity)
+        .get::<Body>(entity)
         .expect("an item is simulated");
     assert_eq!(
-        state.0.body.velocity,
+        state.state().velocity,
         wire(DVec3::X) + wire(impulse),
         "the impulse adds to the velocity of the packet before it"
     );
@@ -418,4 +418,111 @@ fn an_impulse_adds_to_the_velocity_of_each_entity_class() {
     set_motion(&mut pig, DVec3::X);
     add(&mut pig);
     assert_eq!(living_velocity(&pig), wire(DVec3::X) + wire(impulse));
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Second {
+    Move { blocks: f64 },
+    TeleportTo { z: f64 },
+    TeleportBy { z: f64 },
+    Motion { z: f64 },
+    Sync { z: f64 },
+}
+
+fn receive_second(client: &mut Client, second: Second) {
+    match second {
+        Second::Move { blocks } => client.raise(ClientboundMoveEntityPos {
+            entity_id: VarInt(ID),
+            delta: VecDelta::Linear([0, 0, (blocks * 4096.0) as i16]),
+            on_ground: false,
+        }),
+        Second::TeleportTo { z } => client.raise(teleport_z(z, [])),
+        Second::TeleportBy { z } => client.raise(teleport_z(z, [PositionFlag::Z])),
+        Second::Sync { z } => client.raise(ClientboundEntityPositionSync {
+            entity_id: VarInt(ID),
+            position: PositionPath::Linear(DVec3::new(0.5, 80.0, z)),
+            look: Look::default(),
+            head_yaw: 0.0,
+            on_ground: false,
+        }),
+        Second::Motion { z } => client.raise(ClientboundSetEntityMotion {
+            entity_id: VarInt(ID),
+            velocity: LpVec3(DVec3::new(0.0, 0.0, z)),
+        }),
+    }
+}
+
+fn teleport_z<const N: usize>(z: f64, relatives: [PositionFlag; N]) -> ClientboundTeleportEntity {
+    ClientboundTeleportEntity {
+        entity_id: VarInt(ID),
+        position: DVec3::new(0.5, 80.0, z),
+        velocity: DVec3::ZERO,
+        look: Look::default(),
+        relatives: relatives.into_iter().collect(),
+        on_ground: false,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Frame {
+    Shared,
+    Own,
+}
+
+fn after_two_packets(kind: EntityType, second: Second, frame: Frame) -> Vec<(f64, f64)> {
+    after_packets(kind, Second::Sync { z: 100.0 }, second, frame)
+}
+
+fn after_packets(kind: EntityType, first: Second, second: Second, frame: Frame) -> Vec<(f64, f64)> {
+    let mut client = Client::new();
+    client.receive(add_entity(ID, kind, DVec3::new(0.5, 64.0, 0.0), 0.0, 0.0));
+    client.frame();
+    client.tick();
+    receive_second(&mut client, first);
+    if let Frame::Own = frame {
+        client.deliver();
+        client.frame();
+    }
+    receive_second(&mut client, second);
+    client.deliver();
+    client.frame();
+    let mut seen = vec![z_and_previous(&mut client)];
+    for _ in 0..3 {
+        client.tick();
+        client.frame();
+        seen.push(z_and_previous(&mut client));
+    }
+    seen
+}
+
+#[test]
+fn a_packet_reads_the_body_that_an_earlier_packet_of_its_frame_set() {
+    use EntityType::{ExperienceOrb, Item};
+    let seconds = [
+        Second::Move { blocks: 1.5 },
+        Second::TeleportTo { z: 101.0 },
+        Second::TeleportBy { z: 1.0 },
+        Second::Motion { z: 0.5 },
+        Second::Sync { z: 101.0 },
+    ];
+    for kind in [Item, ExperienceOrb] {
+        for second in seconds {
+            let shared = after_two_packets(kind, second, Frame::Shared);
+            let own = after_two_packets(kind, second, Frame::Own);
+            assert_eq!(shared, own, "{kind:?} {second:?}");
+        }
+    }
+}
+
+#[test]
+fn an_orb_teleport_resolves_against_the_orb_target_of_its_own_packet() {
+    let [shared, own] = [Frame::Shared, Frame::Own].map(|frame| {
+        after_packets(
+            EntityType::ExperienceOrb,
+            Second::TeleportBy { z: 100.0 },
+            Second::Move { blocks: 1.5 },
+            frame,
+        )
+    });
+    assert_eq!(shared, own);
 }

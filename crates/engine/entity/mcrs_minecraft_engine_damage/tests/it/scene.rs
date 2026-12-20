@@ -1,5 +1,6 @@
 use bevy_app::App;
 use bevy_app::FixedUpdate;
+use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::message::Messages;
 use bevy_ecs::resource::Resource;
@@ -24,18 +25,15 @@ use mcrs_minecraft_engine_damage::DamagePlugin;
 use mcrs_minecraft_engine_damage::DamageSet;
 use mcrs_minecraft_engine_damage::Damaged;
 use mcrs_minecraft_engine_damage::Health;
+use mcrs_minecraft_engine_damage::HitTarget;
 use mcrs_minecraft_engine_damage::InitialHealth;
 use mcrs_minecraft_engine_damage::PendingHits;
-use mcrs_minecraft_engine_damage::spawn_health_now;
+use mcrs_minecraft_engine_damage::spawn_health;
 use mcrs_minecraft_engine_entity::Transform;
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
+use mcrs_minecraft_engine_entity_motion_state::StepOutcome;
 use mcrs_minecraft_engine_tick::TickSet;
 use mcrs_minecraft_entity_key::EntityUuid;
 use mcrs_minecraft_entity_key::WriterKey;
-use mcrs_minecraft_entity_tick::EntityState;
-use mcrs_minecraft_motion_state::Body;
-use mcrs_minecraft_motion_state::Living;
-use mcrs_minecraft_motion_state::MotionRow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Executor {
@@ -79,14 +77,15 @@ pub(crate) fn app_after<M>(executor: Executor, first: impl bevy_app::Plugins<M>)
     app
 }
 
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct Place(pub(crate) DVec3);
+
 pub(crate) fn living(app: &mut App, uuid: u128, health: f32) -> Entity {
-    let motion = MotionRow::zombie();
-    let body = Body {
-        position: DVec3::new(0.5, 64.0, 0.5),
-        ..Body::default()
-    };
-    let state = EntityState::new(EntityUuid::from_u128(uuid), body, Some(Living::of(&motion)));
-    let entity = app.world_mut().spawn(MotionState(state)).id();
+    let key = EntityUuid::from_u128(uuid);
+    let place = Place(DVec3::new(0.5, 64.0, 0.5));
+    let entity = (app.world_mut())
+        .spawn((key, place, StepOutcome::default()))
+        .id();
     with_health(app, entity, health);
     entity
 }
@@ -97,7 +96,8 @@ pub(crate) fn with_health(app: &mut App, entity: Entity, health: f32) {
 
 pub(crate) fn with_initial_health(app: &mut App, entity: Entity, initial: InitialHealth) {
     let world = app.world_mut();
-    spawn_health_now(&mut world.entity_mut(entity), initial);
+    spawn_health(world.commands().entity(entity), initial);
+    world.flush();
 }
 
 #[derive(Clone, Debug)]
@@ -126,29 +126,35 @@ pub(crate) fn request(target: Entity, amount: f32, damage_type: u32, writer: Wri
     }
 }
 
-type Places<'w, 's> = Query<'w, 's, (Option<&'static MotionState>, Option<&'static Transform>)>;
+type Places<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static EntityUuid,
+        Option<&'static Place>,
+        Option<&'static Transform>,
+    ),
+>;
 
 fn push_to(pending: &mut PendingHits, places: &Places, request: &Request) {
+    let (&key, place, transform) = places.get(request.target).expect("a hit target");
     let position = request.position.unwrap_or_else(|| {
-        let (motion, transform) = places.get(request.target).expect("a hit target");
-        motion
-            .map(|motion| motion.0.body.position)
+        place
+            .map(|place| place.0)
             .or(transform.map(|transform| transform.translation))
             .expect("a target with a position")
     });
+    let target = HitTarget {
+        entity: request.target,
+        key,
+        position,
+    };
     let crowd = request.crowd.as_ref().map(|crowd| Crowd {
         members: &crowd.members,
         counts: crowd.counts,
         limit: crowd.limit,
     });
-    pending.push(
-        request.target,
-        position,
-        request.writer,
-        0,
-        request.hit,
-        crowd,
-    );
+    pending.push(target, request.writer, request.hit, crowd);
 }
 
 pub(crate) fn push(app: &mut App, request: Request) {
@@ -190,10 +196,9 @@ pub(crate) fn health(app: &App, entity: Entity) -> Option<f32> {
 
 pub(crate) fn uuid(app: &App, entity: Entity) -> EntityUuid {
     app.world()
-        .get::<MotionState>(entity)
+        .get::<EntityUuid>(entity)
+        .copied()
         .expect("a living entity")
-        .0
-        .key
 }
 
 pub(crate) fn damaged(app: &App) -> Vec<Damaged> {

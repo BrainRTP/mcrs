@@ -58,11 +58,6 @@
     },
     {
       "rule": "dependency-for-one-item",
-      "key": "mcrs_minecraft_client_entity -> mcrs_minecraft_trig",
-      "fingerprint": "194384a4a1d104c5"
-    },
-    {
-      "rule": "dependency-for-one-item",
       "key": "mcrs_minecraft_client_entity_view -> mcrs_minecraft_entity_render",
       "fingerprint": "d108dbef9c1c1ce5"
     },
@@ -93,18 +88,8 @@
     },
     {
       "rule": "dependency-for-one-item",
-      "key": "mcrs_minecraft_engine_block -> mcrs_minecraft_engine_player",
-      "fingerprint": "e0a1a34b1a85ac52"
-    },
-    {
-      "rule": "dependency-for-one-item",
       "key": "mcrs_minecraft_engine_edge -> mcrs_minecraft_engine_column_lifecycle",
       "fingerprint": "13bcc695069c421a"
-    },
-    {
-      "rule": "dependency-for-one-item",
-      "key": "mcrs_minecraft_engine_mob_ai -> mcrs_minecraft_engine_entity_motion",
-      "fingerprint": "40005649d0e6dcf7"
     },
     {
       "rule": "dependency-for-one-item",
@@ -170,11 +155,6 @@
       "rule": "dependency-for-one-item",
       "key": "mcrs_minecraft_server -> mcrs_minecraft_vanilla_swing",
       "fingerprint": "c6633d9eca35d505"
-    },
-    {
-      "rule": "dependency-for-one-item",
-      "key": "mcrs_minecraft_vanilla_attributes -> mcrs_minecraft_engine_mob_attributes",
-      "fingerprint": "0ec76c7c43e0c278"
     },
     {
       "rule": "dependency-for-one-item",

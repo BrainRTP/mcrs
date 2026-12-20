@@ -1,11 +1,11 @@
 use glam::DVec3;
-use mcrs_minecraft_motion_state::Orientation;
+use mcrs_minecraft_motion_state::OrientationState;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ControlInput {
     pub tick: u64,
     pub position: DVec3,
-    pub rotations: Orientation,
+    pub rotations: OrientationState,
     pub body: BodyData,
     pub flags: BodyFlags,
     pub sideways: f32,
@@ -30,7 +30,6 @@ impl BodyFlags {
     pub const ON_GROUND: Self = Self(1);
     pub const IN_LIQUID: Self = Self(1 << 1);
     pub const PASSENGER: Self = Self(1 << 2);
-    pub const MOB_PASSENGER: Self = Self(1 << 3);
     pub const CAN_FLOAT: Self = Self(1 << 4);
 
     #[must_use]

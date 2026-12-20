@@ -9,13 +9,14 @@ use mcrs_minecraft_collision_world::QueryEntity;
 use mcrs_minecraft_engine_dimension::Dimension;
 use mcrs_minecraft_engine_entity::{Player, Transform};
 use mcrs_minecraft_engine_mob::PhysicsTables;
+use mcrs_minecraft_engine_mob_attributes::Attributes;
 use mcrs_minecraft_engine_player::PoseSystems;
 use mcrs_minecraft_engine_player_state::{ShiftKey, player_scale};
 use mcrs_minecraft_engine_section::WorldView;
 use mcrs_minecraft_engine_shared::PlayerFlying;
-use mcrs_minecraft_entity_attribute::AttributeInstances;
 use mcrs_minecraft_entity_key::EntityUuid;
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
+use mcrs_minecraft_player_motion_state::MoveRules;
 use mcrs_minecraft_player_tick::{PoseInputs, select_pose};
 use mcrs_minecraft_pose::Pose;
 
@@ -43,7 +44,8 @@ fn select_player_poses(
             &ShiftKey,
             &PlayerFlying,
             &PlayerGameMode,
-            Option<&AttributeInstances>,
+            Option<&Attributes>,
+            Option<&MoveRules>,
             &mut Pose,
         ),
         With<Player>,
@@ -58,7 +60,7 @@ fn select_player_poses(
         table: tables.collision(),
     };
     let view = View::new(&block_world, &NoBodies, tables.tables());
-    for (transform, &ShiftKey(shift), &PlayerFlying(flight), mode, attributes, mut pose) in
+    for (transform, &ShiftKey(shift), &PlayerFlying(flight), mode, attributes, rules, mut pose) in
         &mut players
     {
         let inputs = PoseInputs {
@@ -81,6 +83,10 @@ fn select_player_poses(
             spectator: mode.0 == GameMode::Spectator,
             passenger: false,
         };
-        pose.set_if_neq(select_pose(view, &inputs, &mut scratch));
+        let selected = match rules.and_then(|rules| rules.pose) {
+            Some(forced) => forced,
+            None => select_pose(view, &inputs, &mut scratch),
+        };
+        pose.set_if_neq(selected);
     }
 }

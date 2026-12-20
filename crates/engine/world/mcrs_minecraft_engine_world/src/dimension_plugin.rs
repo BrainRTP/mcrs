@@ -28,7 +28,17 @@ impl Plugin for DimensionPlugin {
         app.edit_schedule(CommandSettle, |schedule| {
             schedule.set_executor(SingleThreadedExecutor::new());
         });
-        app.configure_sets(CommandSettle, (SettleSet::Hits, SettleSet::Report).chain());
+        app.configure_sets(
+            CommandSettle,
+            (
+                SettleSet::Hits,
+                SettleSet::Report,
+                SettleSet::Body,
+                SettleSet::Player,
+                SettleSet::Attributes,
+            )
+                .chain(),
+        );
         app.add_plugins(TicketPlugin);
         app.add_plugins(ColumnPlugin);
     }

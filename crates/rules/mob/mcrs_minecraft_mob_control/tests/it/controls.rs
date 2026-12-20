@@ -1,6 +1,8 @@
 use super::fixture::PIG_LOOK;
 
+use glam::DVec2;
 use glam::DVec3;
+use mcrs_minecraft_entity_tick::turn_body;
 use mcrs_minecraft_mob_control::ControlInput;
 use mcrs_minecraft_mob_control::ControlOutput;
 use mcrs_minecraft_mob_control::MobControl;
@@ -9,19 +11,22 @@ use mcrs_minecraft_mob_view::Intents;
 use mcrs_minecraft_mob_view::LookIntent;
 use mcrs_minecraft_mob_view::PathIntent;
 use mcrs_minecraft_mob_view::Progress;
+use mcrs_minecraft_motion_state::GaitState;
 use mcrs_minecraft_trig::wrap_degrees;
 
 struct Walker {
     control: MobControl,
     input: ControlInput,
+    gait: GaitState,
     moves: bool,
 }
 
 impl Walker {
     fn new(position: DVec3) -> Self {
         Self {
-            control: MobControl::new(PIG_LOOK),
+            control: MobControl::default(),
             input: super::fixture::input(position),
+            gait: GaitState::default(),
             moves: true,
         }
     }
@@ -31,7 +36,7 @@ impl Walker {
     }
 
     fn tick(&mut self) -> ControlOutput {
-        let output = self.control.before_travel(&self.input);
+        let output = self.control.before_travel(&self.input, &PIG_LOOK);
         let input = &mut self.input;
         let mut rotations = input.rotations;
         rotations.yaw = output.yaw.unwrap_or(rotations.yaw);
@@ -52,7 +57,10 @@ impl Walker {
             input.position.y,
             input.position.z + radians.cos() * step,
         );
-        input.rotations = self.control.after_travel(input, end, rotations);
+        let moved = DVec2::new(end.x - input.position.x, end.z - input.position.z);
+        let limit = input.body.head_yaw_limit;
+        turn_body(moved, limit, &mut rotations, &mut self.gait);
+        input.rotations = rotations;
         input.position = end;
         input.tick += 1;
         output

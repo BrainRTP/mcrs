@@ -4,9 +4,11 @@ use std::time::Instant;
 use criterion::Criterion;
 use criterion::criterion_group;
 use criterion::criterion_main;
+use glam::DVec2;
 use glam::DVec3;
 use mcrs_minecraft_entity::EntityTypeData;
 use mcrs_minecraft_entity::MobData;
+use mcrs_minecraft_entity_tick::turn_body;
 use mcrs_minecraft_mob_control::BodyData;
 use mcrs_minecraft_mob_control::BodyFlags;
 use mcrs_minecraft_mob_control::ControlInput;
@@ -16,7 +18,8 @@ use mcrs_minecraft_mob_control::MobControl;
 use mcrs_minecraft_mob_view::Intents;
 use mcrs_minecraft_mob_view::LookIntent;
 use mcrs_minecraft_mob_view::PathIntent;
-use mcrs_minecraft_motion_state::Orientation;
+use mcrs_minecraft_motion_state::GaitState;
+use mcrs_minecraft_motion_state::OrientationState;
 
 const MOBS: u32 = 50_000;
 const PIG_LOOK: LookDefaults = LookDefaults {
@@ -27,6 +30,7 @@ const PIG_LOOK: LookDefaults = LookDefaults {
 struct Mob {
     control: MobControl,
     input: ControlInput,
+    gait: GaitState,
 }
 
 fn mobs() -> Vec<Mob> {
@@ -37,7 +41,7 @@ fn mobs() -> Vec<Mob> {
                 0.0,
                 f64::from(index / 250) * 4.0 + 0.5,
             );
-            let mut control = MobControl::new(PIG_LOOK);
+            let mut control = MobControl::default();
             let intents = match index % 3 {
                 0 => Intents {
                     path: Some(PathIntent::Walk {
@@ -64,7 +68,7 @@ fn mobs() -> Vec<Mob> {
             let input = ControlInput {
                 tick: 0,
                 position,
-                rotations: Orientation::default(),
+                rotations: OrientationState::default(),
                 body: BodyData {
                     width: EntityTypeData::PIG.width,
                     eye_height: EntityTypeData::PIG.eye_height,
@@ -77,7 +81,11 @@ fn mobs() -> Vec<Mob> {
                 movement_speed: 0.25,
                 feet_block_top: None,
             };
-            Mob { control, input }
+            Mob {
+                control,
+                input,
+                gait: GaitState::default(),
+            }
         })
         .collect()
 }
@@ -87,7 +95,7 @@ fn tick(mobs: &mut [Mob], outputs: &mut Vec<ControlOutput>, ends: &mut Vec<DVec3
     outputs.clear();
     outputs.extend(
         mobs.iter_mut()
-            .map(|mob| mob.control.before_travel(&mob.input)),
+            .map(|mob| mob.control.before_travel(&mob.input, &PIG_LOOK)),
     );
     let mut timed = start.elapsed();
     ends.clear();
@@ -111,10 +119,13 @@ fn tick(mobs: &mut [Mob], outputs: &mut Vec<ControlOutput>, ends: &mut Vec<DVec3
     }
     let start = Instant::now();
     for (mob, end) in mobs.iter_mut().zip(ends.iter()) {
-        let rotations = mob
-            .control
-            .after_travel(&mob.input, *end, mob.input.rotations);
-        mob.input.rotations = rotations;
+        let moved = DVec2::new(end.x - mob.input.position.x, end.z - mob.input.position.z);
+        turn_body(
+            moved,
+            mob.input.body.head_yaw_limit,
+            &mut mob.input.rotations,
+            &mut mob.gait,
+        );
     }
     timed += start.elapsed();
     for (mob, end) in mobs.iter_mut().zip(ends.iter()) {

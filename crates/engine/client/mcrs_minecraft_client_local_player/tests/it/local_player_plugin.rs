@@ -7,8 +7,9 @@ use mcrs_minecraft_client_player::{LocalMotion, MovementInput, PlayerLoad};
 use mcrs_minecraft_client_session_fixtures::{
     FLOOR_TOP, OWN_PLAYER, TestSession, login, spawn_info,
 };
+use mcrs_minecraft_engine_mob_attributes::Attributes;
 use mcrs_minecraft_entity::SPRINT_MODIFIER;
-use mcrs_minecraft_entity_attribute::{AttributeInstances, AttributeSnapshot};
+use mcrs_minecraft_entity_attribute::AttributeSnapshot;
 use mcrs_minecraft_game_mode::GameMode;
 use mcrs_minecraft_motion_state::MotionAttributes;
 use mcrs_minecraft_player_motion_state::PlayerState;
@@ -30,8 +31,8 @@ fn a_held_sprint_key_sprints_again_after_a_respawn_and_a_login() {
         session
             .app
             .world()
-            .get::<AttributeInstances>(session.player)
-            .and_then(|instances| instances.value(Attribute::MovementSpeed))
+            .get::<Attributes>(session.player)
+            .and_then(|attributes| attributes.instances().value(Attribute::MovementSpeed))
             .map(f64::to_bits)
     };
 
@@ -99,6 +100,7 @@ fn after_two_ticks(
         session.receive(respawn).ok()?;
         session.insert(PlayerLoad::Loaded);
     }
+    session.app.world_mut().run_schedule(Update);
     session.ticks(input, 1);
     Some(session.component::<LocalMotion>()?.0)
 }
@@ -110,6 +112,7 @@ struct Case {
     abilities: Option<ClientboundPlayerAbilities>,
     respawn: Option<ClientboundRespawn>,
     attributes: MotionAttributes,
+    walking_speed: f64,
     sprint_speed: f64,
     may_fly: bool,
     flight_speed: f32,
@@ -124,17 +127,14 @@ fn cases() -> Option<[Case; 6]> {
         sprint: true,
         ..MovementInput::EMPTY
     };
-    let attributes = |movement_speed: f64| MotionAttributes {
-        movement_speed,
-        ..MotionAttributes::default()
-    };
     let base = || Case {
         name: "a new player",
         input: MovementInput::EMPTY,
         entries: Vec::new(),
         abilities: None,
         respawn: None,
-        attributes: attributes(walking),
+        attributes: MotionAttributes::default(),
+        walking_speed: walking,
         sprint_speed: with_sprint(walking),
         may_fly: false,
         flight_speed: 0.05_f32,
@@ -151,7 +151,7 @@ fn cases() -> Option<[Case; 6]> {
         Case {
             name: "an entry gives the modifier to a player that does not sprint",
             entries: vec![movement_speed(walking, true)],
-            attributes: attributes(with_sprint(walking)),
+            walking_speed: with_sprint(walking),
             sprint_speed: with_sprint(walking),
             ..base()
         },
@@ -165,7 +165,7 @@ fn cases() -> Option<[Case; 6]> {
                 }],
                 ..movement_speed(walking, false)
             }],
-            attributes: attributes(walking * 1.5),
+            walking_speed: walking * 1.5,
             sprint_speed: with_sprint(walking),
             ..base()
         },
@@ -178,7 +178,7 @@ fn cases() -> Option<[Case; 6]> {
             attributes: MotionAttributes {
                 gravity: 0.05,
                 step_height: 1.0,
-                ..attributes(walking)
+                ..MotionAttributes::default()
             },
             ..base()
         },
@@ -204,7 +204,7 @@ fn cases() -> Option<[Case; 6]> {
                 player_spawn_info: spawn_info(GameMode::Survival).ok()?,
                 data_to_keep: 0,
             }),
-            attributes: attributes(0.2),
+            walking_speed: 0.2,
             sprint_speed: with_sprint(0.2),
             ..base()
         },
@@ -218,6 +218,11 @@ fn attribute_entries_the_sprint_state_and_abilities_reach_the_kernel_state() {
             after_two_ticks(case.input, &case.entries, case.abilities, case.respawn).unwrap();
         let name = case.name;
         assert_eq!(state.attributes, case.attributes, "{name}");
+        assert_eq!(
+            state.walking_speed.0.to_bits(),
+            case.walking_speed.to_bits(),
+            "{name}"
+        );
         assert_eq!(
             state.sprint_speed.0.to_bits(),
             case.sprint_speed.to_bits(),

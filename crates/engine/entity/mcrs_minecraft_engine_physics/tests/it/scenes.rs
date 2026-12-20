@@ -7,23 +7,34 @@ use mcrs_minecraft_damage::HurtTimersState;
 use mcrs_minecraft_engine_damage::Dying;
 use mcrs_minecraft_engine_damage::Health;
 use mcrs_minecraft_engine_damage::HurtTimers;
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
-use mcrs_minecraft_engine_mob_ai::AiBody;
+use mcrs_minecraft_engine_entity_motion::Body;
+use mcrs_minecraft_engine_entity_motion::Gait;
+use mcrs_minecraft_engine_entity_motion::NoGravity;
+use mcrs_minecraft_engine_entity_motion::Orientation;
+use mcrs_minecraft_engine_entity_motion::Rest;
+use mcrs_minecraft_engine_entity_motion::Travel;
+use mcrs_minecraft_engine_mob_ai::MobAiState;
+use mcrs_minecraft_engine_physics_fixtures::StillAi;
 use mcrs_minecraft_engine_physics_fixtures::TestScene;
 use mcrs_minecraft_engine_physics_fixtures::use_threads;
-use mcrs_minecraft_entity_tick::EntityState;
-use mcrs_minecraft_entity_tick::Rest;
+use mcrs_minecraft_entity_key::EntityUuid;
+use mcrs_minecraft_entity_tick::RestState;
+use mcrs_minecraft_motion_state::Age;
+use mcrs_minecraft_motion_state::BodyState;
+use mcrs_minecraft_motion_state::GaitState;
+use mcrs_minecraft_motion_state::OrientationState;
 use mcrs_minecraft_motion_state::Steering;
+use mcrs_minecraft_motion_state::TravelState;
 
 const TICKS: u32 = 200;
 const SEED: u64 = 11;
 const SPREAD_HALF: i32 = 2;
 const SPREAD_MOBS: u32 = 2_000;
 const PENS_MOBS: u32 = 600;
-const SPREAD_GOLDEN: u64 = 12_141_512_596_380_587_842;
-const PENS_GOLDEN: u64 = 8_278_904_590_443_404_734;
-const AT_REST_GOLDEN: u64 = 15_126_332_388_632_063_777;
-const AT_REST_WITH_INPUT_GOLDEN: u64 = 8_334_989_143_493_114_934;
+const SPREAD_GOLDEN: u64 = 16_401_701_971_336_824_874;
+const PENS_GOLDEN: u64 = 12_744_762_758_326_627_674;
+const AT_REST_GOLDEN: u64 = 12_936_653_028_427_709_079;
+const AT_REST_WITH_INPUT_GOLDEN: u64 = 5_869_725_903_030_496_340;
 
 fn run(mut scene: TestScene, ticks: u32) -> TestScene {
     for _ in 0..ticks {
@@ -48,7 +59,7 @@ fn assert_golden_at_rest(scene: TestScene, golden: u64) {
     assert!(
         states
             .iter()
-            .all(|hashed| matches!(hashed.state.rest, Rest::Resting(_))),
+            .all(|hashed| matches!(hashed.rest, RestState::Resting(_))),
         "the scene measures a world in which each body is at rest"
     );
     assert_eq!(
@@ -59,28 +70,58 @@ fn assert_golden_at_rest(scene: TestScene, golden: u64) {
 }
 
 struct Hashed {
-    state: EntityState,
+    key: EntityUuid,
+    body: BodyState,
+    orientation: OrientationState,
+    gait: Option<GaitState>,
+    travel: TravelState,
+    no_gravity: bool,
+    age: u32,
+    rest: RestState,
     steering: Steering,
     health: Option<(HealthState, HurtTimersState)>,
     death_time: Option<u8>,
 }
 
 fn states(scene: &mut TestScene) -> Vec<Hashed> {
-    let states = scene.states();
-    let world = scene.app.world();
-    states
-        .into_iter()
-        .map(|(entity, state)| {
-            let entity = world.entity(entity);
-            let health = entity.get::<Health>().zip(entity.get::<HurtTimers>());
+    let world = scene.app.world_mut();
+    let mut query = world.query::<(
+        (
+            &EntityUuid,
+            &Body,
+            Option<&Orientation>,
+            Option<&Gait>,
+            &Travel,
+            &NoGravity,
+            &Age,
+            &Rest,
+        ),
+        Option<&Steering>,
+        Option<(&Health, &HurtTimers)>,
+        Option<&Dying>,
+    )>();
+    let mut states: Vec<Hashed> = query
+        .iter(world)
+        .map(|(parts, steering, health, dying)| {
+            let (key, body, orientation, gait, travel, no_gravity, age, rest) = parts;
             Hashed {
-                state,
-                steering: entity.get::<Steering>().copied().unwrap_or_default(),
+                key: *key,
+                body: *body.state(),
+                orientation: (orientation.map(|orientation| *orientation.state()))
+                    .unwrap_or_default(),
+                gait: gait.map(|gait| *gait.state()),
+                travel: travel.state(),
+                no_gravity: no_gravity.get(),
+                age: age.get(),
+                rest: *rest.state(),
+                steering: steering.copied().unwrap_or_default(),
                 health: health.map(|(health, timers)| (*health.state(), *timers.state())),
-                death_time: entity.get::<Dying>().map(|dying| dying.state().death_time),
+                death_time: dying.map(|dying| dying.state().death_time),
             }
         })
-        .collect()
+        .collect();
+    states.sort_by_key(|hashed| hashed.key);
+    states
 }
 
 fn state_hash(scene: &mut TestScene) -> u64 {
@@ -97,13 +138,19 @@ fn hash_states(states: &[Hashed]) -> u64 {
 
 fn hash_state(hasher: &mut DefaultHasher, hashed: &Hashed) {
     let Hashed {
-        state,
+        key,
+        body,
+        orientation,
+        gait,
+        travel,
+        no_gravity,
+        age,
+        rest: _,
         steering,
         health,
         death_time,
     } = hashed;
-    hasher.write_u128(state.key.as_u128());
-    let body = &state.body;
+    hasher.write_u128(key.as_u128());
     for vector in [body.position, body.velocity, body.stuck] {
         for component in vector.to_array() {
             hasher.write_u64(component.to_bits());
@@ -122,8 +169,8 @@ fn hash_state(hasher: &mut DefaultHasher, hashed: &Hashed) {
     body.support.map(<[i32; 3]>::from).hash(hasher);
     body.support_missed.hash(hasher);
     hasher.write_u64(body.fall_distance.to_bits());
-    state.living.is_some().hash(hasher);
-    if let Some(living) = &state.living {
+    gait.is_some().hash(hasher);
+    if let Some(gait) = gait {
         let input = steering.input;
         for component in [
             input.sideways,
@@ -134,9 +181,10 @@ fn hash_state(hasher: &mut DefaultHasher, hashed: &Hashed) {
             hasher.write_u32(component.to_bits());
         }
         steering.jump.hash(hasher);
-        living.jump_delay.hash(hasher);
-        living.in_powder_snow.hash(hasher);
-        let orientation = living.orientation;
+        gait.jump_delay.hash(hasher);
+        gait.in_powder_snow.hash(hasher);
+        hasher.write_u32(gait.stable_head_yaw.to_bits());
+        gait.stable_count.hash(hasher);
         for angle in [
             orientation.yaw,
             orientation.pitch,
@@ -145,10 +193,10 @@ fn hash_state(hasher: &mut DefaultHasher, hashed: &Hashed) {
         ] {
             hasher.write_u32(angle.to_bits());
         }
-        living.travel.hash(hasher);
+        travel.hash(hasher);
     }
-    state.no_gravity.hash(hasher);
-    state.age.hash(hasher);
+    no_gravity.hash(hasher);
+    age.hash(hasher);
     health.is_some().hash(hasher);
     if let Some((health, timers)) = health {
         for amount in [health.health, health.absorption, timers.last_damage] {
@@ -164,7 +212,7 @@ fn hash_state(hasher: &mut DefaultHasher, hashed: &Hashed) {
 fn the_spread_scene_ends_on_the_golden_state_at_1_thread() {
     use_threads(1);
     assert_golden(
-        TestScene::spread(SPREAD_HALF, SPREAD_MOBS, SEED),
+        TestScene::spread(SPREAD_HALF, SPREAD_MOBS, SEED).expect("a pig takes a living start"),
         SPREAD_GOLDEN,
     );
 }
@@ -173,7 +221,7 @@ fn the_spread_scene_ends_on_the_golden_state_at_1_thread() {
 fn the_spread_scene_ends_on_the_golden_state_at_8_threads() {
     use_threads(8);
     assert_golden(
-        TestScene::spread(SPREAD_HALF, SPREAD_MOBS, SEED),
+        TestScene::spread(SPREAD_HALF, SPREAD_MOBS, SEED).expect("a pig takes a living start"),
         SPREAD_GOLDEN,
     );
 }
@@ -181,20 +229,26 @@ fn the_spread_scene_ends_on_the_golden_state_at_8_threads() {
 #[test]
 fn the_pens_scene_ends_on_the_golden_state_at_1_thread() {
     use_threads(1);
-    assert_golden(TestScene::pens(PENS_MOBS, SEED), PENS_GOLDEN);
+    assert_golden(
+        TestScene::pens(PENS_MOBS, SEED).expect("a pig takes a living start"),
+        PENS_GOLDEN,
+    );
 }
 
 #[test]
 fn the_pens_scene_ends_on_the_golden_state_at_8_threads() {
     use_threads(8);
-    assert_golden(TestScene::pens(PENS_MOBS, SEED), PENS_GOLDEN);
+    assert_golden(
+        TestScene::pens(PENS_MOBS, SEED).expect("a pig takes a living start"),
+        PENS_GOLDEN,
+    );
 }
 
 #[test]
 fn the_at_rest_scene_ends_on_the_golden_state_at_1_thread() {
     use_threads(1);
     assert_golden_at_rest(
-        TestScene::at_rest(SPREAD_HALF, SPREAD_MOBS, SEED),
+        TestScene::at_rest(SPREAD_HALF, SPREAD_MOBS, SEED).expect("a pig takes a living start"),
         AT_REST_GOLDEN,
     );
 }
@@ -203,7 +257,7 @@ fn the_at_rest_scene_ends_on_the_golden_state_at_1_thread() {
 fn the_at_rest_scene_ends_on_the_golden_state_at_8_threads() {
     use_threads(8);
     assert_golden_at_rest(
-        TestScene::at_rest(SPREAD_HALF, SPREAD_MOBS, SEED),
+        TestScene::at_rest(SPREAD_HALF, SPREAD_MOBS, SEED).expect("a pig takes a living start"),
         AT_REST_GOLDEN,
     );
 }
@@ -212,11 +266,10 @@ fn the_at_rest_scene_ends_on_the_golden_state_at_8_threads() {
 fn the_at_rest_scene_with_input_ends_on_the_golden_state_at_1_thread() {
     use_threads(1);
     assert_golden_at_rest(
-        thinking(TestScene::at_rest_with_input(
-            SPREAD_HALF,
-            SPREAD_MOBS,
-            SEED,
-        )),
+        thinking(
+            TestScene::at_rest_with_input(SPREAD_HALF, SPREAD_MOBS, SEED)
+                .expect("a pig takes a living start"),
+        ),
         AT_REST_WITH_INPUT_GOLDEN,
     );
 }
@@ -225,19 +278,18 @@ fn the_at_rest_scene_with_input_ends_on_the_golden_state_at_1_thread() {
 fn the_at_rest_scene_with_input_ends_on_the_golden_state_at_8_threads() {
     use_threads(8);
     assert_golden_at_rest(
-        thinking(TestScene::at_rest_with_input(
-            SPREAD_HALF,
-            SPREAD_MOBS,
-            SEED,
-        )),
+        thinking(
+            TestScene::at_rest_with_input(SPREAD_HALF, SPREAD_MOBS, SEED)
+                .expect("a pig takes a living start"),
+        ),
         AT_REST_WITH_INPUT_GOLDEN,
     );
 }
 
 fn thinking(mut scene: TestScene) -> TestScene {
     let world = scene.app.world_mut();
-    let minds = world.query::<&AiBody>().iter(world).count();
-    let bodies = world.query::<&MotionState>().iter(world).count();
+    let minds = world.query::<&MobAiState<StillAi>>().iter(world).count();
+    let bodies = world.query::<&Body>().iter(world).count();
     assert_eq!(minds, bodies, "the AI thinks for each mob of the scene");
     scene
 }
@@ -247,52 +299,73 @@ mod exhaustive {
 
     const HALF: i32 = 16;
     const MOBS: u32 = 100_000;
-    const SPREAD_GOLDEN: u64 = 7_067_200_554_512_820_009;
-    const PENS_GOLDEN: u64 = 15_449_418_471_964_225_784;
-    const AT_REST_GOLDEN: u64 = 10_741_945_486_867_961_278;
-    const AT_REST_WITH_INPUT_GOLDEN: u64 = 14_421_071_785_520_566_388;
+    const SPREAD_GOLDEN: u64 = 14_872_923_804_424_682_899;
+    const PENS_GOLDEN: u64 = 3_916_180_950_028_287_184;
+    const AT_REST_GOLDEN: u64 = 4_408_242_684_356_046_103;
+    const AT_REST_WITH_INPUT_GOLDEN: u64 = 15_516_615_008_882_692_791;
 
     #[test]
     fn the_full_spread_scene_ends_on_the_golden_state_at_1_thread() {
         use_threads(1);
-        assert_golden(TestScene::spread(HALF, MOBS, SEED), SPREAD_GOLDEN);
+        assert_golden(
+            TestScene::spread(HALF, MOBS, SEED).expect("a pig takes a living start"),
+            SPREAD_GOLDEN,
+        );
     }
 
     #[test]
     fn the_full_spread_scene_ends_on_the_golden_state_at_8_threads() {
         use_threads(8);
-        assert_golden(TestScene::spread(HALF, MOBS, SEED), SPREAD_GOLDEN);
+        assert_golden(
+            TestScene::spread(HALF, MOBS, SEED).expect("a pig takes a living start"),
+            SPREAD_GOLDEN,
+        );
     }
 
     #[test]
     fn the_full_pens_scene_ends_on_the_golden_state_at_1_thread() {
         use_threads(1);
-        assert_golden(TestScene::pens(MOBS, SEED), PENS_GOLDEN);
+        assert_golden(
+            TestScene::pens(MOBS, SEED).expect("a pig takes a living start"),
+            PENS_GOLDEN,
+        );
     }
 
     #[test]
     fn the_full_pens_scene_ends_on_the_golden_state_at_8_threads() {
         use_threads(8);
-        assert_golden(TestScene::pens(MOBS, SEED), PENS_GOLDEN);
+        assert_golden(
+            TestScene::pens(MOBS, SEED).expect("a pig takes a living start"),
+            PENS_GOLDEN,
+        );
     }
 
     #[test]
     fn the_full_at_rest_scene_ends_on_the_golden_state_at_1_thread() {
         use_threads(1);
-        assert_golden_at_rest(TestScene::at_rest(HALF, MOBS, SEED), AT_REST_GOLDEN);
+        assert_golden_at_rest(
+            TestScene::at_rest(HALF, MOBS, SEED).expect("a pig takes a living start"),
+            AT_REST_GOLDEN,
+        );
     }
 
     #[test]
     fn the_full_at_rest_scene_ends_on_the_golden_state_at_8_threads() {
         use_threads(8);
-        assert_golden_at_rest(TestScene::at_rest(HALF, MOBS, SEED), AT_REST_GOLDEN);
+        assert_golden_at_rest(
+            TestScene::at_rest(HALF, MOBS, SEED).expect("a pig takes a living start"),
+            AT_REST_GOLDEN,
+        );
     }
 
     #[test]
     fn the_full_at_rest_scene_with_input_ends_on_the_golden_state_at_1_thread() {
         use_threads(1);
         assert_golden_at_rest(
-            thinking(TestScene::at_rest_with_input(HALF, MOBS, SEED)),
+            thinking(
+                TestScene::at_rest_with_input(HALF, MOBS, SEED)
+                    .expect("a pig takes a living start"),
+            ),
             AT_REST_WITH_INPUT_GOLDEN,
         );
     }
@@ -301,7 +374,10 @@ mod exhaustive {
     fn the_full_at_rest_scene_with_input_ends_on_the_golden_state_at_8_threads() {
         use_threads(8);
         assert_golden_at_rest(
-            thinking(TestScene::at_rest_with_input(HALF, MOBS, SEED)),
+            thinking(
+                TestScene::at_rest_with_input(HALF, MOBS, SEED)
+                    .expect("a pig takes a living start"),
+            ),
             AT_REST_WITH_INPUT_GOLDEN,
         );
     }

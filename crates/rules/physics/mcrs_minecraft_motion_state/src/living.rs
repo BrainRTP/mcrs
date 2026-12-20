@@ -1,22 +1,6 @@
-use crate::{MotionAttributes, MotionRow, Orientation};
+use crate::OrientationState;
 
 const INPUT_DECAY: f32 = 0.98;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Living {
-    pub attributes: MotionAttributes,
-    pub effects: MotionEffects,
-    pub jump_delay: u8,
-    pub orientation: Orientation,
-    pub travel: Travel,
-    pub in_powder_snow: bool,
-    pub walks_on_powder_snow: bool,
-}
-
-const _: () = assert!(
-    size_of::<Living>() == 112,
-    "a mob row pays nothing for its attribute instances: they live in a side table"
-);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MoveInput {
@@ -25,34 +9,69 @@ pub struct MoveInput {
     pub forward: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default)]
 #[cfg_attr(feature = "bevy", derive(bevy_ecs::component::Component))]
 pub struct Steering {
     pub input: MoveInput,
     pub jump: bool,
     pub speed: f32,
+    pub wanted: WantedRotation,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WantedRotation {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub head_yaw: f32,
+}
+
+impl From<OrientationState> for WantedRotation {
+    fn from(orientation: OrientationState) -> Self {
+        Self {
+            yaw: orientation.yaw,
+            pitch: orientation.pitch,
+            head_yaw: orientation.head_yaw,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Travel {
+pub enum TravelState {
     #[default]
     Open,
     Closed,
-}
-
-impl Living {
-    #[must_use]
-    pub fn of(row: &MotionRow) -> Self {
-        let mut living = Self::default();
-        living.attributes.step_height = row.step_height;
-        living
-    }
 }
 
 impl Steering {
     pub fn decay(&mut self) {
         self.input.sideways *= INPUT_DECAY;
         self.input.forward *= INPUT_DECAY;
+    }
+
+    fn float_bits(&self) -> [u32; 7] {
+        let Self {
+            input:
+                MoveInput {
+                    sideways,
+                    vertical,
+                    forward,
+                },
+            jump: _,
+            speed,
+            wanted:
+                WantedRotation {
+                    yaw,
+                    pitch,
+                    head_yaw,
+                },
+        } = *self;
+        [sideways, vertical, forward, speed, yaw, pitch, head_yaw].map(f32::to_bits)
+    }
+}
+
+impl PartialEq for Steering {
+    fn eq(&self, other: &Self) -> bool {
+        self.jump == other.jump && self.float_bits() == other.float_bits()
     }
 }
 

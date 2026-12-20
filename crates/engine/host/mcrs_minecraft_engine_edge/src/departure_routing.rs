@@ -7,11 +7,11 @@ use mcrs_minecraft_engine_bus::{GameTime, PacketPayload, set_time_payload};
 use mcrs_minecraft_engine_channel::{Destination, RoutedDeparture, ToDim};
 use mcrs_minecraft_engine_player_flow::enter_level_packets;
 use mcrs_minecraft_engine_player_flow::{Departure, PlayerTransfer};
-use mcrs_minecraft_engine_player_state::abilities;
 use mcrs_minecraft_engine_player_state::{KeptPlayerData, respawn_packet};
 use mcrs_minecraft_engine_session::{Place, PlayerSession, SessionAnchors, SessionPlacement};
 use mcrs_minecraft_engine_tick::TickPace;
 use mcrs_minecraft_environment::{AdvanceTime, WorldClocks};
+use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundPlayerAbilities;
 
 fn placed_anchor(host: &World, session: PlayerSession, source: Entity) -> Option<Entity> {
     host.get_resource::<SessionAnchors>()
@@ -90,7 +90,7 @@ fn announce(host: &mut World, anchor: Entity, destination: Destination, departur
         session,
         carried.op_level(),
         departure.arrival.position_packet(teleport_id),
-        abilities(carried.game_mode(), carried.flying()),
+        ClientboundPlayerAbilities::new(carried.game_mode(), carried.flying().0),
         time,
         tick_state,
         |packet| packet_delivery::deliver(host, packet),

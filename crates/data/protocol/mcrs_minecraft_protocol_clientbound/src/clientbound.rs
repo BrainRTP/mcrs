@@ -13,6 +13,7 @@ use mcrs_minecraft_core::LookAnchor;
 use mcrs_minecraft_core::{BlockStateNumber, Look};
 use mcrs_minecraft_entity_attribute::AttributeSnapshot;
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
+use mcrs_minecraft_game_mode::{Abilities, GameMode};
 use mcrs_minecraft_item_equipment::EquipmentSlot;
 use mcrs_minecraft_item_stack_wire::WireStack;
 use mcrs_minecraft_menu_key::menu_keys::MenuType;
@@ -508,6 +509,24 @@ pub struct ClientboundPlayerAbilities {
     pub instant_build: bool,
     pub flying_speed: f32,
     pub walking_speed: f32,
+}
+
+impl ClientboundPlayerAbilities {
+    #[must_use]
+    pub fn new(mode: GameMode, requested_flying: bool) -> Self {
+        let abilities = Abilities::new(mode);
+        Self {
+            invulnerable: abilities.invulnerable,
+            flying: match mode {
+                GameMode::Spectator => true,
+                _ => requested_flying && abilities.may_fly,
+            },
+            may_fly: abilities.may_fly,
+            instant_build: abilities.instant_build,
+            flying_speed: abilities.flying_speed,
+            walking_speed: abilities.walking_speed,
+        }
+    }
 }
 
 impl Encode for ClientboundPlayerAbilities {

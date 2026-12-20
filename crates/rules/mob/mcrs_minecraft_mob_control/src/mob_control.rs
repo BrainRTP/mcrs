@@ -1,41 +1,24 @@
 use glam::DVec3;
 use mcrs_minecraft_mob_view::Intents;
 use mcrs_minecraft_mob_view::Progress;
-use mcrs_minecraft_motion_state::Orientation;
 
-use crate::BodyFlags;
-use crate::BodyRotation;
 use crate::ControlInput;
 use crate::ControlOutput;
 use crate::ControlSteering;
 use crate::Follower;
 use crate::LookControl;
 use crate::LookDefaults;
-use crate::MobPassenger;
 use crate::MoveControl;
 use crate::PathEnd;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MobControl {
-    defaults: LookDefaults,
     follower: Follower,
     movement: MoveControl,
     look: LookControl,
-    body: BodyRotation,
 }
 
 impl MobControl {
-    #[must_use]
-    pub fn new(defaults: LookDefaults) -> Self {
-        Self {
-            defaults,
-            follower: Follower::default(),
-            movement: MoveControl::default(),
-            look: LookControl::default(),
-            body: BodyRotation::default(),
-        }
-    }
-
     #[must_use]
     pub const fn applied(&self) -> Progress {
         self.follower.applied()
@@ -60,7 +43,11 @@ impl MobControl {
         }
     }
 
-    pub fn before_travel(&mut self, input: &ControlInput) -> ControlOutput {
+    pub fn before_travel(
+        &mut self,
+        input: &ControlInput,
+        defaults: &LookDefaults,
+    ) -> ControlOutput {
         let followed = self.follower.step(input);
         if let Some(wanted) = followed.wanted {
             self.movement.set_wanted(wanted);
@@ -69,7 +56,7 @@ impl MobControl {
         let yaw = moved.yaw.unwrap_or(input.rotations.yaw);
         let head = self.look.step(
             input,
-            &self.defaults,
+            defaults,
             input.rotations.head_yaw,
             self.follower.is_running(),
         );
@@ -87,27 +74,5 @@ impl MobControl {
             body_yaw: None,
             path_ended: followed.ended,
         }
-    }
-
-    #[must_use]
-    pub fn after_travel(
-        &mut self,
-        input: &ControlInput,
-        end: DVec3,
-        mut rotations: Orientation,
-    ) -> Orientation {
-        let passenger = if input.flags.contains(BodyFlags::MOB_PASSENGER) {
-            MobPassenger::Yes
-        } else {
-            MobPassenger::No
-        };
-        self.body.step(
-            end.x - input.position.x,
-            end.z - input.position.z,
-            passenger,
-            input.body.head_yaw_limit,
-            &mut rotations,
-        );
-        rotations
     }
 }

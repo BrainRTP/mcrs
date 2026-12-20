@@ -1,28 +1,23 @@
-use bevy_ecs::change_detection::DetectChangesMut;
+use bevy_ecs::change_detection::{DetectChanges, DetectChangesMut, Ref};
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::query::{Has, With};
 use bevy_ecs::system::{Commands, Query, Res};
-use mcrs_minecraft_engine_bus::{GameTime, OutboundPlayerPacket, PacketPayload};
+use mcrs_minecraft_damage::max_health;
+use mcrs_minecraft_engine_bus::OutboundPlayerPacket;
 use mcrs_minecraft_engine_damage::{Health, HealthRequest, RespawnRequest};
 use mcrs_minecraft_engine_dimension::DimensionLabel;
-use mcrs_minecraft_engine_dimension::{RunningDimension, RunningDimensions};
-use mcrs_minecraft_engine_entity::{ChangeDimensionRequest, Player, Transform};
+use mcrs_minecraft_engine_dimension::RunningDimensions;
+use mcrs_minecraft_engine_entity::{ChangeDimensionRequest, Player};
+use mcrs_minecraft_engine_mob_attributes::Attributes;
 use mcrs_minecraft_engine_player::HiddenPlayer;
-use mcrs_minecraft_engine_player_flow::Arrival;
-use mcrs_minecraft_engine_player_flow::max_health;
-use mcrs_minecraft_engine_player_state::PlayerFileState;
-use mcrs_minecraft_engine_player_state::PlayerSprinting;
-use mcrs_minecraft_engine_player_state::ShiftKey;
-use mcrs_minecraft_engine_player_state::TeleportState;
-use mcrs_minecraft_engine_player_state::UnloadedClient;
-use mcrs_minecraft_engine_player_state::{KeptPlayerData, respawn_packet};
-use mcrs_minecraft_engine_session::{Owner, PlayerSession};
-use mcrs_minecraft_entity_attribute::AttributeInstances;
+use mcrs_minecraft_engine_player_state::{
+    Arrival, KeptPlayerData, LevelLoad, PlayerFileState, PlayerRequest, PlayerSprinting, ShiftKey,
+    UnloadedClient, respawn_packet,
+};
+use mcrs_minecraft_engine_session::Owner;
 use mcrs_minecraft_game_mode::PlayerGameMode;
-use mcrs_minecraft_protocol_clientbound::GameEventKind;
-use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundGameEvent;
 
 use crate::send_health::SentHealth;
 
@@ -33,13 +28,11 @@ pub(crate) struct HiddenForRespawn;
 type RespawnedPlayer<'a> = (
     &'a Health,
     &'a mut PlayerFileState,
-    &'a mut Transform,
-    &'a mut TeleportState,
     &'a PlayerGameMode,
     &'a Owner,
-    Option<&'a AttributeInstances>,
+    &'a Attributes,
     Option<&'a mut UnloadedClient>,
-    Option<&'a mut PlayerSprinting>,
+    Option<Ref<'a, PlayerSprinting>>,
     Option<&'a mut ShiftKey>,
     Has<HiddenPlayer>,
 );
@@ -56,18 +49,17 @@ pub(crate) fn respawn_players(
     mut players: Query<RespawnedPlayer, With<Player>>,
     own: Option<Res<DimensionLabel>>,
     running: Option<Res<RunningDimensions>>,
-    time: Res<GameTime>,
     mut packets: MessageWriter<OutboundPlayerPacket>,
     mut changes: MessageWriter<ChangeDimensionRequest>,
     mut health: MessageWriter<HealthRequest>,
+    mut placements: MessageWriter<PlayerRequest>,
     mut commands: Commands,
 ) {
     for request in requests.read() {
+        let player = request.player;
         let Ok((
             current,
             mut file_state,
-            mut transform,
-            mut teleport,
             game_mode,
             &Owner(session),
             attributes,
@@ -75,7 +67,7 @@ pub(crate) fn respawn_players(
             sprinting,
             shift,
             hidden,
-        )) = players.get_mut(request.player)
+        )) = players.get_mut(player)
         else {
             continue;
         };
@@ -88,16 +80,19 @@ pub(crate) fn respawn_players(
                 .find(|found| found.label == request.dimension)
         }) else {
             tracing::error!(
-                player = ?request.player,
+                ?player,
                 dimension = ?request.dimension,
                 "a player does not respawn in a dimension that does not run"
             );
             continue;
         };
-        health.write(HealthRequest::reset(request.player, max_health(attributes)));
+        health.write(HealthRequest::reset(
+            player,
+            max_health(attributes.instances()),
+        ));
         reset_file_state(&mut file_state);
-        if let Some(mut sprinting) = sprinting {
-            sprinting.set_if_neq(PlayerSprinting(false));
+        if let Some(sprinting) = sprinting.filter(|sprinting| sprinting.is_sprinting()) {
+            placements.write(PlayerRequest::stop_sprint(player, sprinting.last_changed()));
         }
         if let Some(mut shift) = shift {
             shift.set_if_neq(ShiftKey(false));
@@ -107,48 +102,18 @@ pub(crate) fn respawn_players(
                 unloaded.set_if_neq(UnloadedClient::default());
             }
             None => {
-                commands
-                    .entity(request.player)
-                    .insert(UnloadedClient::default());
+                commands.entity(player).insert(UnloadedClient::default());
             }
         }
         if own.as_deref().map(|own| own.0) != Some(request.dimension) {
             changes.write(ChangeDimensionRequest {
-                player: request.player,
+                player,
                 to: dimension.key.clone(),
                 transform: request.transform,
             });
             continue;
         }
-        let arrival = Arrival::absolute(request.transform);
-        let teleport_id = teleport.sent(arrival.transform, *time);
-        *transform = arrival.transform;
-        packets.write_batch(enter_packets(
-            session,
-            dimension,
-            game_mode,
-            &arrival,
-            teleport_id,
-        ));
-        let mut player = commands.entity(request.player);
-        player.remove::<SentHealth>();
-        if hidden {
-            player.remove::<HiddenPlayer>();
-        } else {
-            player.insert((HiddenPlayer, HiddenForRespawn));
-        }
-    }
-}
-
-fn enter_packets(
-    session: PlayerSession,
-    dimension: &RunningDimension,
-    game_mode: &PlayerGameMode,
-    arrival: &Arrival,
-    teleport_id: i32,
-) -> [OutboundPlayerPacket; 3] {
-    [
-        mcrs_minecraft_engine_bus::to(
+        packets.write(mcrs_minecraft_engine_bus::to(
             session,
             respawn_packet(
                 dimension.dimension_type,
@@ -156,18 +121,22 @@ fn enter_packets(
                 game_mode.0,
                 KeptPlayerData::Nothing,
             ),
-        ),
-        mcrs_minecraft_engine_bus::to(
-            session,
-            PacketPayload::PlayerPosition(arrival.position_packet(teleport_id)),
-        ),
-        mcrs_minecraft_engine_bus::to(
-            session,
-            PacketPayload::GameEvent(ClientboundGameEvent {
-                game_event: GameEventKind::LevelChunksLoadStart,
-            }),
-        ),
-    ]
+        ));
+        placements.write(PlayerRequest::place(
+            player,
+            Arrival {
+                level_load: LevelLoad::Starts,
+                ..Arrival::absolute(request.transform)
+            },
+        ));
+        let mut player = commands.entity(player);
+        player.remove::<SentHealth>();
+        if hidden {
+            player.remove::<HiddenPlayer>();
+        } else {
+            player.insert((HiddenPlayer, HiddenForRespawn));
+        }
+    }
 }
 
 fn reset_file_state(state: &mut PlayerFileState) {

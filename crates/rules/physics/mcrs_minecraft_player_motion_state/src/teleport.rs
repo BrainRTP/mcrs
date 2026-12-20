@@ -1,8 +1,8 @@
 use glam::DVec3;
 use mcrs_minecraft_trig::Sine;
 
-use crate::player_state::PlayerState;
-use mcrs_minecraft_motion_state::Orientation;
+use mcrs_minecraft_motion_state::BodyState;
+use mcrs_minecraft_motion_state::OrientationState;
 
 const RADIANS_PER_DEGREE: f64 = 0.017453292519943295;
 
@@ -30,7 +30,7 @@ bitflags::bitflags! {
     }
 }
 
-pub fn apply_teleport(state: &mut PlayerState, rotation: &mut Orientation, packet: &Teleport) {
+pub fn apply_teleport(body: &mut BodyState, rotation: &mut OrientationState, packet: &Teleport) {
     let relative = packet.relative;
     let pick = |flag: Relative, current: f64, change: f64| {
         if relative.contains(flag) {
@@ -40,9 +40,9 @@ pub fn apply_teleport(state: &mut PlayerState, rotation: &mut Orientation, packe
         }
     };
     let position = DVec3::new(
-        pick(Relative::X, state.body.position.x, packet.position.x),
-        pick(Relative::Y, state.body.position.y, packet.position.y),
-        pick(Relative::Z, state.body.position.z, packet.position.z),
+        pick(Relative::X, body.position.x, packet.position.x),
+        pick(Relative::Y, body.position.y, packet.position.y),
+        pick(Relative::Z, body.position.z, packet.position.z),
     );
     let yaw = if relative.contains(Relative::YAW) {
         rotation.yaw + packet.yaw
@@ -55,7 +55,7 @@ pub fn apply_teleport(state: &mut PlayerState, rotation: &mut Orientation, packe
         packet.pitch
     }
     .clamp(-90.0, 90.0);
-    let mut velocity = state.body.velocity;
+    let mut velocity = body.velocity;
     if relative.contains(Relative::ROTATE_VELOCITY) {
         let about_x = radians(rotation.pitch - pitch);
         let (cos, sin) = (
@@ -78,12 +78,12 @@ pub fn apply_teleport(state: &mut PlayerState, rotation: &mut Orientation, packe
             velocity.z * cos - velocity.x * sin,
         );
     }
-    state.body.velocity = DVec3::new(
+    body.velocity = DVec3::new(
         pick(Relative::VELOCITY_X, velocity.x, packet.velocity.x),
         pick(Relative::VELOCITY_Y, velocity.y, packet.velocity.y),
         pick(Relative::VELOCITY_Z, velocity.z, packet.velocity.z),
     );
-    state.body.position = position;
+    body.position = position;
     rotation.yaw = yaw;
     rotation.pitch = pitch;
 }

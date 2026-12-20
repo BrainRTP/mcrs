@@ -3,6 +3,7 @@ use bevy::prelude::*;
 use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
 use mcrs_minecraft_attribute_key::{AttributeModifier, HomeSlot, Modifier, fold};
 use mcrs_minecraft_engine_entity::Transform as PhysicsTransform;
+use mcrs_minecraft_engine_mob_attributes::Attributes;
 use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_entity::{EntityTypeData, SPRINT_MODIFIER};
 use mcrs_minecraft_entity_attribute::{AttributeInstances, Instance, InstanceModifier};
@@ -10,7 +11,7 @@ use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_visual::SyncedData;
 use mcrs_minecraft_game_mode::{Abilities, GameMode};
 use mcrs_minecraft_motion_state::MotionAttributes;
-use mcrs_minecraft_player_motion_state::{PlayerState, SprintSpeed};
+use mcrs_minecraft_player_motion_state::{PlayerState, SneakingSpeed, SprintSpeed, WalkingSpeed};
 use mcrs_minecraft_pose::Pose;
 use mcrs_minecraft_protocol_clientbound::clientbound::{
     ClientboundLogin, ClientboundRespawn, ClientboundSetEntityData,
@@ -134,11 +135,11 @@ impl LocalMotion {
 
 pub fn write_motion_inputs(
     mut players: Populated<
-        (&mut LocalMotion, &AttributeInstances, &Sprint, &Abilities),
+        (&mut LocalMotion, &Attributes, &Sprint, &Abilities),
         (
             With<Player>,
             Or<(
-                Changed<AttributeInstances>,
+                Changed<Attributes>,
                 Changed<Sprint>,
                 Changed<Abilities>,
                 Added<LocalMotion>,
@@ -146,13 +147,20 @@ pub fn write_motion_inputs(
         ),
     >,
 ) {
-    for (mut motion, instances, sprint, abilities) in &mut players {
+    for (mut motion, attributes, sprint, abilities) in &mut players {
+        let instances = attributes.instances();
         let mut next = motion.0;
         let speeds = speeds(instances, *sprint).unwrap_or(Speeds {
-            walking: next.attributes.movement_speed,
+            walking: next.walking_speed.0,
             sprint: next.sprint_speed.0,
         });
-        next.attributes = motion_attributes(instances, speeds.walking, next.attributes);
+        next.attributes = MotionAttributes::of(instances);
+        next.walking_speed = WalkingSpeed(speeds.walking);
+        next.sneaking_speed = SneakingSpeed(
+            instances
+                .value(Attribute::SneakingSpeed)
+                .unwrap_or(next.sneaking_speed.0),
+        );
         next.sprint_speed = SprintSpeed(speeds.sprint);
         next.may_fly = abilities.may_fly;
         next.flight_speed = abilities.flying_speed;
@@ -208,24 +216,4 @@ fn value_replacing(
         });
     let value = fold(base, kept.chain(appended));
     Some(attribute.definition().range.clamp(value))
-}
-
-fn motion_attributes(
-    instances: &AttributeInstances,
-    movement_speed: f64,
-    current: MotionAttributes,
-) -> MotionAttributes {
-    let value = |attribute: Attribute, current: f64| instances.value(attribute).unwrap_or(current);
-    MotionAttributes {
-        gravity: value(Attribute::Gravity, current.gravity),
-        step_height: value(Attribute::StepHeight, current.step_height),
-        movement_speed,
-        jump_strength: value(Attribute::JumpStrength, current.jump_strength),
-        scale: value(Attribute::Scale, current.scale),
-        sneaking_speed: value(Attribute::SneakingSpeed, current.sneaking_speed),
-        movement_efficiency: value(Attribute::MovementEfficiency, current.movement_efficiency),
-        bounciness: value(Attribute::Bounciness, current.bounciness),
-        friction_modifier: value(Attribute::FrictionModifier, current.friction_modifier),
-        air_drag_modifier: value(Attribute::AirDragModifier, current.air_drag_modifier),
-    }
 }

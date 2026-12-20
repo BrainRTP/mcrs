@@ -1,37 +1,30 @@
 use crate::first_looks::first_looks;
 use bevy_ecs::message::MessageReader;
+use bevy_ecs::message::MessageWriter;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::system::Commands;
 use bevy_ecs::system::Res;
 use bevy_ecs::system::ResMut;
 use core::mem;
 use glam::DVec3;
-use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
-use mcrs_minecraft_damage::HealthState;
-use mcrs_minecraft_engine_damage::InitialHealth;
-use mcrs_minecraft_engine_damage::spawn_health;
 use mcrs_minecraft_engine_dimension::CellEntityIds;
-use mcrs_minecraft_engine_entity_motion_state::MobIntent;
+use mcrs_minecraft_engine_entity_motion::LivingStart;
+use mcrs_minecraft_engine_entity_motion::StartKind;
+use mcrs_minecraft_engine_entity_motion::spawn_server_body;
 use mcrs_minecraft_engine_entity_motion_state::MotionId;
-use mcrs_minecraft_engine_entity_motion_state::MotionKind;
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
 use mcrs_minecraft_engine_mob::Mob;
-use mcrs_minecraft_engine_mob::MobChanges;
 use mcrs_minecraft_engine_mob::MobIndex;
 use mcrs_minecraft_engine_mob::MobSpawnRequest;
+use mcrs_minecraft_engine_mob::MobSpawned;
 use mcrs_minecraft_engine_mob::SpawnSetup;
+use mcrs_minecraft_engine_mob_attributes::spawn_attributes;
 use mcrs_minecraft_engine_tick::BirthClock;
 use mcrs_minecraft_entity::EntityTypeData;
+use mcrs_minecraft_entity_attribute::AttributeInstances;
 use mcrs_minecraft_entity_key::EntityUuid;
 use mcrs_minecraft_entity_key::KeyedStream;
-use mcrs_minecraft_entity_tick::EntityState;
-use mcrs_minecraft_motion_state::Body;
-use mcrs_minecraft_motion_state::Category;
-use mcrs_minecraft_motion_state::Living;
-use mcrs_minecraft_motion_state::MotionAttributes;
-use mcrs_minecraft_motion_state::MotionRow;
-use mcrs_minecraft_motion_state::Travel;
-use mcrs_minecraft_pose::Dimensions;
+use mcrs_minecraft_motion_state::BodyState;
+use mcrs_minecraft_motion_state::TravelState;
 use mcrs_minecraft_protocol_field::entity::MobLooks;
 use mcrs_minecraft_registries::CurrentRegistries;
 use std::collections::VecDeque;
@@ -58,7 +51,7 @@ pub(crate) fn spawn_mob_entities(
     registries: Option<Res<CurrentRegistries>>,
     mut ids: ResMut<CellEntityIds>,
     index: Res<MobIndex>,
-    mut changes: ResMut<MobChanges>,
+    mut spawned_mobs: MessageWriter<MobSpawned>,
     mut waiting: ResMut<WaitingSpawns>,
 ) {
     let waiting = &mut waiting.0;
@@ -81,21 +74,32 @@ pub(crate) fn spawn_mob_entities(
             waiting.pop_front();
             continue;
         }
+        let entity_type = front.kind.entity_type;
+        if EntityTypeData::of(entity_type).is_none() {
+            tracing::warn!(
+                ?entity_type,
+                "this mob type has no type data; the spawn is refused"
+            );
+            waiting.pop_front();
+            continue;
+        }
+        if let Err(error) = StartKind::Living.check(entity_type) {
+            tracing::warn!(%error, "the mob spawn is refused");
+            waiting.pop_front();
+            continue;
+        }
         let Some(id) = ids.allocate() else {
             break;
         };
         let Some(request) = waiting.pop_front() else {
             break;
         };
-        let row = mob_row(request.kind);
-        let mut state = mob_body(request.kind, &row, key, request.position);
-        state.body.flags.on_ground = request.extras.on_ground;
-        if request.extras.no_ai
-            && let Some(living) = state.living.as_mut()
-        {
-            living.travel = Travel::Closed;
+        let mut start = mob_body(request.position);
+        start.body.flags.on_ground = request.extras.on_ground;
+        if request.extras.no_ai {
+            start.travel = TravelState::Closed;
         }
-        let health = mob_health(request.kind);
+        let instances = request.kind.attribute_bases().map(AttributeInstances::new);
         let mut looks = match request.setup {
             SpawnSetup::First => {
                 first_looks(request.kind, &KeyedStream::new(&key, clock.0), registries)
@@ -104,22 +108,26 @@ pub(crate) fn spawn_mob_entities(
         };
         looks.no_ai = request.extras.no_ai;
         let mob = Mob {
-            kind: request.kind,
-            uuid: request.uuid,
             looks,
             custom_name: request.extras.custom_name,
             tags: request.extras.tags,
         };
-        let mut spawned = commands.spawn((
-            MotionState(state),
-            MotionKind(row),
-            MotionId(id),
-            MobIntent::default(),
-            mob,
-        ));
-        let entity = spawned.id();
-        spawn_health(spawned.reborrow(), InitialHealth::new(health.health));
-        changes.push_spawned(entity, id, state, health);
+        let mut spawned = commands.spawn_empty();
+        if let Some(instances) = instances {
+            spawn_attributes(spawned.reborrow(), instances);
+        }
+        spawned.insert(MotionId(id));
+        if let Err(error) =
+            spawn_server_body(spawned.reborrow(), key, request.kind.entity_type, start)
+        {
+            tracing::warn!(%error, "the mob spawn is refused");
+            spawned.despawn();
+            continue;
+        }
+        spawned.insert(mob);
+        spawned_mobs.write(MobSpawned {
+            entity: spawned.id(),
+        });
     }
 }
 
@@ -149,44 +157,9 @@ fn drop_repeated_uuids(queued: &mut [MobSpawnRequest], start: usize) -> usize {
 }
 
 #[must_use]
-pub fn mob_row(kind: &EntityTypeData) -> MotionRow {
-    MotionRow::living(
-        Category::Walker,
-        Dimensions::scalable(kind.width, kind.height).with_eye_height(kind.eye_height),
-    )
-}
-
-#[must_use]
-pub fn mob_body(
-    kind: &EntityTypeData,
-    row: &MotionRow,
-    key: EntityUuid,
-    position: DVec3,
-) -> EntityState {
-    let mut living = Living::of(row);
-    if let Some(bases) = kind.attribute_bases() {
-        for attribute in bases.attributes() {
-            if let Some(field) = MotionAttributes::field(attribute)
-                && let Some(base) = bases.base(attribute)
-            {
-                *field(&mut living.attributes) = base;
-            }
-        }
-    }
-    let body = Body {
+pub fn mob_body(position: DVec3) -> LivingStart {
+    LivingStart::new(BodyState {
         position,
-        ..Body::default()
-    };
-    let mut state = EntityState::new(key, body, Some(living));
-    state.phase = key.phase_offset();
-    state
-}
-
-#[must_use]
-pub fn mob_health(kind: &EntityTypeData) -> HealthState {
-    let max_health = kind
-        .attribute_bases()
-        .and_then(|bases| bases.base(Attribute::MaxHealth))
-        .unwrap_or_default();
-    HealthState::new(max_health as f32)
+        ..BodyState::default()
+    })
 }

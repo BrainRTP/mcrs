@@ -12,21 +12,19 @@ use mcrs_minecraft_damage::Hit;
 use mcrs_minecraft_damage::HitOutcome;
 use mcrs_minecraft_engine_damage::Damaged;
 use mcrs_minecraft_engine_damage::Dying;
-use mcrs_minecraft_engine_damage::PendingHits;
 use mcrs_minecraft_engine_dimension::{CellEntityIds, EntityIdRange};
+use mcrs_minecraft_engine_entity_motion::Gait;
+use mcrs_minecraft_engine_entity_motion::LifelessStart;
+use mcrs_minecraft_engine_entity_motion::spawn_server_body;
 use mcrs_minecraft_engine_entity_motion_replication::Appearance;
 use mcrs_minecraft_engine_entity_motion_replication::EntityMotionReplicationPlugin;
 use mcrs_minecraft_engine_entity_motion_replication::NetworkIds;
-use mcrs_minecraft_engine_entity_motion_state::MotionKind;
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
-use mcrs_minecraft_engine_mob::MobChanges;
 use mcrs_minecraft_engine_mob::MobExtras;
 use mcrs_minecraft_engine_mob::MobIndex;
 use mcrs_minecraft_engine_mob::MobSpawnRequest;
 use mcrs_minecraft_engine_mob::MobSwing;
 use mcrs_minecraft_engine_mob::SpawnSetup;
 use mcrs_minecraft_engine_mob_attributes::AttributeEdit;
-use mcrs_minecraft_engine_mob_attributes::MobAttributesPlugin;
 use mcrs_minecraft_engine_physics::MobSwingSpec;
 use mcrs_minecraft_engine_physics::swing_mob;
 use mcrs_minecraft_engine_physics_fixtures::FLOOR;
@@ -39,10 +37,9 @@ use mcrs_minecraft_entity_attribute::InstanceModifier;
 use mcrs_minecraft_entity_attribute::ModifierKind;
 use mcrs_minecraft_entity_key::EntityId;
 use mcrs_minecraft_entity_key::EntityUuid;
-use mcrs_minecraft_entity_key::WriterKey;
-use mcrs_minecraft_entity_tick::EntityState;
-use mcrs_minecraft_motion_state::Body;
-use mcrs_minecraft_motion_state::MotionRow;
+use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
+use mcrs_minecraft_motion_state::Age;
+use mcrs_minecraft_motion_state::BodyState;
 use mcrs_minecraft_protocol_field::Hand;
 use mcrs_minecraft_protocol_field::SwingAnimationKind;
 use mcrs_minecraft_protocol_field::entity::MobLooks;
@@ -59,6 +56,7 @@ enum Seen {
     Spawn {
         id: EntityId,
         position: DVec3,
+        velocity: DVec3,
         health: f32,
     },
     Move {
@@ -90,9 +88,7 @@ fn scene() -> TestScene {
         .world_mut()
         .resource_mut::<CellEntityIds>()
         .add(EntityIdRange::starting_at(FIRST_ID.0).expect("a small range"));
-    scene
-        .app
-        .add_plugins((MobAttributesPlugin, EntityMotionReplicationPlugin));
+    scene.app.add_plugins(EntityMotionReplicationPlugin);
     scene.app.edit_schedule(FixedUpdate, |schedule| {
         schedule.set_build_settings(ScheduleBuildSettings {
             ambiguity_detection: LogLevel::Error,
@@ -136,6 +132,7 @@ fn tick(scene: &mut TestScene) -> Vec<Seen> {
                 EntityEvent::Spawn(ReplicationData::Mob(MobReport::Spawn(spawn))) => Seen::Spawn {
                     id,
                     position: spawn.state.position,
+                    velocity: spawn.state.velocity,
                     health: spawn.state.health,
                 },
                 EntityEvent::Move(ReplicationData::Mob(MobReport::Move(state))) => Seen::Move {
@@ -169,22 +166,9 @@ fn ticks(scene: &mut TestScene, count: usize) -> Vec<Seen> {
 }
 
 fn hurt(scene: &mut TestScene, pig: Entity, amount: f32) {
-    let tick = scene.tick;
-    let world = scene.app.world_mut();
-    let position = world
-        .get::<MotionState>(pig)
-        .expect("a body")
-        .0
-        .body
-        .position;
-    world.resource_mut::<PendingHits>().push(
-        pig,
-        position,
-        WriterKey::Command { sequence: 0 },
-        tick,
-        Hit::new(amount, DamageSource::of(7)),
-        None,
-    );
+    scene
+        .hit(pig, Hit::new(amount, DamageSource::of(7)))
+        .expect("the pig has a key and a body");
 }
 
 fn outcome(scene: &TestScene, pig: Entity) -> Option<HitOutcome> {
@@ -198,24 +182,18 @@ fn outcome(scene: &TestScene, pig: Entity) -> Option<HitOutcome> {
 fn swing(scene: &mut TestScene, pig: Entity, spec: MobSwingSpec) -> bool {
     let tick = scene.tick;
     let world = scene.app.world_mut();
-    world.resource_scope(|world, mut changes: bevy_ecs::world::Mut<MobChanges>| {
-        let state = world.get::<MotionState>(pig).expect("pig state").0;
-        let dying = world.get::<Dying>(pig).map(|dying| *dying.state());
-        let mut tracker = world.get_mut::<MobSwing>(pig).expect("pig swing");
-        swing_mob(
-            pig,
-            &state,
-            dying.as_ref(),
-            &mut tracker,
-            &mut changes,
-            spec,
-            tick,
-        )
-    })
+    let gait = world.get::<Gait>(pig).map(|gait| *gait.state());
+    let dying = world.get::<Dying>(pig).map(|dying| *dying.state());
+    let mut tracker = world.get_mut::<MobSwing>(pig).expect("pig swing");
+    let swung = swing_mob(pig, gait.as_ref(), dying.as_ref(), &mut tracker, spec, tick);
+    if let Some(swung) = swung {
+        world.write_message(swung);
+    }
+    swung.is_some()
 }
 
 #[test]
-fn a_summoned_pig_spawns_with_its_start_and_falls_to_the_floor() {
+fn a_pig_that_starts_to_fall_in_the_tick_of_its_spawn_is_announced_with_the_state_of_that_tick() {
     let mut scene = scene();
     let start = DVec3::new(4.5, f64::from(FLOOR) + 6.0, 4.5);
     scene.app.world_mut().write_message(MobSpawnRequest {
@@ -226,11 +204,20 @@ fn a_summoned_pig_spawns_with_its_start_and_falls_to_the_floor() {
         extras: MobExtras::default(),
     });
     let first = tick(&mut scene);
+    let pig = (scene.app.world().resource::<MobIndex>())
+        .get(EntityUuid::from_u128(PIG))
+        .expect("the pig is indexed");
+    let body = scene.body(pig).expect("the pig has a body");
+    assert!(
+        body.velocity.y < 0.0,
+        "the pig starts to fall in its spawn tick"
+    );
     assert_eq!(
         first.first(),
         Some(&Seen::Spawn {
             id: FIRST_ID,
-            position: start,
+            position: body.position,
+            velocity: body.velocity,
             health: 10.0,
         }),
         "{first:#?}"
@@ -252,15 +239,17 @@ fn a_changed_syncable_instance_of_a_mob_is_published_once() {
     let mut scene = scene();
     let pig = summon(&mut scene, DVec3::new(4.5, f64::from(FLOOR), 4.5));
     ticks(&mut scene, 5);
-    let slow = |attribute| AttributeEdit {
-        target: pig,
-        attribute,
-        edit: InstanceEdit::Put(InstanceModifier::new(
-            "test:slow".parse().expect("a key"),
-            -0.5,
-            ModifierOperation::AddMultipliedTotal,
-            ModifierKind::Permanent,
-        )),
+    let slow = |attribute| {
+        AttributeEdit::instance(
+            pig,
+            attribute,
+            InstanceEdit::Put(InstanceModifier::new(
+                "test:slow".parse().expect("a key"),
+                -0.5,
+                ModifierOperation::AddMultipliedTotal,
+                ModifierKind::Permanent,
+            )),
+        )
     };
     let attributes = |seen: Vec<Seen>| -> Vec<Seen> {
         seen.into_iter()
@@ -395,22 +384,28 @@ fn summon_pig(scene: &mut TestScene) -> Entity {
 }
 
 fn drop_item(scene: &mut TestScene) -> Entity {
-    let body = Body {
+    let body = BodyState {
         position: DVec3::new(4.5, f64::from(FLOOR), 4.5),
-        ..Body::default()
+        ..BodyState::default()
     };
-    let item = scene
-        .app
-        .world_mut()
+    let world = scene.app.world_mut();
+    let item = world
         .spawn((
-            MotionState(EntityState::new(EntityUuid::from_u128(7), body, None)),
-            MotionKind(MotionRow::item()),
+            Age::new(0),
             Appearance {
                 kind: &EntityTypeData::ITEM,
                 look: SpawnLook::Mob(MobLooks::default()),
             },
         ))
         .id();
+    spawn_server_body(
+        world.commands().entity(item),
+        EntityUuid::from_u128(7),
+        EntityType::Item,
+        LifelessStart::new(body),
+    )
+    .expect("an item takes a lifeless start");
+    world.flush();
     tick(scene);
     item
 }

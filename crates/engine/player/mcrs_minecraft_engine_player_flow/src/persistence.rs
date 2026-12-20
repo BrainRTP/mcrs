@@ -5,16 +5,18 @@ use bevy_ecs::prelude::{Component, Res, ResMut, Resource, With};
 use bevy_ecs::world::World;
 use mcrs_minecraft_core::VERSION;
 use mcrs_minecraft_engine_damage::{
-    Dying, DyingCause, Health, HurtTimers, InitialHealth, spawn_health,
+    Dying, DyingCause, Health, HurtTimers, InitialHealth, player_max_health, spawn_health,
 };
 use mcrs_minecraft_engine_dimension::{InDimension, WorldSave};
 use mcrs_minecraft_engine_entity::{Player, Rotation, Transform};
+use mcrs_minecraft_engine_mob_attributes::{
+    Attributes, CarriedPlayerAttributes, SavedPlayerAttributes,
+};
 use mcrs_minecraft_engine_session::{PlayerSession, PlayerViewDistance};
-use mcrs_minecraft_entity_attribute::{AttributeInstances, SavedAttributes};
-use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
 use mcrs_minecraft_nbt::nbt_tag::NbtTag;
 use mcrs_minecraft_protocol::uuid::Uuid;
+use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundPlayerAbilities;
 use mcrs_minecraft_resource::ResourceKeyBuf;
 use mcrs_minecraft_save::{
     PlayerDat, player_dat_path, read_player_dat, uuid_to_int_array, write_player_dat,
@@ -24,15 +26,13 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tracing::error;
 
-use crate::carried_attributes::CarriedAttributes;
-use crate::max_health::max_health;
 use crate::op_level::AnnouncedOpLevel;
 use mcrs_minecraft_dimension_key::registry_keys::Dimension;
 use mcrs_minecraft_engine_bus::GameTime;
 use mcrs_minecraft_engine_columns::SaveRequest;
 use mcrs_minecraft_engine_player_state::{
     ClientInfo, ClientOnGround, Ints, ListedGameMode, PlayerFileState, PlayerSprinting,
-    SavedTransform, ShiftKey, TeleportState, abilities, player_state_keys,
+    SavedTransform, ShiftKey, TeleportSync, player_state_keys,
 };
 use mcrs_minecraft_engine_shared::{
     BackgroundWriter, CaptureCause, GameProfile, OutboundPlayerReleased, PersistScope,
@@ -97,12 +97,12 @@ impl Plugin for PlayerPersistencePlugin {
                 VIEW_DISTANCE_KEYS,
                 PersistScope::TravelOnly,
             )
-            .register_persisted::<TeleportState>(TELEPORT_KEYS, PersistScope::TravelOnly)
-            .register_persisted_as::<AttributeInstances, SavedPlayerAttributes>(
+            .register_persisted::<TeleportSync>(TELEPORT_KEYS, PersistScope::TravelOnly)
+            .register_persisted_as::<Attributes, SavedPlayerAttributes>(
                 SAVED_ATTRIBUTES_KEYS,
                 PersistScope::Persisted,
             )
-            .register_persisted_as::<AttributeInstances, CarriedAttributes>(
+            .register_persisted_as::<Attributes, CarriedPlayerAttributes>(
                 CARRIED_ATTRIBUTES_KEYS,
                 PersistScope::TravelOnly,
             )
@@ -226,26 +226,23 @@ fn capture_health(
 
 fn apply_health(world: &mut World, player: Entity, tag: &NbtTag) -> Result<(), PersistedError> {
     let saved: SavedHealth = decode(HEALTH_KEY, tag)?;
-    let max_health = max_health(world.get::<AttributeInstances>(player));
     if world.get_entity(player).is_err() {
         return Err(PersistedError::NoEntity(player));
     }
-    let current = world
-        .get::<Health>(player)
-        .map_or(max_health, |health| health.state().health);
-    let health = match saved.health {
-        Some(health) if health.is_finite() => health.max(0.0).min(max_health),
-        Some(_) => max_health,
-        None => current,
+    let max = player_max_health(world.get::<Attributes>(player));
+    let start = match (saved.health, world.get::<Health>(player)) {
+        (Some(health), _) if health.is_finite() => InitialHealth::new(health.max(0.0).min(max)),
+        (Some(_), _) | (None, None) => InitialHealth::new(max),
+        (None, Some(current)) => InitialHealth::new(current.state().health),
     };
     spawn_health(
         world.commands().entity(player),
         InitialHealth {
-            health,
             absorption: saved.absorption,
             hurt_time: ticks(saved.hurt_time),
             death_time: ticks(saved.death_time),
             dying: DyingCause::Death,
+            ..start
         },
     );
     world.flush();
@@ -289,22 +286,6 @@ impl PersistedForm<PlayerViewDistance> for ViewDistance {
             distance: self.distance,
             vert_distance: self.vert_distance,
         })
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(transparent)]
-struct SavedPlayerAttributes(SavedAttributes);
-
-impl PersistedForm<AttributeInstances> for SavedPlayerAttributes {
-    fn from_value(instances: &AttributeInstances) -> Self {
-        Self(SavedAttributes::from_instances(instances))
-    }
-
-    fn into_value(self) -> Result<AttributeInstances, String> {
-        let bases = mcrs_minecraft_entity::attribute_bases(EntityType::Player)
-            .ok_or("the type `player` has no attribute bases")?;
-        Ok(self.0.into_instances(bases))
     }
 }
 
@@ -355,7 +336,7 @@ fn capture_abilities(
         return Ok(None);
     };
     let read = world.get::<ReadAbilities>(player).copied();
-    let derived = abilities(mode.0, *flying);
+    let derived = ClientboundPlayerAbilities::new(mode.0, flying.0);
     let read_abilities = read.map_or_else(Abilities::default, |read| read.abilities);
     let mayfly = match read {
         Some(read) if read.mode == Some(mode.0) => read_abilities.mayfly || derived.may_fly,
@@ -690,7 +671,7 @@ pub(crate) fn send_teleport(
     destination: Transform,
     departed_at: GameTime,
 ) -> i32 {
-    let mut state = get_logged::<TeleportState>(snapshot, TELEPORT_KEYS).unwrap_or_default();
+    let mut state = get_logged::<TeleportSync>(snapshot, TELEPORT_KEYS).unwrap_or_default();
     let id = state.sent(destination, departed_at);
     put_logged(snapshot, TELEPORT_KEYS, &state);
     id
@@ -773,11 +754,7 @@ pub fn save_player(
     let Some(registry) = world.get_resource::<PersistedRegistry>() else {
         return Err(PersistedError::NoRegistry);
     };
-    let snapshot = registry.capture_file(world, player, cause);
-    let mut root = mcrs_minecraft_nbt::nbt_tag::NbtCompound::new();
-    for (key, tag) in snapshot? {
-        root.put(key, tag);
-    }
+    let root = registry.capture_file(world, player, cause)?.into_compound();
     for key in POSE_KEYS {
         if root.get(key).is_none() {
             return Err(PersistedError::Incomplete(key));
@@ -913,6 +890,9 @@ pub(crate) fn flush_player_saves(world: &mut World) {
 mod tests {
     use super::*;
     use bevy_ecs::schedule::IntoScheduleConfigs;
+    use mcrs_minecraft_engine_mob_attributes::spawn_attributes;
+    use mcrs_minecraft_entity_attribute::AttributeInstances;
+    use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
     use mcrs_minecraft_player_file_fixtures::{temp_world_dir, test_profile};
     use mcrs_minecraft_protocol::client_information::ChatMode;
 
@@ -981,7 +961,7 @@ mod tests {
                 PlayerOpLevel(2),
                 client_info("en_us"),
                 PlayerViewDistance::default(),
-                TeleportState::default(),
+                TeleportSync::default(),
             ))
             .id();
         write_player(app.world_mut(), player, CaptureCause::Autosave);
@@ -1105,7 +1085,7 @@ mod tests {
         write_player(saving.world_mut(), player, CaptureCause::Autosave);
 
         let mut loading = persistence_test_app(&dir);
-        let mut live = TeleportState::default();
+        let mut live = TeleportSync::default();
         let login_id = live.sent(Transform::default(), GameTime(5));
         let player = loading
             .world_mut()
@@ -1117,7 +1097,7 @@ mod tests {
         assert_eq!(world.get::<ClientInfo>(player), Some(&client_info("fr_fr")));
         assert_eq!(
             world
-                .get::<TeleportState>(player)
+                .get::<TeleportSync>(player)
                 .and_then(|state| state.pending().map(|pending| pending.id)),
             Some(login_id)
         );
@@ -1292,7 +1272,7 @@ mod tests {
                 PlayerGameMode::default(),
                 PlayerFlying(false),
                 PlayerOpLevel(0),
-                TeleportState::default(),
+                TeleportSync::default(),
                 test_profile(),
             ))
             .id()
@@ -1436,7 +1416,7 @@ mod tests {
     fn a_dimension_change_keeps_a_health_above_the_base_maximum_from_a_transient_modifier() {
         use mcrs_minecraft_attribute_key::ModifierOperation;
         use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
-        use mcrs_minecraft_engine_damage::spawn_health_now;
+        use mcrs_minecraft_engine_damage::spawn_health;
         use mcrs_minecraft_entity_attribute::{InstanceEdit, InstanceModifier, ModifierKind};
         use mcrs_minecraft_resource::ResourceLocationBuf;
 
@@ -1454,9 +1434,12 @@ mod tests {
                 )),
             )
             .unwrap();
-        let traveller = app.world_mut().spawn((test_profile(), attributes)).id();
+        let traveller = app.world_mut().spawn(test_profile()).id();
         let world = app.world_mut();
-        spawn_health_now(&mut world.entity_mut(traveller), InitialHealth::new(30.0));
+        spawn_attributes(world.commands().entity(traveller), attributes);
+        world.flush();
+        spawn_health(world.commands().entity(traveller), InitialHealth::new(30.0));
+        world.flush();
         let registry = app
             .world_mut()
             .remove_resource::<PersistedRegistry>()

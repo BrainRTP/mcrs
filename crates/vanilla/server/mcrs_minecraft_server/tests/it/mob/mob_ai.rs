@@ -4,19 +4,24 @@ use bevy_time::TimeUpdateStrategy;
 use mcrs_minecraft_command_engine::CommandPlugin;
 use mcrs_minecraft_engine_damage::InitialHealth;
 use mcrs_minecraft_engine_damage::spawn_health;
+use mcrs_minecraft_engine_dimension::AddDimensionPlugins;
 use mcrs_minecraft_engine_host::WorldClockHostPlugin;
 use mcrs_minecraft_engine_mob::Mob;
-use mcrs_minecraft_engine_mob_ai::{AiBody, MobAiState};
+use mcrs_minecraft_engine_mob_ai::{MobAiPlugin, MobAiState};
 use mcrs_minecraft_engine_registries::WorldClockPlugin;
 use mcrs_minecraft_entity::EntityTypeData;
+use mcrs_minecraft_entity_data_key::damage_type_tag_keys::PANIC_CAUSES;
+use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_environment::AdvanceTime;
+use mcrs_minecraft_mob_ai::{AiRules, GoalWorld, MobAi, PlayerRows, Turn};
+use mcrs_minecraft_mob_view::Intents;
 use mcrs_minecraft_protocol::Bounded;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol_serverbound::serverbound::ServerboundChatCommand;
 use mcrs_minecraft_server::VanillaEntityPhysicsPlugin;
 use mcrs_minecraft_vanilla_command::VanillaCommandsPlugin;
 use mcrs_minecraft_vanilla_command_set::VanillaCommands;
-use mcrs_minecraft_vanilla_mob_ai::{VanillaAi, VanillaMobAiPlugin};
+use mcrs_minecraft_vanilla_mob_ai::{PigGoals, VanillaAi, VanillaMobAiPlugin};
 
 use crate::command::commands::load_stone_column;
 use crate::host_app::{self, PlayServer};
@@ -26,6 +31,10 @@ const OPERATOR: Uuid = Uuid::from_u128(1);
 const PANIC: usize = 0;
 
 fn start() -> (PlayServer, Entity) {
+    start_with(|_| {})
+}
+
+fn start_with(first_ai: fn(&mut bevy_app::App)) -> (PlayServer, Entity) {
     let mut app = host_app::make_host_app();
     app.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
     app.add_plugins(WorldClockPlugin);
@@ -34,6 +43,7 @@ fn start() -> (PlayServer, Entity) {
     app.add_plugins(CommandPlugin::<VanillaCommands>::new());
     app.add_plugins(VanillaCommandsPlugin);
     app.add_plugins(VanillaEntityPhysicsPlugin);
+    first_ai(&mut app);
     app.add_plugins(VanillaMobAiPlugin);
     let mut server = PlayServer::start(app, &[(OPERATOR, 2)], 0);
     load_stone_column(&mut server);
@@ -53,7 +63,7 @@ fn run(server: &mut PlayServer, operator: Entity, line: &str) {
 fn pig_positions(server: &mut PlayServer) -> Vec<DVec3> {
     mob_entities(server)
         .iter()
-        .map(|mob| mob.state.body.position)
+        .map(|mob| mob.body.position)
         .collect()
 }
 
@@ -162,7 +172,7 @@ fn a_drown_hit_each_80_ticks_keeps_a_pig_strolling_without_a_panic() {
     let velocity = |server: &mut PlayServer| {
         mob_entities(server)
             .iter()
-            .map(|mob| mob.state.body.velocity)
+            .map(|mob| mob.body.velocity)
             .collect::<Vec<DVec3>>()
     };
     let resting = velocity(&mut server);
@@ -207,7 +217,7 @@ fn summoned_cows_sheep_and_chickens_get_their_ai_and_stroll() {
     let positions = |server: &mut PlayServer| {
         mob_entities(server)
             .iter()
-            .map(|mob| (mob.id, mob.mob.kind.entity_type, mob.state.body.position))
+            .map(|mob| (mob.id, mob.entity_type, mob.body.position))
             .collect::<Vec<_>>()
     };
     let rested = positions(&mut server);
@@ -224,15 +234,22 @@ fn summoned_cows_sheep_and_chickens_get_their_ai_and_stroll() {
     }
     let world = server.world();
     let mut with_ai = 0;
-    for (mob, ai) in world.query::<(&Mob, &MobAiState<VanillaAi>)>().iter(world) {
-        let kind = mob.kind;
+    for (&entity_type, ai) in world
+        .query_filtered::<(&EntityType, &MobAiState<VanillaAi>), With<Mob>>()
+        .iter(world)
+    {
+        let kind = EntityTypeData::of(entity_type);
         let expected = match &ai.0 {
             VanillaAi::Pig(_) => &EntityTypeData::PIG,
             VanillaAi::Cow(_) => &EntityTypeData::COW,
             VanillaAi::Sheep(_) => &EntityTypeData::SHEEP,
             VanillaAi::Chicken(_) => &EntityTypeData::CHICKEN,
         };
-        assert_eq!(kind, expected, "the AI of a mob is the AI of its type");
+        assert_eq!(
+            kind,
+            Some(expected),
+            "the AI of a mob is the AI of its type"
+        );
         with_ai += 1;
     }
     assert_eq!(with_ai, 9, "each animal has an AI");
@@ -255,10 +272,39 @@ fn summoned_cows_sheep_and_chickens_get_their_ai_and_stroll() {
     }
 }
 
+#[derive(Clone, Default)]
+struct IdleWatch {
+    goals: PigGoals,
+    idle_times: Vec<u32>,
+}
+
+impl MobAi for IdleWatch {
+    fn rules(&self) -> &'static AiRules {
+        self.goals.rules()
+    }
+
+    fn evaluate<W, P>(&mut self, turn: &Turn<'_, W, P>, intents: &mut Intents)
+    where
+        W: GoalWorld + ?Sized,
+        P: PlayerRows + ?Sized,
+    {
+        self.goals.evaluate(turn, intents);
+        self.idle_times.push(turn.view.idle_time);
+    }
+}
+
+fn idle_watch(kind: &'static EntityTypeData) -> Option<IdleWatch> {
+    (kind.entity_type == EntityType::Pig).then(IdleWatch::default)
+}
+
+fn add_idle_watch(app: &mut bevy_app::App) {
+    app.add_dimension_plugin(MobAiPlugin::new(idle_watch, PANIC_CAUSES));
+}
+
 #[test]
 fn pld_dth_006_a_player_without_health_resets_no_idle_time_of_a_pig() {
     for (health, resets) in [(20.0, true), (0.0, false)] {
-        let (mut server, operator) = start();
+        let (mut server, operator) = start_with(add_idle_watch);
         run(
             &mut server,
             operator,
@@ -270,12 +316,18 @@ fn pld_dth_006_a_player_without_health_resets_no_idle_time_of_a_pig() {
         world.flush();
         server.ticks(operator, 40);
         let world = server.world();
-        let idle: Vec<u32> = world
-            .query::<&AiBody>()
+        let watched: Vec<Vec<u32>> = world
+            .query::<&MobAiState<IdleWatch>>()
             .iter(world)
-            .map(|body| body.idle_time)
+            .map(|ai| ai.0.idle_times.clone())
             .collect();
-        assert_eq!(idle.len(), 1, "health {health}: the pig has an AI");
+        let [idle] = watched.as_slice() else {
+            panic!("health {health}: the pig has an AI: {watched:?}");
+        };
+        assert!(
+            !idle.is_empty(),
+            "health {health}: the AI of the pig evaluates"
+        );
         assert_eq!(
             idle.iter().all(|idle| *idle == 0),
             resets,

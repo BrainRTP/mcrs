@@ -4,6 +4,7 @@ use bevy_app::FixedUpdate;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::query::Has;
+use bevy_ecs::query::With;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::Query;
@@ -11,27 +12,29 @@ use bevy_ecs::system::ResMut;
 use glam::DVec3;
 use mcrs_minecraft_damage::DamageSource;
 use mcrs_minecraft_damage::Hit;
+use mcrs_minecraft_engine_bus::GameTime;
 use mcrs_minecraft_engine_damage::DamageSet;
 use mcrs_minecraft_engine_damage::Damaged;
 use mcrs_minecraft_engine_damage::Dying;
+use mcrs_minecraft_engine_damage::HitRecord;
 use mcrs_minecraft_engine_damage::PendingHits;
 use mcrs_minecraft_engine_dimension::GameRules;
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
+use mcrs_minecraft_engine_entity_motion::Body;
+use mcrs_minecraft_engine_entity_motion::Gait;
+use mcrs_minecraft_engine_entity_motion::LivingStart;
+use mcrs_minecraft_engine_entity_motion_state::BodyRequest;
+use mcrs_minecraft_engine_entity_motion_state::BodyWrite;
 use mcrs_minecraft_engine_physics_fixtures::FLOOR;
 use mcrs_minecraft_engine_physics_fixtures::TestScene;
 use mcrs_minecraft_entity_data_key::damage_type_keys;
 use mcrs_minecraft_entity_data_key::registry_keys::DAMAGE_TYPE;
 use mcrs_minecraft_entity_key::{EntityId, EntityUuid, WriterKey};
-use mcrs_minecraft_entity_tick::EntityState;
-use mcrs_minecraft_entity_tick::Rest;
+use mcrs_minecraft_entity_tick::RestState;
+use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_game_rule_key::game_rule_keys::GameRule;
-use mcrs_minecraft_motion_state::Body;
-use mcrs_minecraft_motion_state::Category;
-use mcrs_minecraft_motion_state::Living;
-use mcrs_minecraft_motion_state::MotionRow;
+use mcrs_minecraft_motion_state::BodyState;
 use mcrs_minecraft_physics_fixtures::TestBlocks;
 use mcrs_minecraft_physics_fixtures::TestRng;
-use mcrs_minecraft_pose::Dimensions;
 use mcrs_minecraft_registries::CurrentRegistries;
 use mcrs_minecraft_registry_fixtures::test_registries;
 use mcrs_voxel::BlockPos;
@@ -57,14 +60,14 @@ struct Strikes(Vec<Strike>);
 
 fn record_strikes(
     mut damaged: MessageReader<Damaged>,
-    states: Query<&MotionState>,
+    keys: Query<&EntityUuid, With<Body>>,
     mut strikes: ResMut<Strikes>,
 ) {
     strikes.0.clear();
     for hit in damaged.read() {
-        if let Ok(state) = states.get(hit.target) {
+        if let Ok(&uuid) = keys.get(hit.target) {
             strikes.0.push(Strike {
-                uuid: state.0.key,
+                uuid,
                 died: hit.report.died,
             });
         }
@@ -110,7 +113,7 @@ fn pen() -> TestScene {
     }
     let width = f64::from(2 * PEN);
     let count = (width * width * DENSITY) as u32;
-    let motion = MotionRow::living(Category::Walker, Dimensions::scalable(0.9, 0.9));
+    let motion = EntityType::Pig;
     let mut rng = TestRng(5);
     let edge = f64::from(PEN) - 0.45;
     for index in 0..count {
@@ -119,13 +122,19 @@ fn pen() -> TestScene {
             f64::from(FLOOR),
             rng.range(-edge, edge),
         );
-        let body = Body {
+        let body = BodyState {
             position,
-            ..Body::default()
+            ..BodyState::default()
         };
         let key = EntityUuid::from_u128(u128::from(index));
-        let state = EntityState::new(key, body, Some(Living::of(&motion)));
-        scene.spawn(EntityId(u64::from(index)), state, motion);
+        scene
+            .spawn(
+                EntityId(u64::from(index)),
+                key,
+                LivingStart::new(body),
+                motion,
+            )
+            .expect("a pig takes a living start");
     }
     scene
 }
@@ -133,15 +142,14 @@ fn pen() -> TestScene {
 #[test]
 fn a_dense_crowd_with_room_to_spread_comes_to_rest() {
     let mut scene = pen();
-    let spawned = scene.states().len();
+    let spawned = scene.bodies().len();
     for _ in 0..TICKS {
         scene.step();
     }
-    let states = scene.states();
-    let living = states.iter().filter(|(_, state)| state.living.is_some());
-    let rows = living.clone().count();
-    let resting = living
-        .filter(|(_, state)| matches!(state.rest, Rest::Resting(_)))
+    let living = living_bodies(&mut scene);
+    let rows = living.len();
+    let resting = (living.iter())
+        .filter(|(entity, _)| matches!(scene.rest(*entity), Some(RestState::Resting(_))))
         .count();
     assert_eq!(rows, spawned, "every walker stays in the pen");
     assert!(
@@ -161,23 +169,43 @@ static CRAMMING: LazyLock<u32> = LazyLock::new(|| {
 });
 
 fn add_pig(scene: &mut TestScene, index: u32, position: DVec3, health: f32) -> Entity {
-    let motion = MotionRow::living(Category::Walker, Dimensions::scalable(0.9, 0.9));
-    let living = Living::of(&motion);
-    let body = Body {
+    let motion = EntityType::Pig;
+    let body = BodyState {
         position,
-        ..Body::default()
+        ..BodyState::default()
     };
-    let state = EntityState::new(EntityUuid::from_u128(u128::from(index)), body, Some(living));
-    scene.spawn_with_health(EntityId(u64::from(index)), state, motion, health)
+    scene
+        .spawn_with_health(
+            EntityId(u64::from(index)),
+            EntityUuid::from_u128(u128::from(index)),
+            LivingStart::new(body),
+            motion,
+            health,
+        )
+        .expect("a pig takes a living start")
 }
 
 fn alive(scene: &mut TestScene) -> usize {
     let world = scene.app.world_mut();
-    let mut query = world.query::<(&MotionState, Has<Dying>)>();
-    query
-        .iter(world)
-        .filter(|(state, dying)| state.0.living.is_some() && !dying)
-        .count()
+    let mut query = world.query_filtered::<Has<Dying>, With<Gait>>();
+    query.iter(world).filter(|dying| !dying).count()
+}
+
+fn living_bodies(scene: &mut TestScene) -> Vec<(Entity, BodyState)> {
+    let world = scene.app.world_mut();
+    let mut query = world.query_filtered::<(Entity, &Body), With<Gait>>();
+    let mut bodies: Vec<(Entity, BodyState)> = (query.iter(world))
+        .map(|(entity, body)| (entity, *body.state()))
+        .collect();
+    bodies.sort_by_key(|(entity, _)| *entity);
+    bodies
+}
+
+fn request(scene: &mut TestScene, target: Entity, write: BodyWrite) {
+    scene
+        .app
+        .world_mut()
+        .write_message(BodyRequest::new(target, write));
 }
 
 #[test]
@@ -188,22 +216,16 @@ fn a_stack_at_one_point_spreads_once_one_body_moves() {
         .map(|index| add_pig(&mut scene, index, at, 10.0))
         .collect();
     let walker = *pigs.get(25).expect("the stack has 65 pigs");
-    scene
-        .app
-        .world_mut()
-        .get_mut::<MotionState>(walker)
-        .expect("the pig moves")
-        .0
-        .body
-        .velocity = DVec3::new(-0.05, 0.0, 0.05);
+    request(
+        &mut scene,
+        walker,
+        BodyWrite::Velocity(DVec3::new(-0.05, 0.0, 0.05)),
+    );
     for _ in 0..TICKS {
         scene.step();
     }
-    let positions: Vec<DVec3> = scene
-        .states()
-        .iter()
-        .filter(|(_, state)| state.living.is_some())
-        .map(|(_, state)| state.body.position)
+    let positions: Vec<DVec3> = (living_bodies(&mut scene).iter())
+        .map(|(_, body)| body.position)
         .collect();
     let width = 2.0 * f64::from(0.45_f32);
     let overlaps = positions
@@ -268,31 +290,39 @@ fn crw_002_a_crowd_of_30_loses_exactly_6() {
         assert!(strikes(&scene).is_empty());
     }
     assert_eq!(alive(&mut scene), 24);
-    let living = scene.states().len();
+    let living = scene.bodies().len();
     assert_eq!(living, 24, "the dead mobs left");
 }
 
-fn strike_the_first_pig_outside_the_crowd(
-    states: Query<&MotionState>,
-    mut pending: ResMut<PendingHits>,
-) {
+#[test]
+fn goal_pnc_001_a_crowd_hit_records_the_game_time_of_the_current_tick() {
+    let mut scene = crowd_in_hole(0, 0, 30, 20.0, SpawnOrder::Forward);
+    scene.app.insert_resource(GameTime(5_000_000_000));
+    scene.tick = 1;
+    scene.step();
+    let world = scene.app.world_mut();
+    let recorded: Vec<u64> = (world.query::<&HitRecord>().iter(world))
+        .filter_map(|record| record.state().last())
+        .map(|hit| hit.tick)
+        .collect();
+    assert!(!recorded.is_empty(), "the crowd of 30 takes hits");
+    assert!(
+        recorded.iter().all(|&tick| tick == 5_000_000_000),
+        "a hit in the tick of an entity gets the game time of the current tick, also above u32: \
+         {recorded:?}"
+    );
+}
+
+fn strike_the_first_pig_outside_the_crowd(mut pending: ResMut<PendingHits>) {
     let first = (pending.requests().iter())
-        .filter_map(|request| Some((states.get(request.target).ok()?.0.key, request)))
-        .min_by_key(|(key, _)| *key)
-        .map(|(_, request)| (request.target, request.position, request.tick));
-    let Some((victim, position, tick)) = first else {
+        .min_by_key(|request| request.target.key)
+        .map(|request| request.target);
+    let Some(victim) = first else {
         return;
     };
-    pending.retain(|request| request.target != victim);
+    pending.retain(|request| request.target.entity != victim.entity);
     let hit = Hit::new(100.0, DamageSource::of(*CRAMMING));
-    pending.push(
-        victim,
-        position,
-        WriterKey::Command { sequence: 0 },
-        tick,
-        hit,
-        None,
-    );
+    pending.push(victim, WriterKey::Command { sequence: 0 }, hit, None);
 }
 
 const VICTIM: EntityUuid = EntityUuid::from_u128(2);
@@ -305,12 +335,16 @@ fn crw_002_a_death_by_another_hit_relieves_the_crowd() {
             FixedUpdate,
             strike_the_first_pig_outside_the_crowd.in_set(DamageSet::Filter),
         );
-        let world = scene.app.world_mut();
-        let mut states = world.query::<&mut MotionState>();
-        for mut state in states.iter_mut(world) {
-            if state.0.key == VICTIM {
-                state.0.body.velocity.y = launch;
-            }
+        let victims: Vec<Entity> = (scene.bodies().into_iter())
+            .filter(|(_, key, _)| *key == VICTIM)
+            .map(|(entity, _, _)| entity)
+            .collect();
+        for victim in victims {
+            request(
+                &mut scene,
+                victim,
+                BodyWrite::Velocity(DVec3::new(0.0, launch, 0.0)),
+            );
         }
         scene.tick = 1;
         scene.step();
@@ -357,7 +391,9 @@ fn crw_002_the_crowd_hits_do_not_depend_on_the_spawn_order() {
         for _ in 0..30 {
             scene.step();
         }
-        let states: Vec<EntityState> = scene.states().into_iter().map(|(_, state)| state).collect();
+        let states: Vec<_> = (scene.bodies().into_iter())
+            .map(|(entity, key, body)| (key, body, scene.orientation(entity), scene.rest(entity)))
+            .collect();
         (alive(&mut scene), format!("{states:?}"))
     };
     let (left, expected) = run(SpawnOrder::Forward);

@@ -27,18 +27,25 @@ use mcrs_minecraft_collision_world::SectionMasks;
 use mcrs_minecraft_collision_world::WorldBorder;
 use mcrs_minecraft_entity_key::EntityUuid;
 use mcrs_minecraft_entity_key::KeyedStream;
-use mcrs_minecraft_entity_tick::EntityState;
 use mcrs_minecraft_entity_tick::Liveness;
+use mcrs_minecraft_entity_tick::LivingMoving;
+use mcrs_minecraft_entity_tick::MovePath;
 use mcrs_minecraft_entity_tick::Moving;
+use mcrs_minecraft_entity_tick::RestState;
 use mcrs_minecraft_entity_tick::Side;
 use mcrs_minecraft_entity_tick::tick_entity;
-use mcrs_minecraft_motion_state::Body;
-use mcrs_minecraft_motion_state::Living;
+use mcrs_minecraft_motion_state::BodyState;
+use mcrs_minecraft_motion_state::GaitState;
+use mcrs_minecraft_motion_state::MotionAttributes;
+use mcrs_minecraft_motion_state::MotionEffects;
 use mcrs_minecraft_motion_state::MotionRow;
-use mcrs_minecraft_motion_state::Orientation;
+use mcrs_minecraft_motion_state::MoveFlags;
+use mcrs_minecraft_motion_state::OrientationState;
+use mcrs_minecraft_motion_state::TravelState;
 use mcrs_minecraft_physics_fixtures::ListedBodies;
 use mcrs_minecraft_physics_fixtures::TestBlocks;
 use mcrs_minecraft_physics_fixtures::TestFixture;
+use mcrs_minecraft_physics_fixtures::item_row;
 use mcrs_minecraft_player_motion_state::PlayerState;
 use mcrs_minecraft_player_tick::Keys;
 use mcrs_minecraft_player_tick::PlayerInput;
@@ -184,59 +191,79 @@ fn bench_entities(c: &mut Criterion) {
     let mut actions = Vec::new();
     let key = EntityUuid::from_u128(0);
     let walker_row = MotionRow::zombie();
-    let mut walker = EntityState::new(
-        key,
-        Body {
-            position: DVec3::new(20.5, f64::from(floor + 1), 20.5),
-            velocity: DVec3::new(0.1, -0.0784, 0.05),
-            ..Body::default()
+    let walker = BodyState {
+        position: DVec3::new(20.5, f64::from(floor + 1), 20.5),
+        velocity: DVec3::new(0.1, -0.0784, 0.05),
+        flags: MoveFlags {
+            on_ground: true,
+            ..MoveFlags::default()
         },
-        Some(Living::default()),
-    );
-    walker.body.flags.on_ground = true;
+        ..BodyState::default()
+    };
+    let orientation = OrientationState::default();
     c.bench_function("tick_entity/walker_on_ground", |b| {
         b.iter(|| {
-            let mut state = walker;
-            state.body.velocity.x = 0.1;
+            let mut body = walker;
+            body.velocity.x = 0.1;
+            let mut path = MovePath::at(body.position);
+            let mut rest = RestState::Awake;
+            let mut gait = GaitState::default();
             actions.clear();
             tick_entity(
                 view,
                 SERVER,
-                Moving {
+                black_box(Moving {
+                    key,
                     kind: &walker_row,
-                    state: black_box(&mut state),
-                    steering: None,
-                    liveness: Liveness::Alive,
-                },
+                    body: &mut body,
+                    age: 0,
+                    phase: 0,
+                    last_path: &mut path,
+                    rest: &mut rest,
+                    no_gravity: false,
+                    living: Some(LivingMoving {
+                        steering: None,
+                        gait: &mut gait,
+                        orientation: &orientation,
+                        attributes: MotionAttributes::default(),
+                        effects: MotionEffects::default(),
+                        travel: TravelState::default(),
+                        walks_on_powder_snow: false,
+                        liveness: Liveness::Alive,
+                    }),
+                }),
                 true,
                 &mut actions,
                 &mut scratch,
             )
         });
     });
-    let item_row = MotionRow::item();
-    let item = EntityState::new(
-        key,
-        Body {
-            position: DVec3::new(32.5, 50.0, 32.5),
-            velocity: DVec3::new(0.01, 0.2, -0.01),
-            ..Body::default()
-        },
-        None,
-    );
+    let item_row = item_row();
+    let item = BodyState {
+        position: DVec3::new(32.5, 50.0, 32.5),
+        velocity: DVec3::new(0.01, 0.2, -0.01),
+        ..BodyState::default()
+    };
     c.bench_function("tick_entity/item_in_air", |b| {
         b.iter(|| {
-            let mut state = item;
+            let mut body = item;
+            let mut path = MovePath::at(body.position);
+            let mut rest = RestState::Awake;
             actions.clear();
             tick_entity(
                 view,
                 SERVER,
-                Moving {
+                black_box(Moving {
+                    key,
                     kind: &item_row,
-                    state: black_box(&mut state),
-                    steering: None,
-                    liveness: Liveness::Alive,
-                },
+                    body: &mut body,
+                    age: 0,
+                    phase: 0,
+                    last_path: &mut path,
+                    rest: &mut rest,
+                    no_gravity: false,
+                    living: None,
+                }),
                 false,
                 &mut actions,
                 &mut scratch,
@@ -266,7 +293,7 @@ fn bench_player(c: &mut Criterion) {
             forward: true,
             ..Keys::default()
         },
-        rotation: Orientation::facing(30.0, 0.0),
+        rotation: OrientationState::facing(30.0, 0.0),
         ..PlayerInput::default()
     };
     for _ in 0..3 {

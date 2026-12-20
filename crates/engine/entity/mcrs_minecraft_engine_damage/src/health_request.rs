@@ -1,13 +1,18 @@
 use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::entity::Entity;
-use bevy_ecs::message::{Message, Messages};
-use bevy_ecs::query::Has;
+use bevy_ecs::message::{Message, MessageCursor, Messages};
+use bevy_ecs::resource::Resource;
 use bevy_ecs::system::{Commands, Local, Query, Res, ResMut};
-use mcrs_minecraft_damage::{HURT_COOLDOWN, HealthState, HitRecordState, HurtTimersState};
+use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
+use mcrs_minecraft_damage::{
+    HURT_COOLDOWN, HealthState, HitRecordState, HurtTimersState, max_health,
+};
 use mcrs_minecraft_engine_entity::Player;
+use mcrs_minecraft_engine_mob_attributes::{AttributeChanged, Attributes};
+use mcrs_minecraft_entity_key::RequestRun;
 
-use crate::health::TimerWork;
 use crate::health::{Dying, Health, HitRecord, HurtTimers, follow_health};
+use crate::health::{TimerList, TimerWork};
 
 #[derive(Message, Clone, Copy, Debug, PartialEq)]
 pub struct HealthRequest {
@@ -79,28 +84,18 @@ type Targets<'w, 's> = Query<
         &'static mut HurtTimers,
         &'static mut HitRecord,
         Option<&'static Dying>,
-        Has<Player>,
+        Option<&'static Player>,
     ),
 >;
 
-pub(crate) fn has_health_requests(messages: Option<Res<Messages<HealthRequest>>>) -> bool {
-    messages.is_some_and(|messages| !messages.is_empty())
-}
-
 pub(crate) fn apply_health_requests(
     mut messages: ResMut<Messages<HealthRequest>>,
-    mut run: Local<Vec<HealthRequest>>,
+    mut run: Local<RequestRun<HealthRequest>>,
     mut targets: Targets,
-    mut work: Option<ResMut<TimerWork>>,
+    mut work: ResMut<TimerWork>,
     mut commands: Commands,
 ) {
-    run.clear();
-    run.extend(messages.drain());
-    run.sort_by_key(|request| request.target);
-    for group in run.chunk_by(|left, right| left.target == right.target) {
-        let Some(target) = group.first().map(|request| request.target) else {
-            continue;
-        };
+    for (target, group) in run.groups(messages.drain(), |request| request.target) {
         let Ok((mut health, mut timers, mut record, dying, player)) = targets.get_mut(target)
         else {
             continue;
@@ -131,12 +126,63 @@ pub(crate) fn apply_health_requests(
         record.set_if_neq(HitRecord::new(next_record));
         follow_health(
             commands.reborrow(),
-            work.as_deref_mut(),
+            &mut work,
             target,
-            player,
+            TimerList::of(player),
             &next_health,
             &next_timers,
             dying.filter(|_| !reset || next_health.has_health()),
         );
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct ClampCursor(MessageCursor<AttributeChanged>);
+
+type ClampTargets<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Health,
+        &'static HurtTimers,
+        &'static Attributes,
+        Option<&'static Dying>,
+        Option<&'static Player>,
+    ),
+>;
+
+pub(crate) fn clamp_health(
+    changed: Res<Messages<AttributeChanged>>,
+    mut cursor: ResMut<ClampCursor>,
+    mut targets: ClampTargets,
+    mut work: ResMut<TimerWork>,
+    mut commands: Commands,
+) {
+    for change in cursor.0.read(&changed) {
+        if change.attribute != Attribute::MaxHealth {
+            continue;
+        }
+        let Ok((mut health, timers, attributes, dying, player)) = targets.get_mut(change.target)
+        else {
+            continue;
+        };
+        let state = *health.state();
+        let max = max_health(attributes.instances());
+        if state.health > max {
+            let next = HealthState {
+                health: max,
+                ..state
+            };
+            health.set_if_neq(Health::new(next));
+            follow_health(
+                commands.reborrow(),
+                &mut work,
+                change.target,
+                TimerList::of(player),
+                &next,
+                timers.state(),
+                dying,
+            );
+        }
     }
 }

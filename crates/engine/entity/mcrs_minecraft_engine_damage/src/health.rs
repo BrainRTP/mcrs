@@ -8,6 +8,11 @@ use mcrs_minecraft_damage::{DyingState, HealthState, HitRecordState, HurtTimersS
 use mcrs_minecraft_engine_entity::Player;
 
 #[derive(Component, Debug, PartialEq)]
+#[require(
+    HurtTimers = HurtTimers::new(HurtTimersState::default()),
+    HitRecord = HitRecord::new(HitRecordState::default()),
+)]
+#[component(on_insert = follow_inserted_health)]
 pub struct Health {
     state: HealthState,
 }
@@ -99,9 +104,9 @@ impl HitRecord {
 
 pub(crate) fn follow_health(
     mut commands: Commands,
-    work: Option<&mut TimerWork>,
+    work: &mut TimerWork,
     target: Entity,
-    player: bool,
+    list: TimerList,
     health: &HealthState,
     timers: &HurtTimersState,
     dying: Option<&Dying>,
@@ -117,10 +122,32 @@ pub(crate) fn follow_health(
         }
         (true, None) | (false, Some(_)) => {}
     }
-    if let Some(work) = work
-        && needs_timer_work(health, timers)
-    {
-        work.add(target, player);
+    if needs_timer_work(health, timers) {
+        work.add(target, list);
+    }
+}
+
+fn follow_inserted_health(mut world: DeferredWorld, context: HookContext) {
+    let Ok(entity) = world.get_entity(context.entity) else {
+        return;
+    };
+    let Some(health) = entity.get::<Health>() else {
+        return;
+    };
+    match (health.has_health(), entity.contains::<Dying>()) {
+        (true, true) => {
+            world
+                .commands()
+                .entity(context.entity)
+                .try_remove::<Dying>();
+        }
+        (false, false) => {
+            world
+                .commands()
+                .entity(context.entity)
+                .try_insert(Dying::new(DyingState::default(), DyingCause::NoHealth));
+        }
+        (true, false) | (false, true) => {}
     }
 }
 
@@ -138,9 +165,24 @@ fn track_inserted_timers(mut world: DeferredWorld, context: HookContext) {
     if !needs_timer_work(health.state(), timers.state()) {
         return;
     }
-    let player = entity.contains::<Player>();
+    let list = TimerList::of(entity.get::<Player>());
     if let Some(mut work) = world.get_resource_mut::<TimerWork>() {
-        work.add(context.entity, player);
+        work.add(context.entity, list);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TimerList {
+    Players,
+    Others,
+}
+
+impl TimerList {
+    pub(crate) const fn of(player: Option<&Player>) -> Self {
+        match player {
+            Some(_) => Self::Players,
+            None => Self::Others,
+        }
     }
 }
 
@@ -158,11 +200,10 @@ pub(crate) struct WorkList {
 }
 
 impl TimerWork {
-    pub(crate) fn add(&mut self, entity: Entity, player: bool) {
-        if player {
-            self.players.entities.push(entity);
-        } else {
-            self.others.entities.push(entity);
+    pub(crate) fn add(&mut self, entity: Entity, list: TimerList) {
+        match list {
+            TimerList::Players => self.players.entities.push(entity),
+            TimerList::Others => self.others.entities.push(entity),
         }
     }
 

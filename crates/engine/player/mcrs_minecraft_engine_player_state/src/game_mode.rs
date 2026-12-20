@@ -5,7 +5,7 @@ use mcrs_minecraft_engine_damage::Health;
 use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_engine_session::Owner;
 use mcrs_minecraft_engine_shared::{AnnounceOpLevel, AnswerOpLevel, PlayerFlying, PlayerOpLevel};
-use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
+use mcrs_minecraft_game_mode::{Abilities, GameMode, PlayerGameMode};
 use mcrs_minecraft_protocol_clientbound::GameEventKind;
 use mcrs_minecraft_protocol_clientbound::clientbound::{
     ClientboundGameEvent, ClientboundPlayerAbilities,
@@ -70,28 +70,7 @@ fn handle_player_abilities(
     if let Ok((mode, mut flying, health)) = players.get_mut(event.entity)
         && health.is_none_or(Health::has_health)
     {
-        flying.set_if_neq(PlayerFlying(
-            pkt.flying && abilities(mode.0, PlayerFlying(true)).may_fly,
-        ));
-    }
-}
-
-const FLYING_SPEED: f32 = 0.05;
-const WALKING_SPEED: f32 = 0.1;
-
-pub fn abilities(mode: GameMode, flying: PlayerFlying) -> ClientboundPlayerAbilities {
-    let (invulnerable, flying, may_fly, instant_build) = match mode {
-        GameMode::Survival | GameMode::Adventure => (false, false, false, false),
-        GameMode::Creative => (true, flying.0, true, true),
-        GameMode::Spectator => (true, true, true, false),
-    };
-    ClientboundPlayerAbilities {
-        invulnerable,
-        flying,
-        may_fly,
-        instant_build,
-        flying_speed: FLYING_SPEED,
-        walking_speed: WALKING_SPEED,
+        flying.set_if_neq(PlayerFlying(pkt.flying && Abilities::new(mode.0).may_fly));
     }
 }
 
@@ -114,7 +93,7 @@ fn send_game_mode(
         {
             continue;
         }
-        let abilities = abilities(mode.0, *flying);
+        let abilities = ClientboundPlayerAbilities::new(mode.0, flying.0);
         flying.set_if_neq(PlayerFlying(abilities.flying));
         writer.write(to(
             session,
@@ -131,7 +110,7 @@ mod tests {
     use super::*;
     use alloc::vec;
     use mcrs_minecraft_engine_damage::InitialHealth;
-    use mcrs_minecraft_engine_damage::spawn_health_now;
+    use mcrs_minecraft_engine_damage::spawn_health;
     use mcrs_minecraft_engine_session::PlayerSession;
 
     #[test]
@@ -147,7 +126,8 @@ mod tests {
                     PlayerGameMode(GameMode::Survival),
                 ))
                 .id();
-            spawn_health_now(&mut world.entity_mut(player), InitialHealth::new(health));
+            spawn_health(world.commands().entity(player), InitialHealth::new(health));
+            world.flush();
 
             world.trigger(Received::<ServerboundChangeGameMode>::new(
                 player,
@@ -176,7 +156,8 @@ mod tests {
                     PlayerFlying(false),
                 ))
                 .id();
-            spawn_health_now(&mut world.entity_mut(player), InitialHealth::new(health));
+            spawn_health(world.commands().entity(player), InitialHealth::new(health));
+            world.flush();
 
             world.trigger(Received::<ServerboundPlayerAbilities>::new(
                 player,

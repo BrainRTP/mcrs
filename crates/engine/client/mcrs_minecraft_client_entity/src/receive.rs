@@ -3,20 +3,21 @@ use glam::DVec3;
 use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
 use mcrs_minecraft_client_player::apply_entity_data;
 use mcrs_minecraft_client_session::{InSession, JoinedGame, Player};
-use mcrs_minecraft_engine_entity_motion_state::MotionKind;
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
+use mcrs_minecraft_engine_entity_motion_state::{BodyRequest, BodyWrite};
+use mcrs_minecraft_engine_mob_attributes::{
+    AttributeChanged, AttributeEdit, Attributes, spawn_attributes,
+};
 use mcrs_minecraft_engine_packet_events::Received;
-use mcrs_minecraft_entity_attribute::{AttributeInstances, InstanceChange};
+use mcrs_minecraft_entity_attribute::AttributeInstances;
 use mcrs_minecraft_entity_key::{Cause, EntityUuid};
-use mcrs_minecraft_entity_tick::EntityState;
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_visual::{
-    Age, ClientEntity, Equipment, Living, Motion, Placement, PlayerPoseTicks, ServerTicking,
+    ClientEntity, Equipment, Living, Motion, OrbTurn, Placement, PlayerPoseTicks, ServerTicking,
     SyncedData,
 };
 use mcrs_minecraft_item_registries::registry_names::RegistryNames;
 use mcrs_minecraft_item_table::ItemTable;
-use mcrs_minecraft_motion_state::{Body, MotionRow};
+use mcrs_minecraft_motion_state::{Age, BodyState};
 use mcrs_minecraft_protocol_clientbound::clientbound::{
     ClientboundAddEntity, ClientboundDamageEvent, ClientboundEntityEvent, ClientboundHurtAnimation,
     ClientboundLogin, ClientboundRemoveEntities, ClientboundRespawn, ClientboundRotateHead,
@@ -31,9 +32,9 @@ use crate::add_entity_data::AddEntityData;
 use crate::fuse::{FUSE_INDEX, Fuse};
 use crate::item_entity_stack::{ITEM_STACK_INDEX, ItemEntityStack};
 use crate::network_entities::NetworkEntities;
-use crate::orb_interpolation::OrbInterpolation;
 use crate::receive_movement;
 use crate::tracked_velocity::TrackedVelocity;
+use mcrs_minecraft_engine_entity_motion::{Body, LifelessStart, OrbTarget, spawn_body};
 
 pub const WORLD_LIMIT: f64 = 3.0e7;
 pub const DEATH_EVENT: i8 = ClientboundEntityEvent::DIED;
@@ -89,29 +90,32 @@ fn on_add_entity(
     let mut spawned = commands.spawn((
         client,
         Motion::new(placement, packet.pos),
-        Age::default(),
+        Age::new(0),
         SyncedData::default(),
         InSession(event.entity),
     ));
     let velocity = packet.movement.0;
-    match simulated_motion(&client, position, velocity) {
-        Some(motion) => {
-            spawned.insert(motion);
-            match client.kind {
-                EntityType::ExperienceOrb => {
-                    spawned.insert(OrbInterpolation::default());
-                }
-                EntityType::Tnt => {
-                    spawned.insert(Fuse::default());
-                }
-                EntityType::Item => {
-                    spawned.insert(ItemEntityStack::default());
-                }
-                EntityType::FallingBlock => {
-                    spawned.insert(AddEntityData(packet.data.0));
-                }
-                _ => {}
+    let simulated = simulated_motion(&client, position, velocity)
+        .map(|start| spawn_body(spawned.reborrow(), client.kind, start));
+    match simulated {
+        Some(Ok(())) => match client.kind {
+            EntityType::ExperienceOrb => {
+                spawned.insert((OrbTarget::default(), OrbTurn::default()));
             }
+            EntityType::Tnt => {
+                spawned.insert(Fuse::default());
+            }
+            EntityType::Item => {
+                spawned.insert(ItemEntityStack::default());
+            }
+            EntityType::FallingBlock => {
+                spawned.insert(AddEntityData(packet.data.0));
+            }
+            _ => {}
+        },
+        Some(Err(error)) => {
+            tracing::warn!(%error, "the entity follows the server motion");
+            spawned.insert(TrackedVelocity::new(velocity));
         }
         None => {
             spawned.insert(TrackedVelocity::new(velocity));
@@ -127,7 +131,7 @@ fn on_add_entity(
                 Equipment::default(),
             ));
             if let Some(bases) = data.attribute_bases() {
-                spawned.insert(AttributeInstances::new(bases));
+                spawn_attributes(spawned.reborrow(), AttributeInstances::new(bases));
             }
         }
         Some(_) => {}
@@ -194,8 +198,9 @@ fn on_set_entity_data(
         &mut SyncedData,
         Option<&mut Fuse>,
         Option<&mut ItemEntityStack>,
-        Option<&mut MotionState>,
+        Has<Body>,
     )>,
+    mut bodies: MessageWriter<BodyRequest>,
 ) {
     let Some(packet) = event.packet() else {
         return;
@@ -203,7 +208,7 @@ fn on_set_entity_data(
     let Some(entity) = entities.get(packet.entity_id.0) else {
         return;
     };
-    let Ok((client, mut data, mut fuse, mut stack, mut motion)) = query.get_mut(entity) else {
+    let Ok((client, mut data, mut fuse, mut stack, simulated)) = query.get_mut(entity) else {
         return;
     };
     apply_entity_data(&mut data, client.type_data(), &packet.metadata.0);
@@ -213,7 +218,7 @@ fn on_set_entity_data(
             &entry.value,
             fuse.as_mut(),
             stack.as_mut(),
-            motion.as_mut(),
+            simulated,
         ) {
             (FUSE_INDEX, MetaDataValue::VarInt(ticks), Some(fuse), _, _) => {
                 fuse.set_if_neq(Fuse(ticks.0));
@@ -223,17 +228,8 @@ fn on_set_entity_data(
                     stack.0 = item.clone();
                 }
             }
-            (
-                entity_data_index::NO_GRAVITY,
-                MetaDataValue::Boolean(no_gravity),
-                _,
-                _,
-                Some(motion),
-            ) => {
-                motion
-                    .reborrow()
-                    .map_unchanged(|MotionState(state)| &mut state.no_gravity)
-                    .set_if_neq(*no_gravity);
+            (entity_data_index::NO_GRAVITY, MetaDataValue::Boolean(no_gravity), _, _, true) => {
+                bodies.write(BodyRequest::new(entity, BodyWrite::NoGravity(*no_gravity)));
             }
             _ => {}
         }
@@ -267,7 +263,8 @@ fn on_update_attributes(
     event: On<Received<ClientboundUpdateAttributes<'static>>>,
     entities: Res<NetworkEntities>,
     connections: Query<&JoinedGame>,
-    mut living: Query<(&mut AttributeInstances, Option<&mut SyncedData>)>,
+    living: Query<(), With<Attributes>>,
+    mut edits: MessageWriter<AttributeEdit>,
 ) {
     let Some(packet) = event.packet() else {
         return;
@@ -282,26 +279,35 @@ fn on_update_attributes(
     let Some(entity) = entities.get(network_id) else {
         return;
     };
-    let Ok((mut instances, data)) = living.get_mut(entity) else {
+    if !living.contains(entity) {
         return;
-    };
-    let mut change = InstanceChange::Unchanged;
-    for entry in &packet.attributes {
-        match instances.bypass_change_detection().receive(entry) {
-            Ok(InstanceChange::Changed) => change = InstanceChange::Changed,
-            Ok(InstanceChange::Unchanged) => {}
+    }
+    for edit in AttributeEdit::replacements(entity, &packet.attributes) {
+        match edit {
+            Ok(edit) => {
+                edits.write(edit);
+            }
             Err(error) => {
                 tracing::warn!(%error, "the server sent an attribute entry that the client skips");
             }
         }
     }
-    if change == InstanceChange::Changed {
-        instances.set_changed();
-    }
-    if let Some(data) = data
-        && let Some(scale) = instances.value(Attribute::Scale)
-    {
-        data.map_unchanged(|data| &mut data.scale).set_if_neq(scale);
+}
+
+pub(crate) fn sync_scale(
+    mut changes: MessageReader<AttributeChanged>,
+    mut entities: Query<(&Attributes, &mut SyncedData), Without<Player>>,
+) {
+    for change in changes.read() {
+        if change.attribute != Attribute::Scale {
+            continue;
+        }
+        let Ok((attributes, data)) = entities.get_mut(change.target) else {
+            continue;
+        };
+        if let Some(scale) = attributes.instances().value(Attribute::Scale) {
+            data.map_unchanged(|data| &mut data.scale).set_if_neq(scale);
+        }
     }
 }
 
@@ -404,25 +410,12 @@ fn simulated_motion(
     client: &ClientEntity,
     position: DVec3,
     velocity: DVec3,
-) -> Option<(MotionState, MotionKind)> {
-    let row = motion_row(client.kind)?;
-    let key = EntityUuid(client.uuid);
-    let body = Body {
-        position,
-        velocity,
-        ..Body::default()
-    };
-    let mut state = EntityState::new(key, body, None);
-    state.phase = key.phase_offset();
-    Some((MotionState(state), MotionKind(row)))
-}
-
-fn motion_row(kind: EntityType) -> Option<MotionRow> {
-    match kind {
-        EntityType::Item => Some(MotionRow::item()),
-        EntityType::FallingBlock => Some(MotionRow::falling_block()),
-        EntityType::Tnt => Some(MotionRow::primed_tnt()),
-        EntityType::ExperienceOrb => Some(MotionRow::experience_orb()),
-        _ => None,
-    }
+) -> Option<LifelessStart> {
+    client.is_simulated().then(|| {
+        LifelessStart::new(BodyState {
+            position,
+            velocity,
+            ..BodyState::default()
+        })
+    })
 }

@@ -8,9 +8,8 @@ use mcrs_minecraft_client_ticks::Recording;
 use mcrs_minecraft_collision_query::NoBodies;
 use mcrs_minecraft_collision_query::Tables;
 use mcrs_minecraft_collision_query::View;
-use mcrs_minecraft_motion_state::MotionAttributes;
 use mcrs_minecraft_motion_state::MotionEffects;
-use mcrs_minecraft_motion_state::Orientation;
+use mcrs_minecraft_motion_state::OrientationState;
 use mcrs_minecraft_move_predict::Change;
 use mcrs_minecraft_move_predict::ChangeStates;
 use mcrs_minecraft_move_predict::ClientTick;
@@ -27,7 +26,6 @@ use mcrs_minecraft_physics_fixtures::set_effect;
 use mcrs_minecraft_physics_fixtures::test_state;
 use mcrs_minecraft_player_motion_state::PlayerState;
 use mcrs_minecraft_player_motion_state::Relative;
-use mcrs_minecraft_player_motion_state::SprintSpeed;
 use mcrs_minecraft_player_motion_state::Teleport;
 use mcrs_minecraft_player_motion_state::apply_teleport;
 use mcrs_voxel::BlockPos;
@@ -179,10 +177,9 @@ struct Server {
     tables: Tables,
     world: TestWorld,
     prediction: Prediction,
-    attributes: MotionAttributes,
-    sprint_speed: SprintSpeed,
+    stats: PlayerState,
     effects: MotionEffects,
-    rotation: Orientation,
+    rotation: OrientationState,
     tick: ClientTick,
     applied: u64,
 }
@@ -201,10 +198,9 @@ fn replay(recording: &Recording) -> Result<Tally, String> {
         blocks,
         world,
         prediction: Prediction::new(PlayerState::new(DVec3::ZERO), Limits::default()),
-        attributes: MotionAttributes::default(),
-        sprint_speed: SprintSpeed::default(),
+        stats: PlayerState::default(),
         effects: MotionEffects::default(),
-        rotation: Orientation::default(),
+        rotation: OrientationState::default(),
         tick: ClientTick::default(),
         applied: 0,
     };
@@ -284,15 +280,16 @@ impl Server {
             },
             Event::Attribute(attribute) => {
                 set_attribute(
-                    &mut self.attributes,
-                    &mut self.sprint_speed,
+                    &mut self.stats,
                     &attribute.name,
                     attribute.base,
                     attribute.parsed_modifiers(),
                 );
                 Change::Attributes {
-                    attributes: self.attributes,
-                    sprint_speed: self.sprint_speed,
+                    attributes: self.stats.attributes,
+                    walking_speed: self.stats.walking_speed,
+                    sneaking_speed: self.stats.sneaking_speed,
+                    sprint_speed: self.stats.sprint_speed,
                 }
             }
             Event::Effect(effect) => {
@@ -322,7 +319,7 @@ impl Server {
             Event::Teleport(teleport) => {
                 let mut destination = *self.prediction.accepted();
                 apply_teleport(
-                    &mut destination,
+                    &mut destination.body,
                     &mut self.rotation,
                     &teleport_of(teleport)?,
                 );
@@ -373,7 +370,7 @@ impl Server {
             Event::ReleaseUseItem => tick.item_use = Some(false),
             Event::Move(step) => {
                 if let Some(look) = step.rotation {
-                    self.rotation = Orientation::facing(look.yaw, look.pitch);
+                    self.rotation = OrientationState::facing(look.yaw, look.pitch);
                 }
                 tick.reported = Move {
                     position: step.position.map(DVec3::from_array),

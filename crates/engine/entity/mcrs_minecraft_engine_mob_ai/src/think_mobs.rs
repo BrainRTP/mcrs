@@ -3,9 +3,9 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::Has;
 use bevy_ecs::prelude::With;
 use bevy_ecs::prelude::Without;
+use bevy_ecs::system::Local;
 use bevy_ecs::system::Query;
 use bevy_ecs::system::Res;
-use bevy_ecs::system::ResMut;
 use bevy_ecs::system::Single;
 use bevy_ecs::world::Mut;
 use mcrs_minecraft_engine_bus::GameTime;
@@ -13,26 +13,29 @@ use mcrs_minecraft_engine_damage::Dying;
 use mcrs_minecraft_engine_damage::HitRecord;
 use mcrs_minecraft_engine_dimension::Dimension;
 use mcrs_minecraft_engine_entity_motion::takes_step;
-use mcrs_minecraft_engine_entity_motion_state::MobIntent;
+use mcrs_minecraft_engine_entity_motion::{Body, Orientation};
 use mcrs_minecraft_engine_entity_motion_state::MotionHold;
 use mcrs_minecraft_engine_entity_motion_state::MotionId;
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
 use mcrs_minecraft_engine_mob::Mob;
 use mcrs_minecraft_engine_mob::PhysicsTables;
+use mcrs_minecraft_engine_mob_attributes::Attributes;
 use mcrs_minecraft_engine_section::DimensionView;
 use mcrs_minecraft_engine_section::WorldView;
+use mcrs_minecraft_entity::EntityTypeData;
+use mcrs_minecraft_entity_key::EntityUuid;
+use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_mob_ai::MobAi;
 use mcrs_minecraft_mob_ai::Turn;
 use mcrs_minecraft_mob_ai::is_full_evaluation;
 use mcrs_minecraft_mob_view::Intents;
+use mcrs_minecraft_motion_state::Age;
 use mcrs_minecraft_motion_state::Steering;
 use mcrs_minecraft_random::WorldSeed;
 
-use crate::AiBody;
-use crate::AiDriver;
 use crate::BlockGoalWorld;
 use crate::MobAiState;
-use crate::ai_body::AiStep;
+use crate::ai_memory::AiMemory;
+use crate::ai_memory::AiStep;
 use crate::ai_panic_causes::AiPanicCauses;
 use crate::ai_players::AiPlayers;
 use crate::ai_players::Players;
@@ -43,26 +46,31 @@ type Thinkers<'w, 's, A> = Query<
     'w,
     's,
     (
-        &'static MotionId,
-        &'static MotionState,
+        (&'static MotionId, &'static EntityType),
+        (
+            &'static EntityUuid,
+            &'static Body,
+            Option<&'static Orientation>,
+            &'static Age,
+        ),
+        &'static Attributes,
         Has<Dying>,
         Option<&'static HitRecord>,
         Has<MotionHold>,
-        &'static mut AiBody,
-        &'static mut MobIntent,
+        &'static mut AiMemory,
         &'static mut Steering,
         &'static mut MobAiState<A>,
     ),
 >;
 
 type Thinker<'a, A> = (
-    &'a MotionId,
-    &'a MotionState,
+    (&'a MotionId, &'a EntityType),
+    (&'a EntityUuid, &'a Body, Option<&'a Orientation>, &'a Age),
+    &'a Attributes,
     bool,
     Option<&'a HitRecord>,
     bool,
-    Mut<'a, AiBody>,
-    Mut<'a, MobIntent>,
+    Mut<'a, AiMemory>,
     Mut<'a, Steering>,
     Mut<'a, MobAiState<A>>,
 );
@@ -79,14 +87,14 @@ struct ThinkPass<'a, A: 'static> {
 pub(crate) fn decay_steering(
     dimension: Single<Entity, With<Dimension>>,
     world: WorldView,
-    mut mobs: Query<(&MotionState, Has<MotionHold>, &mut Steering), (With<Mob>, Without<Dying>)>,
+    mut mobs: Query<(&Body, Has<MotionHold>, &mut Steering), (With<Mob>, Without<Dying>)>,
 ) {
     let Some(blocks) = world.get(*dimension) else {
         return;
     };
     let sections = SightBlocks(&blocks);
-    mobs.par_iter_mut().for_each(|(state, held, mut steering)| {
-        if takes_step(&sections, state.0.body.position, held) {
+    mobs.par_iter_mut().for_each(|(body, held, mut steering)| {
+        if takes_step(&sections, body.state().position, held) {
             let mut next = *steering;
             next.decay();
             steering.set_if_neq(next);
@@ -98,11 +106,12 @@ pub(crate) fn think_mobs<A>(
     dimension: Single<Entity, With<Dimension>>,
     world: WorldView,
     time: Res<GameTime>,
+    seed: Res<WorldSeed>,
     tables: Res<PhysicsTables>,
     players: Players,
     panic_causes: Res<AiPanicCauses<A>>,
     mut thinkers: Thinkers<A>,
-    mut ai: ResMut<AiDriver<A>>,
+    mut last_pass: Local<Option<u64>>,
 ) where
     A: MobAi + Send + Sync + 'static,
 {
@@ -116,16 +125,17 @@ pub(crate) fn think_mobs<A>(
         );
         return;
     };
-    let Some(tick) = ai.begin_tick(now) else {
+    if last_pass.is_some_and(|last| last >= now) {
         tracing::error!(
             game_time = now,
             "the mob AI skips a pass: the game time did not advance since its last pass"
         );
         return;
-    };
+    }
+    *last_pass = Some(now);
     let pass = ThinkPass {
-        tick,
-        seed: ai.seed(),
+        tick: now,
+        seed: *seed,
         players: AiPlayers(&players),
         world: BlockGoalWorld::new(&blocks, tables.collision()),
         sections: SightBlocks(&blocks),
@@ -141,30 +151,47 @@ where
     A: MobAi + Send + Sync + 'static,
 {
     fn think(&self, thinker: Thinker<'_, A>) {
-        let (id, state, dying, hits, held, body, mut intent, mut steering, mob_ai) = thinker;
+        let (
+            (id, &entity_type),
+            (key, moved, orientation, age),
+            attributes,
+            dying,
+            hits,
+            held,
+            body,
+            mut steering,
+            mob_ai,
+        ) = thinker;
+        let Some(kind) = EntityTypeData::of(entity_type) else {
+            return;
+        };
         let sensed = Sensed {
-            state: &state.0,
+            id: id.0,
+            key: *key,
+            kind,
+            body: moved.state(),
+            orientation: orientation.map(Orientation::state),
+            attributes: attributes.instances(),
             dying,
             hits: hits.map(HitRecord::state),
         };
-        let step = if takes_step(&self.sections, state.0.body.position, held) {
+        let step = if takes_step(&self.sections, moved.state().position, held) {
             AiStep::Run {
-                tick_count: u64::from(state.0.age).saturating_add(1),
+                tick_count: u64::from(age.get()).saturating_add(1),
             }
         } else {
             AiStep::Skip
         };
-        let body = body.into_inner();
-        let observed = body.observe(
+        let memory = body.into_inner();
+        let observed = memory.observe(
             self.panic_causes,
             &self.players,
-            self.tick,
-            id.0,
+            mob_ai.0.rules(),
             step,
             sensed,
         );
         if let AiStep::Run { tick_count } = observed.step
-            && is_full_evaluation(tick_count, state.0.phase)
+            && is_full_evaluation(tick_count, key.phase_offset())
         {
             let turn = Turn {
                 tick: self.tick,
@@ -176,13 +203,11 @@ where
             };
             let mut intents = Intents::default();
             mob_ai.into_inner().0.evaluate(&turn, &mut intents);
-            body.apply(&intents, sensed.state);
+            memory.apply(&intents, sensed.body);
         }
         if matches!(observed.step, AiStep::Run { .. }) {
             let mut next = *steering;
-            if let Some(steered) = body.steer(&self.world, self.tick, sensed, &mut next) {
-                intent.set_if_neq(steered);
-            }
+            memory.steer(&self.world, self.tick, sensed, &mut next);
             steering.set_if_neq(next);
         }
     }

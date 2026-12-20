@@ -1,71 +1,18 @@
 use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
 use mcrs_minecraft_attribute_key::{
-    AttributeBases, AttributeId, AttributeMask, AttributeModifier, ModifierOperation,
-    UnknownAttribute,
+    AttributeBases, AttributeId, AttributeModifier, ModifierOperation, UnknownAttribute,
 };
 use mcrs_minecraft_entity_attribute::{
     AttributeInstances, AttributeSnapshot, InstanceChange, InstanceEdit, InstanceModifier,
-    ModifierKind,
+    ModifierKind, ReceivedInstance,
 };
 use mcrs_minecraft_resource::{ResourceLocation, ResourceLocationBuf, rl};
 
-struct Case {
-    name: &'static str,
-    edits: Vec<(Attribute, InstanceEdit)>,
-    dirty: &'static [Attribute],
-}
-
-#[test]
-fn an_attribute_is_dirty_after_a_change_until_the_take() {
-    use Attribute::*;
-    let absent = || InstanceEdit::Remove(ResourceLocationBuf::read("test:absent").unwrap());
-    let cases = [
-        Case {
-            name: "change",
-            edits: vec![(MaxHealth, InstanceEdit::SetBase(30.0))],
-            dirty: &[MaxHealth],
-        },
-        Case {
-            name: "unchanged_base_and_absent_modifier",
-            edits: vec![(MaxHealth, InstanceEdit::SetBase(20.0)), (Armor, absent())],
-            dirty: &[],
-        },
-        Case {
-            name: "outside_the_set",
-            edits: vec![(FollowRange, InstanceEdit::SetBase(16.0))],
-            dirty: &[],
-        },
-        Case {
-            name: "two_attributes",
-            edits: vec![
-                (Scale, InstanceEdit::SetBase(2.0)),
-                (Armor, InstanceEdit::SetBase(3.0)),
-            ],
-            dirty: &[Armor, Scale],
-        },
-        Case {
-            name: "change_then_restore",
-            edits: vec![
-                (MaxHealth, InstanceEdit::SetBase(30.0)),
-                (MaxHealth, InstanceEdit::SetBase(20.0)),
-            ],
-            dirty: &[MaxHealth],
-        },
-    ];
-    for case in cases {
-        let name = case.name;
-        let mut instances = AttributeInstances::new(AttributeBases::new(&[], &[]));
-        for (attribute, edit) in &case.edits {
-            let _ = instances.apply(*attribute, edit);
-        }
-        let dirty: Vec<Attribute> = instances.take_dirty().iter().collect();
-        assert_eq!(dirty, case.dirty, "{name}");
-        assert_eq!(
-            instances.take_dirty(),
-            AttributeMask::EMPTY,
-            "{name} after the take"
-        );
-    }
+fn receive(
+    instances: &mut AttributeInstances,
+    snapshot: &AttributeSnapshot<'_>,
+) -> Result<InstanceChange, UnknownAttribute> {
+    Ok(instances.replace(&ReceivedInstance::of(snapshot)?))
 }
 
 const BASES: AttributeBases = AttributeBases::new(&[], &[]);
@@ -212,23 +159,20 @@ fn an_entry_replaces_the_base_and_the_modifiers_in_its_order() {
         for (attribute, edit) in &case.before {
             let _ = instances.apply(*attribute, edit);
         }
-        let _ = instances.take_dirty();
         let attribute = case.entry.attribute.resolve().unwrap();
-        assert_eq!(instances.receive(&case.entry), Ok(case.change), "{name}");
+        assert_eq!(
+            receive(&mut instances, &case.entry),
+            Ok(case.change),
+            "{name}"
+        );
         assert_eq!(instances.value(attribute), case.value, "{name}");
         assert_eq!(
             modifier_ids(&instances, attribute),
             case.modifiers,
             "{name}"
         );
-        let dirty: Vec<Attribute> = instances.take_dirty().iter().collect();
-        let expected: &[Attribute] = match case.change {
-            InstanceChange::Changed => &[attribute],
-            InstanceChange::Unchanged => &[],
-        };
-        assert_eq!(dirty, expected, "{name}");
         assert_eq!(
-            instances.receive(&case.entry),
+            receive(&mut instances, &case.entry),
             Ok(InstanceChange::Unchanged),
             "{name} again"
         );
@@ -244,9 +188,8 @@ fn an_unknown_attribute_id_is_an_error_and_changes_nothing() {
         base: 5.0,
         modifiers: vec![modifier(rl!("test:a"), 1.0, ModifierOperation::AddValue)],
     };
-    assert_eq!(instances.receive(&unknown), Err(UnknownAttribute(id)));
+    assert_eq!(receive(&mut instances, &unknown), Err(UnknownAttribute(id)));
     assert_eq!(instances, AttributeInstances::new(BASES));
-    assert_eq!(instances.take_dirty(), AttributeMask::EMPTY);
 }
 
 #[test]
@@ -282,26 +225,39 @@ fn the_snapshot_of_each_instance_rebuilds_an_equal_value() {
     let mut rebuilt = AttributeInstances::new(BASES);
     for attribute in BASES.attributes() {
         let snapshot = instances.snapshot(attribute).unwrap();
-        let _ = rebuilt.receive(&snapshot).unwrap();
+        let _ = receive(&mut rebuilt, &snapshot).unwrap();
     }
     assert_eq!(rebuilt, instances);
     assert_eq!(instances.snapshot(Attribute::BlockInteractionRange), None);
 }
 
 #[test]
-fn clearing_the_modifiers_keeps_the_bases_and_marks_what_lost_one() {
+fn clearing_the_modifiers_keeps_the_bases_and_changes_what_lost_one() {
     let mut instances = AttributeInstances::new(BASES);
-    let _ = instances.receive(&entry(Attribute::MaxHealth, 30.0, Vec::new()));
-    let _ = instances.receive(&entry(
-        Attribute::Armor,
-        2.0,
-        vec![modifier(rl!("test:a"), 1.0, ModifierOperation::AddValue)],
-    ));
-    let _ = instances.take_dirty();
-    assert_eq!(instances.clear_modifiers(), InstanceChange::Changed);
+    let _ = receive(
+        &mut instances,
+        &entry(Attribute::MaxHealth, 30.0, Vec::new()),
+    );
+    let _ = receive(
+        &mut instances,
+        &entry(
+            Attribute::Armor,
+            2.0,
+            vec![modifier(rl!("test:a"), 1.0, ModifierOperation::AddValue)],
+        ),
+    );
+    assert_eq!(
+        instances.clear_modifiers(Attribute::MaxHealth),
+        Ok(InstanceChange::Unchanged)
+    );
+    assert_eq!(
+        instances.clear_modifiers(Attribute::Armor),
+        Ok(InstanceChange::Changed)
+    );
     assert_eq!(instances.value(Attribute::MaxHealth), Some(30.0));
     assert_eq!(instances.value(Attribute::Armor), Some(2.0));
-    let dirty: Vec<Attribute> = instances.take_dirty().iter().collect();
-    assert_eq!(dirty, [Attribute::Armor]);
-    assert_eq!(instances.clear_modifiers(), InstanceChange::Unchanged);
+    assert_eq!(
+        instances.clear_modifiers(Attribute::Armor),
+        Ok(InstanceChange::Unchanged)
+    );
 }

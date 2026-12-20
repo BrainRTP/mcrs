@@ -105,8 +105,33 @@ The reasons:
   functions are public, and its mutators are `pub(crate)`.
 - The component holds one value of a rules crate. That value has the suffix `State`, for example
   `BodyState` or `HealthState`. In these crates the suffix has no other meaning.
-- The type has no `Clone`, `Default`, `Reflect` or `Deserialize`. A spawner calls a spawn function
-  of the owner crate, which uses `insert_if_new`: `spawn_body`, `spawn_health`, `spawn_attributes`.
+- The type has no `Clone`, `Default`, `Reflect` or `Deserialize`. Its constructors are private
+  to the owner crate.
+- The owner declares the existence of its components. It uses required components, component
+  hooks, observers and `register_required_components`. A spawner inserts no owned component of
+  another crate by hand. `spawn_health` and `spawn_attributes` still replace the components
+  (open question 10).
+- `Health` requires `HurtTimers` and `HitRecord`. An insert hook of `Health` inserts or removes
+  `Dying` to agree with the health. An observer of the damage plugin gives the start health to an
+  entity when its `Attributes` arrive, with `insert_if_new`.
+- The owner defines the persisted form of its components, with a private constructor. The save
+  plugin registers that form. `mcrs_minecraft_engine_mob_attributes` defines the saved form and the
+  carried form of `Attributes`. The restore of a save is a write kind of the owner (section "The
+  write queue"). The health of a player has no form of its owner yet (open question 11).
+- The plugin of an owner initializes each resource that its systems read. A plugin adds each plugin
+  whose components its systems read, when that plugin is not in the app. `EntityPhysicsPlugin`,
+  `DamagePlugin` and `PlayerDeathPlugin` add `MobAttributesPlugin`. `HealthRequestPlugin` adds
+  `HurtTimerCountPlugin`.
+- A host adds only the plugin that it needs, and not the plugins that this plugin adds. Bevy panics
+  when a host adds `MobAttributesPlugin` after a plugin that added it.
+- A system whose population always has `Attributes` reads it as a required term of its query. It
+  uses no default for an entity without `Attributes`. Open question 13 lists the readers that are
+  not checked.
+- The start of a body has two types. `LivingStart` holds the orientation and the gait, and
+  `LifelessStart` does not. `spawn_body` and `spawn_server_body` compare the start with the motion
+  row of the entity type. On a mismatch they insert nothing and return a `BodyStartError`.
+- A spawner calls `StartKind::check` before it changes the world. On a mismatch it changes
+  nothing. The `BodyStartError` of `spawn_server_body` is the last guard.
 - No bundle with an owned component leaves the owner crate. No macro and no generic wrapper makes
   these types.
 - No public function and no public system parameter of an owner crate holds mutable access to an
@@ -131,14 +156,14 @@ temporal fact. A command is truth with one source.
 | Component or resource | Crate | Owner: the systems that write it | Kind |
 |---|---|---|---|
 | `Body` | `mcrs_minecraft_engine_entity_motion` | the pass; the local step for the local player; `apply_body_requests` | truth |
-| `Orientation` | same | the pass and the local step, from the wanted rotation; `apply_body_requests` | truth |
+| `Orientation` | same | the pass and the local step, from the wanted rotation; `apply_body_requests`. Only a living body has it | truth |
 | `NoGravity`, `Travel` | same | the pass (the flying move control); `apply_body_requests` | truth |
-| `Gait` | same | the pass, with the body turn | truth |
+| `Gait` | same | the pass, with the body turn. Only a living body has it | truth |
 | `PlayerGait` | same | the local step; `apply_local_requests` | truth, client only |
 | `Rest` | same | the pass; `apply_body_requests` sets it to awake | materialized derived |
 | `Age` | `mcrs_minecraft_motion_state` | the pass on the server; `tick_entities` of the visual tick on the client | truth |
 | `StepOutcome` | `mcrs_minecraft_engine_entity_motion_state` | `spawn_body`; the pass | temporal fact of one step |
-| `Movers` (resource) | same | cleared at the start of a tick; each writer of a body appends; one system sorts it before `Project` | materialized work queue |
+| `Movers` (resource) | same | cleared at the start of a tick; each writer of a body appends, so an entity can occur twice; the reader sorts and removes the duplicates once | materialized work queue |
 | `BodyGrid` (resource) | `mcrs_minecraft_body_grid` | the rebuild | materialized derived |
 | `Health`, `HurtTimers`, `Dying` | `mcrs_minecraft_engine_damage` | the apply of the hits; `apply_health_requests`; `count_timers`; `count_player_timers`; `clamp_health` | truth |
 | `HitRecord` | same | the apply of the hits | truth |
@@ -151,16 +176,21 @@ temporal fact. A command is truth with one source.
 | `Steering` | `mcrs_minecraft_motion_state` | `decay_steering`, then the AI in `think_mobs<A>` | command |
 | `LocalInput` | `mcrs_minecraft_player_motion_state` | the tick system of the input plugin of the client, or of a bot | command |
 | `MoveRules` | same | one system of the host | command |
-| `OrbTarget` | `mcrs_minecraft_client_entity` | the receive system | command |
+| `OrbTarget` | `mcrs_minecraft_engine_entity_motion` | the receive systems of the client | command |
 | `MotionHold` | `mcrs_minecraft_engine_entity_motion_state` | the replication plugin: one insert and one remove for each body | command |
 | `AiMemory` | `mcrs_minecraft_engine_mob_ai`, private | `think_mobs` | truth of the AI |
 | `PreviousPosition` | `mcrs_minecraft_client_local_player` | the capture system, after the apply systems | materialized, until one position |
+
+The spawn functions of the motion crate take the entity type. The caller gives a start of the kind
+of the motion row of the type. On a mismatch, the functions insert nothing. A reader of a
+rotation takes `Option<&Orientation>`, and `None` tells a body that is not living.
 
 These values are derived at each read, and no component holds them:
 
 - `MotionAttributes` and `MotionEffects`, which the kernel takes. The pass builds them for each
   step from `Attributes` and the active effects.
-- The motion row of a body: one function of the motion crate from the entity type.
+- The motion row of a body: `motion_row` of `mcrs_minecraft_engine_entity_motion`, from the entity
+  type.
 - `HitGate` and `Defence`, which the builder `Defences` makes at each hit.
 - The max health: one function `max_health` over the attribute instances.
 - The step test `ticked` over `Ref<Age>`.
@@ -212,6 +242,7 @@ A request to an entity goes to the owner of the component. Each kind of request 
 | `BodyRequest` | a knockback, an impulse, a teleport, a value that a packet sets | the motion plugin |
 | player request | a placement, a sprint stop | the player motion plugin |
 | health request | a reset (respawn) or a set (client packets) | the damage plugin |
+| restore | the values of a save, through the persisted codec of the owner | the owner, at the load |
 | `AttributeEdit` | put or remove a modifier, set a base, replace an instance, clear the modifiers, reset to the bases | the attribute plugin |
 | local request | a reset of the gait, the flight state, a sprint stop, a received pose | the motion plugin of the client |
 
@@ -219,6 +250,8 @@ A request to an entity goes to the owner of the component. Each kind of request 
 
 - A source never builds a hit entry and never calls the kernel `hurt`. The hit list has one push
   function, which takes the target, its key, its position and the value, and gives the sequence.
+- A hit holds no tick. The apply stamps the tick of the hit record at its call point, from
+  `GameTime` and the tick state. The push function has no time parameter.
 - The caller gives the position of the target. The apply copies it into `Died::position`
   (DMG-DTH-002). No system moves a target between the push and the apply.
 - The packet phase applies the hits in the order of the packets, with no sort.
@@ -237,7 +270,7 @@ A request to an entity goes to the owner of the component. Each kind of request 
   function of the owner drains it, through `ResMut<Messages<T>>` into a buffer of the owner.
 - A `MessageReader` of a request type outside the owner is a defect: the drain removes the
   message for each other reader.
-- A request for an entity with no body waits for the same call point of the next tick. Then it
+- A request for an entity with no body waits until the last call point of the next tick. Then it
   applies or it is dropped. A request for a gone entity is dropped.
 - A kind is absolute or relative. An absolute kind sets a value. A relative kind reads the stored
   value at its apply: a knockback, an impulse, a teleport with relative flags, a scale.
@@ -247,20 +280,23 @@ A request to an entity goes to the owner of the component. Each kind of request 
 - The apply sets `Rest` of each target to awake and appends the target to `Movers`. So a request
   needs no step, and the replication sends its result in the same tick.
 
-**Order.** Each run sorts its buffer with a stable sort by `(target, order)`. The order tag is
-`RequestOrder` of `mcrs_minecraft_entity_key`, beside `WriterKey`.
+**Order.** The order is a property of the source, not a tag on a request. A request holds no order
+tag.
 
-- `Keyed` requests sort by writer key (PHY-CMP-015). They come before each `Arrival` request of
-  the same target.
-- `Arrival` is for a source that one serial system writes in the order of the game. Examples are
-  the knockbacks of the packet hits and the receive systems of the client.
+- Each run groups its buffer by target. The requests of one target apply in their order of
+  arrival. `RequestRun` of `mcrs_minecraft_entity_key` sorts by target and arrival index.
+- A source of a request is a serial system or an observer. Its place in the schedule gives the
+  order of its requests. The schedule ambiguity test keeps two writers of one request type
+  ordered.
+- A source in the pass never sends a request. It pushes to the hit list or to a pass queue. The
+  collect of that queue sorts by the key of PHY-CMP-015.
+- The knockback of a hit is a field of the hit entry, so it follows the order of the hits.
 - The order of two targets changes no result, because a request reads and changes only its target.
-- A health request holds no tag. The stable sort by target keeps the order of arrival.
 
 **Filters.** Each call point is a public system set of the owner crate.
 
-- A host puts a filter system before that set. It takes `ResMut<Messages<T>>`, and cancels or
-  replaces a request through `retain_requests` of the owner crate.
+- A host puts a filter system before that set. It takes `ResMut<Messages<T>>`, drains it, and
+  writes back each request that it keeps or replaces.
 - The hits keep their filter sets on the resource: `DamageSet::PacketFilter` and
   `DamageSet::Filter`.
 
@@ -308,7 +344,12 @@ reader of the health.
 - `Health` holds the health and the absorption. `HurtTimers` holds the last amount, the damage
   cooldown and the hurt time. `Dying` holds the death time and its cause.
 - `Dying` exists exactly while the health is 0 or less. The damage plugin inserts and removes it
-  after each write of the health, in both directions.
+  after each write of the health, in both directions. Two keepers do this work:
+  - The insert hook of `Health` covers each insert and each replace of `Health`, for example a
+    spawn, `spawn_health` and the start health. It gives the cause `NoHealth`. It keeps a `Dying`
+    that is present while the health is 0 or less.
+  - `follow_health` covers each write in place by the owner, which gives no hook: the apply of the
+    hits, the apply of the health requests and `clamp_health`. It gives the cause `Death`.
 - The dying test is `Has<Dying>`, for the pass, the AI and the pose.
 - The timers are counts, not end ticks. The save keeps counts (DMG-HIT-006), and a body that does
   not tick must not count.
@@ -373,10 +414,24 @@ the instance at the read, with no cache (PHY-ATT-001).
   the frozen ticks are modifiers of `movement_speed`, not effects of the kernel.
 - `apply_attribute_edits` sends one `AttributeChanged` for each instance that it changed. That
   message is the one signal of a change. No dirty mask exists.
+- `AttributeChanged` is a fact for each edit. Two edits of one instance in a tick send two
+  messages. A reader that needs a set of instances sorts and removes the duplicates once.
 
-**The motion row.** A pure function of the entity type gives the row, at each step. No component
-holds it. It gives no row for a player. On the client, a separate gate selects the types that the
-client steps.
+**The motion row.** `motion_row` of `mcrs_minecraft_engine_entity_motion` is the one table of the
+motion facts of an entity type. It gives the row at each step, and no component holds it.
+
+- The dimensions of a row come from the type data table of `mcrs_minecraft_entity`. A row does
+  not restate them.
+- A living row exists only for a living type. It holds the head yaw limit of the body turn.
+- The table gives no row for a player. On the client, a separate gate selects the types that the
+  client steps.
+- The table is not in `mcrs_minecraft_motion_state`. That crate builds without std, and the type
+  data crate needs std.
+- The zombie and the armor stand have no row in the type data table. Their motion rows hold
+  their dimensions until the type data table has rows for them.
+- Each kind has one owner of its lifetime. `age_items` of `mcrs_minecraft_vanilla_item_entity`
+  ends an item. The row of an experience orb holds its lifetime: the pass reports the expiry, and
+  `despawn_expired` of `mcrs_minecraft_engine_physics` despawns the orb.
 
 **Bodies at rest.** The pass visits each body in each tick. `Rest` lets a body at rest skip the
 kernel.
@@ -390,8 +445,8 @@ kernel.
 **The step test.** One function, `ticked(&Ref<Age>)`, beside `Age`, tells "this body did a step in
 this tick" on both sides.
 
-- It is true when a write of `Age` is newer than the last run of the reader and newer than the
-  insert. So an insert is never a step.
+- It is true when a write of `Age` is newer than the last run of the reader and `Age` holds its
+  stepped bit. `Age::new` clears the bit, and only the step sets it. So an insert is never a step.
 - It is right only for a reader that runs in each run of the writer of `Age`. So a reader has no
   run condition that skips such a run.
 - On the client, `tick_entities` and the pass are in one set with `run_world_ticks`.
@@ -448,10 +503,11 @@ collision world and the physics tables, or `None` when the side has no blocks ye
   The motion plugin takes the source as its type parameter.
 - The server implements the source in `mcrs_minecraft_engine_physics`, over `WorldView`. The client
   implements it in `mcrs_minecraft_client_entity`, over its column store.
-- `Crowding` is a resource. On the server, `mcrs_minecraft_engine_physics` computes it from the
-  game rules. On the client it keeps its default.
-- The tick has one truth on each side: `BirthClock` on the server, and the motion tick on the
-  client.
+- `Crowding` is a resource of the server. `mcrs_minecraft_engine_physics` computes it from the game
+  rules.
+- The client steps only bodies that are not living. So its pass has no push, no crowd and no tick
+  input. The client has no `Crowding` and no motion tick.
+- The tick has one truth: `BirthClock` on the server.
 
 ### Crates
 
@@ -470,7 +526,7 @@ The owner crates depend in one direction.
 - `EntityType` of `mcrs_minecraft_entity_type_key` is a component under its `bevy` feature.
 - `Knockback` and its function are in the rules crate `mcrs_minecraft_damage`.
 - Each owner crate has a request plugin and a server plugin. The client adds only the request
-  plugin.
+  plugin, and `HurtTimerCountPlugin` of the damage crate for the timers of the local player.
 
 ### Extension points
 
@@ -493,8 +549,8 @@ A planned feature follows these rules:
 
 - A feature never takes mutable access to an owned component. A missing request kind comes to the
   owner crate with the feature.
-- `Air` is an owned component of the damage plugin. `spawn_health` inserts it, and a health
-  request resets it. The air step pushes the drowning hit.
+- `Air` is an owned component of the damage plugin. `Health` requires it, and a health request
+  resets it. The air step pushes the drowning hit.
 - A hit of the base entity tick gets one more run of the apply of the hits, before the pass. That
   run has its own report set.
 - The fluid contact has one place for each entity and one writer crate for each kind of entity.
@@ -599,7 +655,10 @@ The design needs these edits:
 - A pen scene with many hits pays the gate and copies candidate keys for each hit.
 - The review holds these rules, which no type can hold:
   - a source never sends an absolute request that it computed from a body that it read;
-  - two unordered systems never send `Arrival` requests for one target;
+  - two unordered systems never send requests of one type. The schedule ambiguity test of the
+    server holds this for the main app and the dimension app. On the client, each source of a
+    request is an observer of a packet, so the packet order gives the order. Ambiguity detection
+    does not see observers, so this point stays with the review on the client;
   - a hit source pushes after each system that moves its target;
   - a reader of `ticked` has no run condition of its own;
   - a reader in two report sets reads through one cursor.
@@ -630,6 +689,23 @@ The design needs these edits:
    fixes the shape of the fluid contact and of the fall distance of a player.
 9. **The client entity ids.** A client entity needs the components `EntityUuid` and `EntityType`
    in place of the fields of `ClientEntity`. Then the pass has one system for both sides.
+10. **The spawn functions that replace.** `spawn_health` and `spawn_attributes` insert their
+    components and replace a value that is present. The client packets, the mob spawn, the save
+    and the test scenes give values after the start health. With `insert_if_new`, these values
+    are lost. Each caller needs a request kind of the owner, or the function stays. The maintainer
+    decides.
+11. **The persisted form of the health.** A persisted form maps one component and reads no other
+    component. The save of the health holds `Health`, `HurtTimers` and `Dying`, and the load
+    limits the health to the maximum of `Attributes`. A missing health in a save keeps the
+    current health. So the codec stays in the save plugin of the player and calls
+    `spawn_health`. A form of the owner needs a form over a group of components, or a restore
+    request of the damage plugin. The maintainer decides.
+12. **The hook of the timer work list.** The insert hook of `HurtTimers` adds the entity to
+    `TimerWork` only when the resource exists. `spawn_health` is public, and a host without a
+    plugin of the damage crate can call it. A hook has no plugin to require, so the guard stays.
+13. **The readers of `Attributes` on the client and in the vanilla crates.** The readers of the
+    local player and the readers in the vanilla crates still take `Option<&Attributes>` with a
+    default. Each needs a check that its population always has `Attributes`.
 
 ## What would reopen this
 

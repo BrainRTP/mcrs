@@ -1,10 +1,9 @@
 use glam::DVec3;
 use mcrs_minecraft_engine_damage::{CrowdCounts, CrowdMember, Seat};
-use mcrs_minecraft_engine_entity_motion_state::MotionState;
 use mcrs_minecraft_entity_key::{EntityUuid, WriterKey};
 
 use crate::scene;
-use crate::scene::{CrowdHit, Executor};
+use crate::scene::{CrowdHit, Executor, Place};
 
 const CROWDED: u128 = 2;
 const LIMIT: i64 = 23;
@@ -15,11 +14,11 @@ fn crowd_hit_lands(members: &[(u128, Seat)], killed: &[u128], candidates: u32, f
     let crowded = scene::living(&mut app, CROWDED, 20.0);
     let higher = scene::living(&mut app, 3, 1.0);
     for entity in [lower, higher] {
-        let mut motion = app
+        let mut place = app
             .world_mut()
-            .get_mut::<MotionState>(entity)
+            .get_mut::<Place>(entity)
             .expect("a living entity");
-        motion.0.body.position = DVec3::new(1000.5, 64.0, -1000.5);
+        place.0 = DVec3::new(1000.5, 64.0, -1000.5);
     }
     let command = WriterKey::Command { sequence: 0 };
     for &key in killed {
@@ -115,7 +114,7 @@ fn the_crowd_count_leaves_out_only_the_listed_lower_keys_that_died_in_the_apply(
 }
 
 #[test]
-fn a_packet_crowd_hit_leaves_out_a_listed_key_that_died_before_a_lower_key() {
+fn a_packet_crowd_hit_keeps_a_higher_key_that_died_earlier_in_the_queue() {
     let mut app = scene::app(Executor::Single);
     let lower = scene::living(&mut app, 1, 1.0);
     let crowded = scene::living(&mut app, CROWDED, 20.0);
@@ -146,9 +145,9 @@ fn a_packet_crowd_hit_leaves_out_a_listed_key_that_died_before_a_lower_key() {
     );
     scene::tick(&mut app);
     assert!(
-        !scene::damaged(&app)
+        scene::damaged(&app)
             .iter()
             .any(|damaged| damaged.target == crowded),
-        "the listed key died earlier in the queue, so the crowd is not over the limit"
+        "the listed key is higher than the target, so its death earlier in the queue stays in the count"
     );
 }

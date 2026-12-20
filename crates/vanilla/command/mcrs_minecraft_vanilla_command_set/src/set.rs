@@ -16,12 +16,14 @@ use mcrs_minecraft_engine_access::BanList;
 use mcrs_minecraft_engine_channel::SourceMob;
 use mcrs_minecraft_engine_damage::{Dying, Health};
 use mcrs_minecraft_engine_dimension::DimensionTypeId;
-use mcrs_minecraft_engine_entity_motion_replication::Appearance;
-use mcrs_minecraft_engine_entity_motion_state::{MotionId, MotionState};
+use mcrs_minecraft_engine_entity_motion::{Body, Orientation};
+use mcrs_minecraft_engine_entity_motion_state::MotionId;
 use mcrs_minecraft_engine_mob::{Mob, MobIndex};
 use mcrs_minecraft_engine_player_state::ClientOnGround;
 use mcrs_minecraft_engine_shared::Weather;
+use mcrs_minecraft_entity::EntityTypeData;
 use mcrs_minecraft_entity_key::{EntityUuid, TileKey};
+use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_environment::WorldClocks;
 use mcrs_minecraft_loot_table::BakedLoot;
 use mcrs_minecraft_registries::CurrentRegistries;
@@ -82,31 +84,35 @@ pub struct VanillaWorld<'w, 's> {
 type BodyItem = (
     Entity,
     &'static MotionId,
-    &'static MotionState,
+    (
+        &'static EntityUuid,
+        &'static Body,
+        Option<&'static Orientation>,
+    ),
     Option<&'static Health>,
     Has<Dying>,
     Option<&'static Mob>,
-    Option<&'static Appearance>,
+    &'static EntityType,
 );
 
 fn body_view<'a>(
-    (entity, id, state, health, dying, mob, appearance): (
+    (entity, id, (key, body, orientation), health, dying, mob, &entity_type): (
         Entity,
         &MotionId,
-        &'a MotionState,
+        (&'a EntityUuid, &'a Body, Option<&'a Orientation>),
         Option<&'a Health>,
         bool,
         Option<&'a Mob>,
-        Option<&'a Appearance>,
+        &'a EntityType,
     ),
 ) -> Option<BodyView<'a>> {
-    let kind = mob
-        .map(|mob| mob.kind)
-        .or(appearance.map(|appearance| appearance.kind))?;
+    let kind = EntityTypeData::of(entity_type)?;
     Some(BodyView {
         entity,
         id: id.0,
-        state: &state.0,
+        key: *key,
+        body: body.state(),
+        orientation: orientation.map(Orientation::state),
         health: health.map(Health::state),
         dying,
         kind,
@@ -157,7 +163,7 @@ impl VanillaWorld<'_, '_> {
         }
         self.bodies
             .iter()
-            .find(|(_, _, state, ..)| state.0.key == key)
+            .find(|(_, _, (body_key, ..), ..)| **body_key == key)
             .and_then(body_view)
     }
 
