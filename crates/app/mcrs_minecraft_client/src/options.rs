@@ -127,9 +127,12 @@ fn project_options(
     if let Some(mut improved_fog) = improved_fog {
         improved_fog.set_if_neq(ImprovedFog(options.improved_fog));
     }
-    if let Some(gui) = gui {
-        gui.map_unchanged(|config| &mut config.scale)
-            .set_if_neq(gui_scale.0.unwrap_or(options.gui_scale));
+    if let Some(mut gui) = gui {
+        gui.set_if_neq(GuiConfig {
+            scale: gui_scale.0.unwrap_or(options.gui_scale),
+            advanced_tooltips: options.advanced_tooltips,
+            ..*gui
+        });
     }
 }
 
@@ -170,12 +173,7 @@ mod tests {
             .init_resource::<Brightness>()
             .init_resource::<ImprovedTransparency>()
             .init_resource::<ImprovedFog>()
-            .insert_resource(GuiConfig {
-                scale: 0,
-                cursor: None,
-                frozen_ticks: None,
-                advanced_tooltips: false,
-            })
+            .init_resource::<GuiConfig>()
             .init_resource::<WinitSettings>()
             .init_resource::<Time<Real>>()
             .add_message::<WindowResized>()

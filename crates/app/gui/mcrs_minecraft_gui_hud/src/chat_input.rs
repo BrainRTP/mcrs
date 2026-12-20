@@ -38,6 +38,7 @@ use mcrs_minecraft_font::{
 use mcrs_minecraft_gui_atlas::GuiAtlasLayout;
 use mcrs_minecraft_gui_menu::{CursorGrab, grab};
 use mcrs_minecraft_gui_menu::{clipboard_text, copy_text, pastes, screen_key};
+use mcrs_minecraft_gui_scene::DEBUG_MODIFIER;
 use mcrs_minecraft_gui_scene::GuiPointer;
 use mcrs_minecraft_gui_scene::GuiSize;
 use mcrs_minecraft_gui_scene::WHITE;
@@ -144,13 +145,21 @@ const MODIFIER_KEYS: [KeyCode; 8] = [
 
 fn capture_keys(keys: &mut ButtonInput<KeyCode>) {
     let held = MODIFIER_KEYS.map(|key| keys.pressed(key));
+    let debug_held = keys.pressed(DEBUG_MODIFIER);
+    let debug_released = keys.just_released(DEBUG_MODIFIER);
     keys.reset_all();
     for (key, held) in MODIFIER_KEYS.into_iter().zip(held) {
         if held {
             keys.press(key);
         }
     }
+    if debug_held || debug_released {
+        keys.press(DEBUG_MODIFIER);
+    }
     keys.clear();
+    if debug_released {
+        keys.release(DEBUG_MODIFIER);
+    }
 }
 
 #[derive(SystemParam)]
@@ -508,6 +517,7 @@ mod tests {
     use mcrs_minecraft_client_chat::{CommandTree, OnlinePlayers};
     use mcrs_minecraft_client_session::JoinedGame;
     use mcrs_minecraft_edit_box::Step;
+    use mcrs_minecraft_gui_fixtures::gui_test_app::hold;
     use mcrs_minecraft_gui_screen::GuiScreenPlugin;
     use mcrs_minecraft_gui_screen::ScreenReplace;
     use mcrs_minecraft_text::IntoText;
@@ -607,15 +617,11 @@ mod tests {
         assert_eq!(*rule, EscapeRule::Refuse);
         assert_eq!(app.world().resource::<ScreenStack>().top(), Some(*chat));
 
-        app.world_mut().write_message(KeyboardInput {
-            key_code: KeyCode::Escape,
-            logical_key: bevy::input::keyboard::Key::Escape,
-            state: ButtonState::Pressed,
-            text: None,
-            repeat: false,
-            window: Entity::PLACEHOLDER,
-        });
-        app.update();
+        hold(
+            &mut app,
+            KeyCode::Escape,
+            bevy::input::keyboard::Key::Escape,
+        );
         assert!(chat_screens(&mut app).is_empty());
         assert!(app.world().resource::<ScreenStack>().is_empty());
 

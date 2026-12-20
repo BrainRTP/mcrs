@@ -19,6 +19,7 @@ use mcrs_minecraft_protocol_serverbound::serverbound::ServerboundCommandSuggesti
 use mcrs_minecraft_registries::CurrentRegistries;
 use mcrs_minecraft_registries::Named;
 use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocation};
+use mcrs_minecraft_text::{Color, IntoText};
 
 use mcrs_minecraft_client_player::PermissionLevel;
 use mcrs_minecraft_client_world::GuiTick;
@@ -30,20 +31,27 @@ pub struct ChatMessage {
     pub origin: MessageOrigin,
 }
 
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DebugFeedback(pub &'static str);
+
+impl DebugFeedback {
+    #[must_use]
+    pub fn text(self) -> Text<Named> {
+        Text::text("")
+            .add_child(
+                Text::translate("debug.prefix", vec![])
+                    .color(Color::YELLOW)
+                    .bold(),
+            )
+            .add_child(" ".into_text())
+            .add_child(Text::translate(self.0, vec![]))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageOrigin {
     System,
     Player,
-}
-
-impl ChatMessage {
-    pub fn system(text: Text<Named>) -> Self {
-        Self {
-            text,
-            tag: None,
-            origin: MessageOrigin::System,
-        }
-    }
 }
 
 #[derive(Resource, Default)]
@@ -240,8 +248,19 @@ pub(crate) fn clear_session_chat(
     }
 }
 
+#[cfg_attr(mcrs_lint, mcrs::event_condition)]
+pub(crate) fn chat_arrived(
+    mut messages: MessageReader<ChatMessage>,
+    mut feedback: MessageReader<DebugFeedback>,
+) -> bool {
+    let messages = messages.read().count() > 0;
+    let feedback = feedback.read().count() > 0;
+    messages || feedback
+}
+
 pub fn log_messages(
     mut messages: MessageReader<ChatMessage>,
+    mut feedback: MessageReader<DebugFeedback>,
     mut chat: ResMut<Chat>,
     tick: Res<GuiTick>,
 ) {
@@ -254,6 +273,10 @@ pub fn log_messages(
         if allowed {
             chat.log.push(message.text.clone(), tick.0, message.tag);
         }
+    }
+    for &feedback in feedback.read() {
+        chat.log
+            .push(feedback.text(), tick.0, Some(Tag::SystemSinglePlayer));
     }
 }
 

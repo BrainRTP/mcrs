@@ -16,7 +16,9 @@ use mcrs_minecraft_gui_menu::lay_out_widget_screen;
 use mcrs_minecraft_gui_menu::{CursorGrab, grab};
 use mcrs_minecraft_gui_menu::{lays_out, spawned_without_menu};
 use mcrs_minecraft_gui_options::OptionsScreen;
-use mcrs_minecraft_gui_scene::{DebugModifier, DebugOverlayToggle, GuiPhase, GuiPointerSystems};
+use mcrs_minecraft_gui_scene::{
+    DebugChord, DebugChordPlugin, DebugChordSystems, GuiPhase, GuiPointerSystems,
+};
 use mcrs_minecraft_gui_screen::InventoryClickSystems;
 use mcrs_minecraft_gui_screen::ScreenStack;
 use mcrs_minecraft_gui_screen::close_top_screen;
@@ -31,8 +33,10 @@ pub struct PausePlugin;
 
 impl Plugin for PausePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<DebugModifier>()
-            .add_message::<LeaveRequest>()
+        if !app.is_plugin_added::<DebugChordPlugin>() {
+            app.add_plugins(DebugChordPlugin);
+        }
+        app.add_message::<LeaveRequest>()
             .add_observer(despawn_without_entry::<PauseScreen>)
             .add_observer(despawn_without_entry::<PauseOverlay>)
             .add_systems(
@@ -46,7 +50,8 @@ impl Plugin for PausePlugin {
                         .before(MenuInputSystems),
                     (follow_pause_screen, follow_pause_overlay)
                         .run_if(on_message::<MenuEvent>)
-                        .after(MenuInputSystems),
+                        .after(MenuInputSystems)
+                        .after(DebugChordSystems::Track),
                 ),
             )
             .add_systems(
@@ -67,7 +72,7 @@ impl Plugin for PausePlugin {
                     )
                     .after_ignore_deferred(close_top_screen)
                     .before_ignore_deferred(InventoryClickSystems)
-                    .before(DebugOverlayToggle),
+                    .in_set(DebugChordSystems::Handle),
             );
     }
 }
@@ -114,8 +119,7 @@ pub(crate) fn follow_pause_screen(
 pub(crate) fn follow_pause_overlay(
     mut events: MessageReader<MenuEvent>,
     screens: Query<(), With<PauseOverlay>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut modifier: ResMut<DebugModifier>,
+    mut chord: DebugChord,
     mut buttons: ResMut<ButtonInput<MouseButton>>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
@@ -123,9 +127,7 @@ pub(crate) fn follow_pause_overlay(
         if event.kind != MenuEventKind::CloseRequested || !screens.contains(event.screen) {
             continue;
         }
-        if keys.pressed(KeyCode::F3) {
-            modifier.set_if_neq(DebugModifier { used: true });
-        }
+        chord.claim();
         grab(&mut cursor, CursorGrab::Grabbed);
         buttons.reset_all();
     }
@@ -133,11 +135,10 @@ pub(crate) fn follow_pause_overlay(
 
 pub(crate) fn open_pause_screen(
     stack: Res<ScreenStack>,
-    keys: Res<ButtonInput<KeyCode>>,
+    mut chord: DebugChord,
     local_server: Option<Res<LocalServer>>,
     player: Query<&SyncedData, With<Player>>,
     connection: Option<Single<&mut ClientConnection>>,
-    mut modifier: ResMut<DebugModifier>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
     mut commands: Commands,
 ) {
@@ -154,11 +155,7 @@ pub(crate) fn open_pause_screen(
             sequence: VarInt(0),
         });
     }
-    let chord = keys.pressed(KeyCode::F3);
-    if chord {
-        modifier.set_if_neq(DebugModifier { used: true });
-    }
-    if chord && local_server.is_some() {
+    if chord.claim() && local_server.is_some() {
         commands.spawn(PauseOverlay);
     } else {
         commands.spawn(PauseScreen);
@@ -169,12 +166,11 @@ pub(crate) fn open_pause_screen(
 #[cfg(test)]
 mod tests {
     mod jar {
-        use bevy::input::ButtonState;
-        use bevy::input::keyboard::{Key, KeyboardInput};
+        use bevy::input::keyboard::Key;
         use bevy::window::CursorGrabMode;
         use mcrs_minecraft_client_local_world::{LocalServer, LocalServerPhase, LocalWorldOrigin};
         use mcrs_minecraft_gui_geometry::GuiRect;
-        use mcrs_minecraft_gui_scene::GuiLayer;
+        use mcrs_minecraft_gui_scene::{DEBUG_MODIFIER, DebugModifier, GuiLayer};
         use mcrs_minecraft_gui_screen::ScreenStack;
 
         use super::super::*;
@@ -182,37 +178,13 @@ mod tests {
             Stacked, add_backdrop, backdrop_quads, in_world_app, stacked,
         };
         use crate::pause_screen::{LAST, pause_screen};
-        use mcrs_minecraft_gui_primitives::gui_test_app::{
-            caption, click, grab_mode, shown_menu, tap_escape,
+        use mcrs_minecraft_gui_fixtures::gui_test_app::{
+            caption, click, grab_mode, hold, release, shown_menu, tap_escape,
         };
         use mcrs_minecraft_gui_primitives::gui_test_assets::{GUI, corpus_font, corpus_language};
 
-        fn hold_f3(app: &mut App) {
-            app.world_mut().write_message(KeyboardInput {
-                key_code: KeyCode::F3,
-                logical_key: Key::F3,
-                state: ButtonState::Pressed,
-                text: None,
-                repeat: false,
-                window: Entity::PLACEHOLDER,
-            });
-            app.update();
-        }
-
-        fn press_escape(app: &mut App, state: ButtonState) {
-            app.world_mut().write_message(KeyboardInput {
-                key_code: KeyCode::Escape,
-                logical_key: Key::Escape,
-                state,
-                text: None,
-                repeat: false,
-                window: Entity::PLACEHOLDER,
-            });
-            app.update();
-        }
-
         fn modifier_used(app: &mut App) -> bool {
-            std::mem::take(&mut app.world_mut().resource_mut::<DebugModifier>().used)
+            app.world_mut().resource_mut::<DebugModifier>().take_used()
         }
 
         #[test]
@@ -226,8 +198,8 @@ mod tests {
                         origin: LocalWorldOrigin::Opened,
                     });
                 }
-                hold_f3(&mut app);
-                press_escape(&mut app, ButtonState::Pressed);
+                hold(&mut app, DEBUG_MODIFIER, Key::F3);
+                hold(&mut app, KeyCode::Escape, Key::Escape);
                 let top = app.world().resource::<ScreenStack>().top().unwrap();
                 let drawn = app.world().get::<GuiLayer>(top).unwrap().quads();
                 assert!(
@@ -240,7 +212,7 @@ mod tests {
                         && !drawn.is_empty(),
                     "the screen is laid out and drawn in the frame it opens, local {local}"
                 );
-                press_escape(&mut app, ButtonState::Released);
+                release(&mut app, KeyCode::Escape, Key::Escape);
                 assert_eq!(stacked(&app), [kind], "local {local}");
                 assert!(modifier_used(&mut app), "local {local}");
                 let backdrop = backdrop_quads(&mut app);

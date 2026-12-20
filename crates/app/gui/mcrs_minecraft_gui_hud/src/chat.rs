@@ -523,9 +523,7 @@ mod tests {
                 )
                 .insert_resource(GuiConfig {
                     scale: 1,
-                    cursor: None,
-                    frozen_ticks: None,
-                    advanced_tooltips: false,
+                    ..GuiConfig::default()
                 })
                 .insert_resource(GuiSize {
                     width: 400,
@@ -600,9 +598,7 @@ mod tests {
                 .init_resource::<ClientLanguage>()
                 .insert_resource(GuiConfig {
                     scale: 1,
-                    cursor: None,
-                    frozen_ticks: None,
-                    advanced_tooltips: false,
+                    ..GuiConfig::default()
                 })
                 .insert_resource(GuiSize {
                     width: 400,
