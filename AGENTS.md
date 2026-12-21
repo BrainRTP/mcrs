@@ -55,7 +55,10 @@ Fixtures and developer tools live in `tools/`, outside the layers.
   (`query.iter()`) straight in. A crate without Bevy holds no copy of ECS data:
   no table, roster or snapshot that exists so that a kernel avoids a query. A
   `bevy` feature on a crate below layer 5 adds derives, at most one resource
-  and one message, is off by default and adds no system.
+  and one message, is off by default and adds no system. One exception: a
+  crate that owns a tick decision may add one plugin that configures the set
+  of that decision with its run condition. Crates of every layer then join
+  that set, and the gate exists once.
 - Bevy is a feature below layer 5, never a requirement; tokio likewise below
   layer 3.
 - Headless is first-class. The client is network, world state and input;
@@ -65,6 +68,9 @@ Fixtures and developer tools live in `tools/`, outside the layers.
   Configuration comes through the plugin.
 - Library code never panics (clippy denies the panicking calls); input a caller
   can get wrong returns `Option` or `Result`.
+- Validate external input once, at the point where it enters: a packet field, a
+  file or a command argument. Code after that point trusts the value and does
+  not check it again.
 - A `pub` item in layers 1–5 is a commitment to users. Keep the rest
   `pub(crate)`, and give errors that cross a public boundary a type a caller can
   match on.
@@ -233,7 +239,7 @@ See the skill `rust-style`.
 - One way to do one thing. A migration ends with the old path deleted, in the PR
   that moves its last caller. A re-export of the old path is not a deletion.
 - Before you write a helper, a value type or a test fixture, read `docs/crates.md`
-  and search the workspace for it. Use the one that exists. When the canonical
+  and search the workspace for it, `tests/` and `tools/fixtures/` included. Use the one that exists. When the canonical
   crate lacks it, add it there, never a local copy. Delete a duplicate that you
   find in code you touch in the same change.
 - Commit messages are plain, domain-focused Conventional Commits. No task name
@@ -255,6 +261,12 @@ Do not write tests by default.
   re-implements the formula under test, or repeats another test. A system under
   test is the production system.
 - **Cases that differ only in data are one test over a table.**
+- **A test compares whole values.** A type that a test compares derives
+  `PartialEq`; do not map it to a tuple or compare discriminants.
+  When some fields can change in the test and others must not, move the fields
+  that must not change into their own type and compare that type.
+- **A test about game data reads the shipped data** through the fixtures, not
+  through a literal that states every field.
 - **Share expensive fixtures** through a `LazyLock`.
 
 ## Agents and context

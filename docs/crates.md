@@ -295,7 +295,7 @@ Use the crate that owns the item. Do not write a second copy.
 ### entity
 
 - `mcrs_minecraft_entity_tick`: The move procedure, the travel step, the block effects and the tick of an entity that is not a player
-- `mcrs_minecraft_entity_visual`: The state of an entity that a client tracks: placement and interpolation, age, head and body yaw, walk, hurt and death, entity data, equipment and pose ticks, the tick state of the server, and the tick that advances them
+- `mcrs_minecraft_entity_visual`: The state of an entity that a client tracks: placement and interpolation, age, head and body yaw, walk, hurt and death, entity data, equipment and pose ticks, and the tick that advances them
 - `mcrs_minecraft_entity_visual_frame`: The values of one frame of an entity and the state that only a drawing host holds: light, bed, tick velocity and name tag
 
 ### gui
@@ -377,6 +377,7 @@ Use the crate that owns the item. Do not write a second copy.
 - `mcrs_minecraft_path`: The node and the path that a mob follows
 - `mcrs_minecraft_pathfind`: Path type queries and ground node evaluation
 - `mcrs_minecraft_random_tick`: Random tick draw of a world, with the tick scalars and the block update flags that the world storage shares with the block simulation
+- `mcrs_minecraft_server_ticking`: The tick rate state of a server as the server and a client hold it: the rate, the frozen flag, the steps that remain, the decision that the world runs, and the set of the world ticks
 - `mcrs_minecraft_swing`: Pure arm-swing cooldown window and status-effect duration scaling
 - `mcrs_minecraft_widget_kernel`: The kernels of the client GUI widgets without rendering: sliders, tabs, lists, scrolling, captions, tooltip placement and key modifiers
 
@@ -391,8 +392,9 @@ Use the crate that owns the item. Do not write a second copy.
 - `mcrs_minecraft_client_local_player`: The systems that drive the local player of a Minecraft client: the walk, the block breaking, the load of a level and the attributes
 - `mcrs_minecraft_client_local_world`: The world list and the state of the local server of a Minecraft client
 - `mcrs_minecraft_client_player`: The state of the local player of a Minecraft client that the packets of the server write, and the login that spawns the player
-- `mcrs_minecraft_client_session`: The session of a Minecraft client with a server: the registries and the tables built from them, the clock, the dimension of the player, the view that the server sets, and the marker Player
+- `mcrs_minecraft_client_session`: The session of a Minecraft client with a server: the registries and the tables built from them, the dimension of the player, the view that the server sets, and the marker of the local player
 - `mcrs_minecraft_client_world`: The world state of a Minecraft client without a window or a renderer: session registries, columns, the local player, game mode and chat
+- `mcrs_minecraft_client_world_time`: The time of the world on a Minecraft client: the world clocks and the game time that the server sets, the weather levels, the ticking state of the server, and the pause of a local world
 
 ### command
 
@@ -422,11 +424,11 @@ Use the crate that owns the item. Do not write a second copy.
 - `mcrs_minecraft_engine_dimension`: The facts of one dimension that a system reads: the dimension components, the list of dimensions, the world seed and save, the game rules, the running dimensions in their vanilla order, the entity ids and births, and the labels and queues of the dimension sub-app
 - `mcrs_minecraft_engine_dimensions`: The chunk generator of each dimension
 - `mcrs_minecraft_engine_edge`: The muxer side of the network edge: the link to the muxer stage, dimension outputs and lifecycle, departures, entity replication and column views
-- `mcrs_minecraft_engine_entity`: The components that the server and the client both hold for an entity: transform, rotation, velocity, the player marker and the dimension change request
+- `mcrs_minecraft_engine_entity`: The components that the server and the client both hold for an entity: transform, rotation, velocity, the player marker, the riding relation and the dimension change request
 - `mcrs_minecraft_engine_entity_motion`: The motion of the moving entities that are not living, such as items and falling blocks, as Bevy components: one parallel pass with the physics kernel
 - `mcrs_minecraft_engine_entity_motion_replication`: The replication of the moving entities, such as mobs, items and falling blocks: their network ids and their tile events for the muxer
 - `mcrs_minecraft_engine_entity_motion_state`: The motion of a moving entity as other crates read it and write it: the motion components, the body requests, the step outcome, the movers of a tick and the sets of the motion pass
-- `mcrs_minecraft_engine_entity_visual`: The Bevy side of the entity state that a viewer draws: the tick plugin and its systems, the ticking area, the host entity and the camera mode
+- `mcrs_minecraft_engine_entity_visual`: The Bevy side of the entity state that a viewer draws: the tick plugin and its systems, which stop the entities that no player rides while the world does not run (without the world tick plugin of a client, the world always runs), the ticking area, the host entity and the camera mode
 - `mcrs_minecraft_engine_generation`: The plugin point of a column generator: the column requests and answers of a dimension, its claim, the routing and the delivery systems, and the stored form of a generated column
 - `mcrs_minecraft_engine_host`: The server-wide state of the host: the coordinator plugin, world state, the birth clock, and the host plugins of the game pause, the world clock, the server state and the op list
 - `mcrs_minecraft_engine_inventory_click`: The driver of the Java click kernel over menu entities: the plan of a click against the open menu of a viewer and the drag of each menu
@@ -576,7 +578,7 @@ Use the crate that owns the item. Do not write a second copy.
 - `mcrs_minecraft_client_local_server`: The local server of a Minecraft client: the integrated server thread for a singleplayer world and the world list on disk
 - `mcrs_minecraft_client_options_file`: The options file of a Minecraft client: save the client options to disk after each change and at exit
 - `mcrs_minecraft_client_scene_capture`: The scene capture of a Minecraft client: scene frames on request from a file, and the entities of a scene record
-- `mcrs_minecraft_client_sky`: The sky of a Minecraft client: the sky environment of the dimension, its frame values, the celestial and cloud textures and the frozen clocks
+- `mcrs_minecraft_client_sky`: The sky of a Minecraft client: the sky environment of the dimension, its frame values, and the celestial and cloud textures
 - `mcrs_minecraft_client_terrain`: The terrain stream of a Minecraft client
 
 ### gui

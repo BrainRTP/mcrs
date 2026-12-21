@@ -100,7 +100,7 @@ pub enum PacketPayload {
     SetChunkCacheCenter(ClientboundSetChunkCacheCenter),
     SetChunkCacheRadius(ClientboundChunkCacheRadius),
     PlayerInfoUpdate {
-        entries: Vec<PlayerInfoEntry>,
+        entry: PlayerInfoEntry,
     },
     TabList(ClientboundTabList<'static>),
     PlayerPosition(ClientboundPlayerPosition),
