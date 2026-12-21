@@ -20,6 +20,7 @@ pub struct JoinedGame {
 pub struct CurrentDimension {
     pub key: ResourceKeyBuf<Dimension>,
     pub dimension_type: Id<DimensionType>,
+    pub is_flat: bool,
 }
 
 #[derive(Component, Clone, Debug)]
@@ -34,12 +35,17 @@ impl CurrentDimension {
         CurrentDimension {
             key: spawn.dimension.clone(),
             dimension_type: spawn.dimension_type_id,
+            is_flat: spawn.is_flat,
         }
     }
 }
 
-pub(crate) fn add_observers(app: &mut App) {
-    app.add_observer(on_login).add_observer(on_respawn);
+pub struct JoinedGamePlugin;
+
+impl Plugin for JoinedGamePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_observer(on_login).add_observer(on_respawn);
+    }
 }
 
 fn in_session(

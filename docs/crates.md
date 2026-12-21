@@ -334,6 +334,7 @@ Use the crate that owns the item. Do not write a second copy.
 
 - `mcrs_minecraft_mob_ai`: What a host gives the AI of a mob without Bevy: the AI trait, the turn with its tick count, seed and players, the full evaluation cadence, and the reads of the world and of the players by a goal
 - `mcrs_minecraft_mob_control`: The per-tick controls of a mob without Bevy: the path follower, the move control, the jump control, the look control and the body rotation
+- `mcrs_minecraft_mob_effect`: The status effects of a living entity without Bevy: the effect, the set of active effects, the add and merge, the tick, the removal, the saved form and the immunity of an entity type
 - `mcrs_minecraft_mob_view`: What a mob control reads of a mob: the mob view with its flags, the intents of a goal and the control flags, without Bevy
 
 ### player
@@ -391,6 +392,7 @@ Use the crate that owns the item. Do not write a second copy.
 - `mcrs_minecraft_client_entity`: The client entities that the server adds: the packets that add, move and change an entity, the network id of each entity, and the local steps of the items, falling blocks, TNT and orbs
 - `mcrs_minecraft_client_local_player`: The systems that drive the local player of a Minecraft client: the walk, the block breaking, the load of a level and the attributes
 - `mcrs_minecraft_client_local_world`: The world list and the state of the local server of a Minecraft client
+- `mcrs_minecraft_client_mob_effect`: The status effects that a Minecraft client holds from the packets of the server: the held effects, the client duration, the darkness blend and the night vision strength
 - `mcrs_minecraft_client_player`: The state of the local player of a Minecraft client that the packets of the server write, and the login that spawns the player
 - `mcrs_minecraft_client_session`: The session of a Minecraft client with a server: the registries and the tables built from them, the dimension of the player, the view that the server sets, and the marker of the local player
 - `mcrs_minecraft_client_world`: The world state of a Minecraft client without a window or a renderer: session registries, columns, the local player, game mode and chat
@@ -440,6 +442,7 @@ Use the crate that owns the item. Do not write a second copy.
 - `mcrs_minecraft_engine_mob`: The mob of a dimension world as other crates read it: the mob components, the mob index, the mob changes, the spawn request and the physics tables
 - `mcrs_minecraft_engine_mob_ai`: The AI of the mobs of a dimension world: the AI state as components of the mob entity, and one system that observes, evaluates the goals, applies the intents and steers each mob in the same tick
 - `mcrs_minecraft_engine_mob_attributes`: The attribute instances of the players and the mobs: the component and the apply system of their edits
+- `mcrs_minecraft_engine_mob_effect`: The status effects of the living entities of a dimension world: the edit messages, the effect tick, the effect packets to the owner and the clear of a removed player
 - `mcrs_minecraft_engine_packet_events`: The packet events and the dispatch table: the received packet event, its trigger, the packet dispatcher, the play table, the counts of each table and the malformed frame
 - `mcrs_minecraft_engine_physics`: The entity pass of a dimension world in Bevy: the motion plugin, the mob spawn and the crowd damage over the entity components
 - `mcrs_minecraft_engine_player`: The player plugin of a dimension world: movement, pose and the replication of a player
@@ -486,7 +489,7 @@ Use the crate that owns the item. Do not write a second copy.
 - `mcrs_minecraft_vanilla_block_drops`: Vanilla block drops: the loot table of a broken block rolls into item stacks
 - `mcrs_minecraft_vanilla_block_place`: Vanilla block placing in the dimension worlds: a block item used on a block face places its block
 - `mcrs_minecraft_vanilla_chat`: The chat handling of the server as a plugin that a user can replace
-- `mcrs_minecraft_vanilla_command`: The vanilla commands execute, gamemode, teleport, summon, kill, damage, attribute, data, fill and forceload, and the command effects they write
+- `mcrs_minecraft_vanilla_command`: The vanilla commands execute, gamemode, teleport, summon, kill, damage, attribute, effect, data, fill and forceload, and the command effects they write
 - `mcrs_minecraft_vanilla_command_set`: The vanilla command set and the views of the registries, the mobs and the blocks of a dimension that a vanilla command reads
 - `mcrs_minecraft_vanilla_death`: Vanilla consequences of the death of a player: the drop of its inventory and of the stacks it holds, and the death message
 - `mcrs_minecraft_vanilla_falling_block`: The vanilla falling block: a requested fall moves with the motion pass and lands as a block or an item

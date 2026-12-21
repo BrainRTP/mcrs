@@ -13,9 +13,7 @@ use crate::config::{Knobs, TerrainLimits};
 use crate::{ClientPlugins, ClientTerrainPlugin, CullKeys, vanilla};
 use mcrs_minecraft_client_local_player::block_breaking::BlockBreakingPlugin;
 use mcrs_minecraft_client_local_player::local_player_plugin::LocalPlayerPlugin;
-use mcrs_minecraft_client_player::{
-    ClientPlayerPlugin, GameModePlugin, TICKS_PER_SECOND, player_at,
-};
+use mcrs_minecraft_client_player::{ClientPlayerPlugin, TICKS_PER_SECOND, player_at};
 use mcrs_minecraft_client_session::ClientRegistriesPlugin;
 use mcrs_minecraft_client_world::client_world_plugin::ClientWorldPlugin;
 use mcrs_minecraft_client_world::hotbar_sync::HotbarSyncPlugin;
@@ -111,7 +109,6 @@ pub fn run() {
         ClientPlayerPlugin,
         LocalPlayerPlugin,
         ClientWorldPlugin,
-        GameModePlugin,
         BlockBreakingPlugin,
         HotbarSyncPlugin,
         ClientRegistriesPlugin::default(),
@@ -148,6 +145,7 @@ pub fn run() {
             });
             app.add_plugins(mcrs_minecraft_client_column_cache::ColumnCachePlugin::default());
             app.add_plugins(mcrs_minecraft_client_entity::ClientEntityPlugin);
+            app.add_plugins(mcrs_minecraft_client_mob_effect::ClientMobEffectPlugin);
         }
         None => {
             warn!(

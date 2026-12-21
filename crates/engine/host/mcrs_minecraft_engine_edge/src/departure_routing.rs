@@ -7,7 +7,7 @@ use mcrs_minecraft_engine_bus::{GameTime, PacketPayload, set_time_payload};
 use mcrs_minecraft_engine_channel::{Destination, RoutedDeparture, ToDim};
 use mcrs_minecraft_engine_player_flow::enter_level_packets;
 use mcrs_minecraft_engine_player_flow::{Departure, PlayerTransfer};
-use mcrs_minecraft_engine_player_state::{KeptPlayerData, LevelInfo, respawn_packet};
+use mcrs_minecraft_engine_player_state::{LevelInfo, respawn_packet};
 use mcrs_minecraft_engine_session::{Place, PlayerSession, SessionAnchors, SessionPlacement};
 use mcrs_minecraft_engine_shared::Weather;
 use mcrs_minecraft_engine_tick::TickPace;
@@ -87,7 +87,7 @@ fn announce(host: &mut World, anchor: Entity, destination: Destination, departur
                 destination.dimension_type,
                 destination.key,
                 carried.game_mode(),
-                KeptPlayerData::AttributesAndEntityData,
+                departure.arrival.kept,
             ),
         ),
     );

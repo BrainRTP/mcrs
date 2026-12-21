@@ -1,3 +1,4 @@
+mod rain_fog;
 mod sky;
 mod sky_state;
 

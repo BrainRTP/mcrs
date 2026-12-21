@@ -11,6 +11,7 @@ use core::time::Duration;
 use mcrs_minecraft_client_session::{CurrentDimension, SessionSet, session_boundary};
 use mcrs_minecraft_registries::CurrentRegistries;
 use mcrs_minecraft_resource_id::Id;
+use mcrs_voxel::BlockPos;
 
 use crate::sky_state::{SkyFrame, SkyKey, SkyStacks, SkyTime, SkyValues};
 use mcrs_minecraft_dimension_environment::dimension_type::DimensionTypeFile;
@@ -21,9 +22,19 @@ use mcrs_minecraft_environment::{WorldClock, WorldClocks};
 use mcrs_minecraft_environment_attribute::MoonPhase;
 use mcrs_minecraft_environment_key::registry_keys::WorldClock as WorldClockKey;
 
-use mcrs_minecraft_client_camera::PlayerCamera;
-use mcrs_minecraft_fog::{FogInputs, FogParameters};
+use crate::rain_fog::{CameraCell, RainFogFactor, rain_fog_target, step_rain_fog};
+use mcrs_minecraft_client_camera::{
+    EyeInWater, PlayerCamera, UnderwaterVisionTicks, underwater_vision,
+};
+use mcrs_minecraft_client_session::LocalPlayer;
+use mcrs_minecraft_fog::{CameraMedium, FogInputs, FogParameters, SkyDraw};
+use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
+use mcrs_minecraft_mob_effect::{
+    ActiveEffects, DarknessBlend, blindness_strength, night_vision_strength,
+};
+use mcrs_minecraft_mob_effect_key::mob_effect_keys::MobEffect;
 use mcrs_minecraft_render::sky::{ExtractedSky, SkyDrawsOnly, SkyEffects, SkyRenderPlugin};
+use mcrs_minecraft_render_frame::CameraOrigin;
 use mcrs_minecraft_render_layout::SkyUniform;
 use mcrs_minecraft_render_terrain::{RenderDistance, WorldFog};
 use mcrs_minecraft_resource_set::vanilla_source;
@@ -78,7 +89,8 @@ impl From<bool> for Clouds {
 
 impl<S: States> Plugin for SkyPlugin<S> {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Clouds>()
+        app.init_resource::<RainFogFactor>()
+            .init_resource::<Clouds>()
             .init_resource::<WorldFog>()
             .init_resource::<RenderDistance>()
             .add_plugins(SkyRenderPlugin)
@@ -102,6 +114,12 @@ impl<S: States> Plugin for SkyPlugin<S> {
                 PostUpdate,
                 (
                     clear_world_fog.run_if(resource_removed::<SkyEnvironment>),
+                    smooth_rain_fog.run_if(
+                        resource_exists::<SkyEnvironment>
+                            .and_then(resource_exists::<CameraOrigin>)
+                            .and_then(any_with_component::<PlayerCamera>)
+                            .and_then(rain_fog_moves),
+                    ),
                     evaluate_sky.run_if(resource_exists::<SkyEnvironment>),
                 )
                     .chain()
@@ -117,6 +135,7 @@ const CLOUD_DISTANCE: u8 = 128;
 
 const OCCLUDER_ANGLES: [f32; 2] = [-1.0, -8.0];
 const OCCLUDER_ANGLES_BELOW_MIN_Y: [f32; 2] = [15.0, 10.0];
+const OCCLUDER_ANGLES_UNDERWATER: [f32; 2] = [40.0, 20.0];
 
 const CLOUD_BLOCKS_PER_TICK: f64 = 0.030000001;
 
@@ -131,6 +150,7 @@ pub struct SkyEnvironment {
     key: SkyKey,
     clock: Option<Id<WorldClockKey>>,
     min_y: f32,
+    flat: bool,
 }
 
 impl SkyEnvironment {
@@ -138,6 +158,7 @@ impl SkyEnvironment {
         attributes: DimensionAttributes,
         clock: Option<Id<WorldClockKey>>,
         min_y: f32,
+        flat: bool,
     ) -> Self {
         SkyEnvironment {
             stacks: SkyStacks::compile(&attributes),
@@ -145,6 +166,7 @@ impl SkyEnvironment {
             attributes,
             clock,
             min_y,
+            flat,
         }
     }
 
@@ -162,7 +184,7 @@ impl SkyEnvironment {
         )
     }
 
-    fn weather(&self, weather: WeatherLevel) -> WeatherLevel {
+    pub(crate) fn weather(&self, weather: WeatherLevel) -> WeatherLevel {
         if self.attributes.can_have_weather() {
             weather
         } else {
@@ -175,6 +197,8 @@ impl SkyEnvironment {
         let cloud = values.cloud_color;
         let [occluder_low, occluder_high] = if view.camera_y < self.min_y {
             OCCLUDER_ANGLES_BELOW_MIN_Y
+        } else if view.medium == CameraMedium::Water {
+            OCCLUDER_ANGLES_UNDERWATER
         } else {
             OCCLUDER_ANGLES
         };
@@ -199,41 +223,42 @@ impl SkyEnvironment {
             occluder: [occluder_low, occluder_high, values.has_sky_occluder, 0.0],
         }
     }
+
+    fn fog_inputs(&self, values: &SkyValues, weather: WeatherLevel) -> FogInputs {
+        let sunrise = values.sunrise_sunset_color;
+        FogInputs {
+            fog_color: rgb(values.fog_color).to_array(),
+            sky_color: rgb(values.sky_color).to_array(),
+            sunrise_color: rgb(sunrise).to_array(),
+            sunrise_alpha: alpha(sunrise),
+            sun_angle: values.sun_angle,
+            fog_start_distance: values.fog_start_distance,
+            fog_end_distance: values.fog_end_distance,
+            sky_fog_end_distance: values.sky_fog_end_distance,
+            cloud_fog_end_distance: values.cloud_fog_end_distance,
+            water_fog_color: rgb(values.water_fog_color).to_array(),
+            water_fog_start_distance: values.water_fog_start_distance,
+            water_fog_end_distance: values.water_fog_end_distance,
+            cloud_distance: CLOUD_DISTANCE,
+            rain_level: weather.rain,
+            thunder_level: weather.effective_thunder(),
+            min_y: self.min_y,
+            flat: self.flat,
+            ..FogInputs::default()
+        }
+    }
 }
 
 struct SkyView {
     camera_y: f32,
+    medium: CameraMedium,
     weather: WeatherLevel,
     fog: FogParameters,
     drift: f32,
 }
 
-fn fog_inputs(
-    values: &SkyValues,
-    weather: WeatherLevel,
-    render_distance: u8,
-    view_east: f32,
-) -> FogInputs {
-    let sunrise = values.sunrise_sunset_color;
-    FogInputs {
-        fog_color: rgb(values.fog_color).to_array(),
-        sky_color: rgb(values.sky_color).to_array(),
-        sunrise_color: rgb(sunrise).to_array(),
-        sunrise_alpha: alpha(sunrise),
-        sun_angle: values.sun_angle,
-        fog_start_distance: values.fog_start_distance,
-        fog_end_distance: values.fog_end_distance,
-        sky_fog_end_distance: values.sky_fog_end_distance,
-        cloud_fog_end_distance: values.cloud_fog_end_distance,
-        render_distance,
-        cloud_distance: CLOUD_DISTANCE,
-        view_east,
-        rain_level: weather.rain,
-        thunder_level: weather.effective_thunder(),
-    }
-}
-
-fn clear_sky(mut commands: Commands) {
+fn clear_sky(mut rain_fog: ResMut<RainFogFactor>, mut commands: Commands) {
+    rain_fog.set_if_neq(RainFogFactor::default());
     commands.remove_resource::<SkyEnvironment>();
     commands.remove_resource::<SkyFrame>();
 }
@@ -257,6 +282,7 @@ fn build_sky_environment(
     let CurrentDimension {
         key: dimension,
         dimension_type,
+        is_flat,
     } = &**current;
     let type_id = Id::checked(dimension_type.number(), dimension_types.len());
     let file = type_id.and_then(|id| dimension_types.get(id));
@@ -264,7 +290,7 @@ fn build_sky_environment(
     let min_y = file.map_or(f32::MIN, |file| file.min_y as f32);
     let environment =
         match DimensionAttributes::of_dimension(&registries, dimension, *dimension_type) {
-            Ok(attributes) => SkyEnvironment::compile(attributes, clock, min_y),
+            Ok(attributes) => SkyEnvironment::compile(attributes, clock, min_y, *is_flat),
             Err(error) => {
                 error!(%dimension, %error, "no environment to draw a sky from");
                 commands.remove_resource::<SkyEnvironment>();
@@ -333,12 +359,109 @@ struct FrameClocks<'w> {
     fixed: Option<Res<'w, Time<Fixed>>>,
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct Viewer<'w, 's> {
+    camera: Single<'w, 's, (&'static GlobalTransform, &'static CameraMedium), With<PlayerCamera>>,
+    player: Option<
+        Single<
+            'w,
+            's,
+            (
+                &'static UnderwaterVisionTicks,
+                &'static EyeInWater,
+                Option<&'static PlayerGameMode>,
+                Option<&'static ActiveEffects>,
+                Option<&'static DarknessBlend>,
+            ),
+            With<LocalPlayer>,
+        >,
+    >,
+    rain_fog: Res<'w, RainFogFactor>,
+    render_distance: Res<'w, RenderDistance>,
+}
+
+impl Viewer<'_, '_> {
+    fn camera_y(&self) -> f32 {
+        let (camera, _) = *self.camera;
+        camera.translation().y
+    }
+
+    fn medium(&self) -> CameraMedium {
+        let (_, medium) = *self.camera;
+        *medium
+    }
+
+    fn fog_inputs(&self, partial_tick: f32, environment: FogInputs) -> FogInputs {
+        let (camera, medium) = *self.camera;
+        let mut inputs = FogInputs {
+            medium: *medium,
+            render_distance: self.render_distance.0,
+            view_east: camera.forward().x,
+            rain_fog_factor: self.rain_fog.0,
+            camera_y: camera.translation().y,
+            ..environment
+        };
+        if let Some((ticks, in_water, game_mode, effects, blend)) = self.player.as_deref() {
+            inputs.underwater_vision = underwater_vision(ticks.0, **in_water);
+            inputs.spectator = game_mode.is_some_and(|mode| mode.0 == GameMode::Spectator);
+            if let Some(effects) = effects {
+                let duration = |kind| effects.get(kind).map(|effect| effect.level.duration);
+                inputs.blindness = duration(MobEffect::Blindness).map(blindness_strength);
+                inputs.darkness = duration(MobEffect::Darkness)
+                    .and(*blend)
+                    .map(|blend| blend.0.at(partial_tick));
+                inputs.night_vision = duration(MobEffect::NightVision)
+                    .map(|duration| night_vision_strength(duration, partial_tick));
+                inputs.fire_resistance = effects.get(MobEffect::FireResistance).is_some();
+            }
+        }
+        inputs
+    }
+}
+
+type DimensionWeather<'w, 's> =
+    Option<Single<'w, 's, &'static WeatherLevel, With<CurrentDimension>>>;
+
+fn rain(environment: &SkyEnvironment, weather: Option<&WeatherLevel>) -> f32 {
+    environment
+        .weather(weather.copied().unwrap_or_default())
+        .rain
+}
+
+fn rain_fog_moves(
+    environment: Res<SkyEnvironment>,
+    weather: DimensionWeather,
+    factor: Res<RainFogFactor>,
+) -> bool {
+    rain(&environment, weather.as_deref().copied()) != 0.0 || factor.0 != 0.0
+}
+
+fn smooth_rain_fog(
+    time: Option<Res<Time>>,
+    fixed: Option<Res<Time<Fixed>>>,
+    environment: Res<SkyEnvironment>,
+    weather: DimensionWeather,
+    origin: Res<CameraOrigin>,
+    cell: CameraCell,
+    mut factor: ResMut<RainFogFactor>,
+) {
+    let delta_ticks = match (time.as_deref(), fixed.as_deref()) {
+        (Some(time), Some(fixed)) if fixed.timestep().as_secs_f32() > 0.0 => {
+            time.delta_secs() / fixed.timestep().as_secs_f32()
+        }
+        _ => 0.0,
+    };
+    let at = BlockPos::from(origin.eye());
+    let rain = rain(&environment, weather.as_deref().copied());
+    let target = rain_fog_target(rain, cell.sky_light(at), cell.precipitation(at));
+    factor.set_if_neq(RainFogFactor(step_rain_fog(factor.0, target, delta_ticks)));
+}
+
 fn evaluate_sky(
     environment: Res<SkyEnvironment>,
     frame_clocks: FrameClocks,
+    viewer: Viewer,
     weather: Option<Single<&WeatherLevel, With<CurrentDimension>>>,
-    render_distance: Res<RenderDistance>,
-    camera: Single<&GlobalTransform, With<PlayerCamera>>,
     mut frame: ResMut<SkyFrame>,
     clear: ResMut<ClearColor>,
     mut world_fog: ResMut<WorldFog>,
@@ -354,12 +477,9 @@ fn evaluate_sky(
     let values = environment.stacks.evaluate(&history.time(partial));
     let weather =
         environment.weather(weather.map_or_else(WeatherLevel::default, |weather| **weather));
-    let fog = FogParameters::from_inputs(&fog_inputs(
-        &values,
-        weather,
-        render_distance.0,
-        camera.forward().x,
-    ));
+    let fog = FogParameters::from_inputs(
+        &viewer.fog_inputs(partial, environment.fog_inputs(&values, weather)),
+    );
     let [red, green, blue] = fog.color;
     clear
         .map_unchanged(|clear| &mut clear.0)
@@ -370,14 +490,25 @@ fn evaluate_sky(
         render_distance: fog.render_distance,
     });
     let view = SkyView {
-        camera_y: camera.translation().y,
+        camera_y: viewer.camera_y(),
+        medium: viewer.medium(),
         weather,
         fog,
         drift: environment.drift(&frame_clocks.clocks),
     };
+    let mut effects = environment.key.effects;
+    if fog.sky == SkyDraw::Hidden {
+        effects.remove(
+            SkyEffects::DISC
+                | SkyEffects::TWILIGHT
+                | SkyEffects::CELESTIAL
+                | SkyEffects::STARS
+                | SkyEffects::OCCLUDER,
+        );
+    }
     frame.set_if_neq(SkyFrame {
         uniform: environment.uniform(&values, &view),
-        effects: environment.key.effects,
+        effects,
     });
 }
 
@@ -636,7 +767,7 @@ mod sky_regression {
 
     fn overworld() -> SkyEnvironment {
         let (attributes, file) = test_dimension("minecraft:overworld");
-        SkyEnvironment::compile(attributes, None, file.min_y as f32)
+        SkyEnvironment::compile(attributes, None, file.min_y as f32, false)
     }
 
     fn ticks_at(attributes: &DimensionAttributes, ticks: i64) -> Vec<i64> {
@@ -655,22 +786,51 @@ mod sky_regression {
         resolved
     }
 
-    fn packed(ticks: i64, camera: Vec3) -> SkyUniform {
-        let environment = overworld();
+    fn values_at(environment: &SkyEnvironment, ticks: i64) -> SkyValues {
         let resolved = ticks_at(&environment.attributes, ticks);
-        let values = environment.stacks.evaluate(&SkyTime {
+        environment.stacks.evaluate(&SkyTime {
             previous: EnvironmentContext { ticks: &resolved },
             current: EnvironmentContext { ticks: &resolved },
             partial: 0.0,
-        });
+        })
+    }
+
+    fn packed(ticks: i64, camera: Vec3, medium: CameraMedium) -> SkyUniform {
+        let environment = overworld();
+        let values = values_at(&environment, ticks);
         let weather = WeatherLevel::default();
         let view = SkyView {
             camera_y: camera.y,
+            medium,
             weather,
-            fog: FogParameters::from_inputs(&fog_inputs(&values, weather, 12, 0.0)),
+            fog: FogParameters::from_inputs(&FogInputs {
+                render_distance: 12,
+                ..environment.fog_inputs(&values, weather)
+            }),
             drift: cloud_drift(ticks as f64),
         };
         environment.uniform(&values, &view)
+    }
+
+    #[test]
+    fn the_flat_flag_switches_void_darkness_onset_in_fog_inputs() {
+        let mut environment = overworld();
+        let values = values_at(&environment, 6000);
+        let fog = |environment: &SkyEnvironment| {
+            FogParameters::from_inputs(&FogInputs {
+                render_distance: 12,
+                camera_y: -50.0,
+                ..environment.fog_inputs(&values, WeatherLevel::default())
+            })
+        };
+        let normal = fog(&environment);
+        environment.flat = true;
+        let flat = fog(&environment);
+        let ratio = normal.color[0] / flat.color[0];
+        assert!(
+            (ratio - 0.19140625).abs() < 1e-4,
+            "normal/flat void darkening ratio at y=-50: {ratio}"
+        );
     }
 
     #[test]
@@ -684,22 +844,27 @@ mod sky_regression {
             ("minecraft:the_nether", WeatherLevel::default()),
         ] {
             let (attributes, file) = test_dimension(dimension);
-            let environment = SkyEnvironment::compile(attributes, None, file.min_y as f32);
+            let environment = SkyEnvironment::compile(attributes, None, file.min_y as f32, false);
             assert_eq!(environment.weather(weather), expected, "{dimension}");
         }
     }
 
     #[test]
     fn the_occluder_rises_above_the_horizon_only_from_below_the_lowest_block() {
-        for (eye_y, occluder) in [(-64.0, [-1.0, -8.0, 1.0]), (-64.5, [15.0, 10.0, 1.0])] {
-            let packed = packed(6000, Vec3::new(0.0, eye_y, 0.0)).occluder;
-            assert_eq!(packed[..3], occluder, "eye at {eye_y}");
+        for (eye_y, medium, occluder) in [
+            (-64.0, CameraMedium::Air, [-1.0, -8.0, 1.0]),
+            (-64.5, CameraMedium::Air, [15.0, 10.0, 1.0]),
+            (-64.0, CameraMedium::Water, [40.0, 20.0, 1.0]),
+            (-64.5, CameraMedium::Water, [15.0, 10.0, 1.0]),
+        ] {
+            let packed = packed(6000, Vec3::new(0.0, eye_y, 0.0), medium).occluder;
+            assert_eq!(packed[..3], occluder, "eye at {eye_y}, {medium:?}");
         }
     }
 
     #[test]
     fn the_moon_walks_its_phases_and_returns_to_the_first() {
-        let layer = |day: i64| packed(day * 24000 + 18000, Vec3::ZERO).moon[0];
+        let layer = |day: i64| packed(day * 24000 + 18000, Vec3::ZERO, CameraMedium::Air).moon[0];
         assert_eq!(
             layer(0),
             1.0,

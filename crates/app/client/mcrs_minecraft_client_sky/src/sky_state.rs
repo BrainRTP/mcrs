@@ -9,7 +9,7 @@ use mcrs_minecraft_environment_attribute::{PlainAttribute, PlainValue};
 use mcrs_minecraft_render::sky::SkyEffects;
 use mcrs_minecraft_render_layout::SkyUniform;
 
-const SKY_ATTRIBUTE_COUNT: usize = 19;
+const SKY_ATTRIBUTE_COUNT: usize = 22;
 
 const SKY_ATTRIBUTES: [PlainAttribute; SKY_ATTRIBUTE_COUNT] = [
     PlainAttribute::VisualSkyColor,
@@ -31,6 +31,9 @@ const SKY_ATTRIBUTES: [PlainAttribute; SKY_ATTRIBUTE_COUNT] = [
     PlainAttribute::VisualFogStartDistance,
     PlainAttribute::VisualSkyFogEndDistance,
     PlainAttribute::VisualHasSkyOccluder,
+    PlainAttribute::VisualWaterFogColor,
+    PlainAttribute::VisualWaterFogStartDistance,
+    PlainAttribute::VisualWaterFogEndDistance,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -54,6 +57,9 @@ pub(crate) struct SkyValues {
     pub fog_start_distance: f32,
     pub sky_fog_end_distance: f32,
     pub has_sky_occluder: f32,
+    pub water_fog_color: [f32; 4],
+    pub water_fog_start_distance: f32,
+    pub water_fog_end_distance: f32,
 }
 
 impl SkyValues {
@@ -78,6 +84,9 @@ impl SkyValues {
             fog_start_distance,
             sky_fog_end_distance,
             has_sky_occluder,
+            water_fog_color,
+            water_fog_start_distance,
+            water_fog_end_distance,
         ] = table;
         SkyValues {
             sky_color: color(sky_color),
@@ -99,6 +108,9 @@ impl SkyValues {
             fog_start_distance: scalar(fog_start_distance),
             sky_fog_end_distance: scalar(sky_fog_end_distance),
             has_sky_occluder: scalar(has_sky_occluder),
+            water_fog_color: color(water_fog_color),
+            water_fog_start_distance: scalar(water_fog_start_distance),
+            water_fog_end_distance: scalar(water_fog_end_distance),
         }
     }
 }

@@ -10,6 +10,7 @@ use mcrs_minecraft_client_player::ClientPlayerPlugin;
 use mcrs_minecraft_client_session::{CurrentDimension, LocalPlayer};
 use mcrs_minecraft_client_session_fixtures::{clock_time, receive, set_time};
 use mcrs_minecraft_client_sky::{SkyEnvironment, SkyPlugin};
+use mcrs_minecraft_client_world_time::WorldTimePlugin;
 use mcrs_minecraft_dimension_environment::dimension_type::DimensionTypeFile;
 use mcrs_minecraft_dimension_environment::environment::WeatherLevel;
 use mcrs_minecraft_dimension_key::registry_keys::DimensionType;
@@ -25,6 +26,7 @@ use mcrs_minecraft_item_stack::{Count, ItemTemplate, Kind};
 use mcrs_minecraft_item_table::{ItemTable, StackWithTable};
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::VarInt;
+use mcrs_minecraft_protocol_clientbound::KeptPlayerData;
 use mcrs_minecraft_protocol_clientbound::chunk::LightData;
 use mcrs_minecraft_protocol_clientbound::clientbound::{
     ClientboundGameEvent, ClientboundLightUpdate, ClientboundRespawn,
@@ -43,6 +45,7 @@ fn play_app() -> App {
     boot(|app| {
         app.add_plugins((
             ColumnCachePlugin::default(),
+            WorldTimePlugin,
             SkyPlugin {
                 ready: VanillaAssets::Ready,
             },
@@ -86,9 +89,11 @@ fn dimension_type(app: &App, name: &str) -> Id<DimensionType> {
 }
 
 fn current(name: &str, dimension_type: Id<DimensionType>) -> CurrentDimension {
+    let sent = PlayerSpawnInfo::new(dimension_type, name.parse().unwrap(), GameMode::Survival);
     CurrentDimension {
-        key: name.parse().unwrap(),
+        key: sent.dimension,
         dimension_type,
+        is_flat: sent.is_flat,
     }
 }
 
@@ -132,7 +137,7 @@ fn receive_respawn(
             dimension.parse().unwrap(),
             GameMode::Survival,
         ),
-        data_to_keep: 0,
+        data_to_keep: KeptPlayerData::new(),
     };
     receive(app, connection, &packet).unwrap();
     app.update();
@@ -365,7 +370,7 @@ fn the_new_level_enters_before_a_packet_that_follows_the_respawn_in_the_same_fra
             "minecraft:the_nether".parse().unwrap(),
             GameMode::Survival,
         ),
-        data_to_keep: 0,
+        data_to_keep: KeptPlayerData::new(),
     };
     receive(&mut app, connection, &respawn).unwrap();
     receive(
@@ -416,7 +421,7 @@ fn a_dimension_type_outside_the_session_registries_drops_the_connection() {
     receive_registries(&mut app, connection, |_| {});
     let respawn = ClientboundRespawn {
         player_spawn_info: spawn_past_the_types(&app),
-        data_to_keep: 0,
+        data_to_keep: KeptPlayerData::new(),
     };
     receive(&mut app, connection, &respawn).unwrap();
     app.update();
@@ -498,9 +503,71 @@ fn the_clock_markers_follow_the_session_set() {
 }
 
 #[test]
+fn a_respawn_resets_the_underwater_vision_timer() {
+    use bevy::math::DVec3;
+    use mcrs_minecraft_block::definition::Blocks;
+    use mcrs_minecraft_client_camera::{CameraPlugin, UnderwaterVisionTicks};
+    use mcrs_minecraft_client_column::Section;
+    use mcrs_minecraft_client_player::Sprint;
+    use mcrs_minecraft_engine_entity::Transform as PhysicsTransform;
+
+    let mut app = boot(|app| {
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<Time<Fixed>>()
+            .add_plugins((
+                ColumnCachePlugin::default(),
+                ClientPlayerPlugin,
+                CameraPlugin,
+            ));
+    });
+    let connection = app.world_mut().spawn(ConnectionState::Game).id();
+    receive_registries(&mut app, connection, |_| {});
+    let water = app
+        .world()
+        .resource::<Blocks>()
+        .default_state("minecraft:water")
+        .expect("the block definitions hold water");
+    let player = app
+        .world_mut()
+        .spawn((
+            LocalPlayer,
+            PhysicsTransform {
+                translation: DVec3::new(0.5, 0.0, 0.5),
+                ..default()
+            },
+            Sprint::default(),
+        ))
+        .id();
+    app.update();
+    let ticks = |app: &App| app.world().get::<UnderwaterVisionTicks>(player).copied();
+
+    for dimension in ["minecraft:overworld", "minecraft:the_nether"] {
+        let mut section = Section::air();
+        section.blocks.fill(water);
+        section.states = vec![water];
+        let mut sections = vec![None; OVERWORLD_EXTENT.sections().get() as usize];
+        sections[4] = Some(section);
+        let mut store = app.world_mut().resource_mut::<ColumnStore>();
+        store.enter(overworld());
+        store.insert(
+            ColumnPos::new(0, 0),
+            Column::unlit(OVERWORLD_EXTENT.min_section_y(), sections),
+        );
+        for _ in 0..5 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        assert_eq!(ticks(&app), Some(UnderwaterVisionTicks(5)), "{dimension}");
+
+        let kind = dimension_type(&app, dimension);
+        receive_respawn(&mut app, connection, dimension, kind);
+        assert_eq!(ticks(&app), Some(UnderwaterVisionTicks(0)), "{dimension}");
+    }
+}
+
+#[test]
 fn a_respawn_starts_a_level_only_for_another_dimension_key() {
     let mut app = boot(|app| {
-        app.add_plugins(ClientPlayerPlugin);
+        app.add_plugins((ClientPlayerPlugin, WorldTimePlugin));
     });
     let connection = app.world_mut().spawn(ConnectionState::Configuration).id();
     receive_registries(&mut app, connection, |_| {});
