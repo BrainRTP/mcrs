@@ -1,6 +1,7 @@
+use mcrs_minecraft_fixtures::workspace_root;
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use mcrs_minecraft_keys_generator::keys::{Crates, Owner};
 use mcrs_minecraft_keys_generator::{
@@ -14,14 +15,14 @@ const REPORTS: &str = "assets/mcrs/reports";
 const NAMES_FILE: &str = "names.json";
 
 fn main() {
-    if let Err(error) = write_keys(&workspace_root()) {
+    let Some(root) = workspace_root() else {
+        eprintln!("error: the working directory lies outside the workspace");
+        std::process::exit(1);
+    };
+    if let Err(error) = write_keys(&root) {
         eprintln!("error: {error}");
         std::process::exit(1);
     }
-}
-
-fn workspace_root() -> PathBuf {
-    PathBuf::from(env!("MCRS_WORKSPACE_ROOT"))
 }
 
 fn keys_files(root: &Path, dirs: &CrateDirs) -> Result<keys::Files, KeysError> {

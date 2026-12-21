@@ -47,7 +47,11 @@ pub(crate) fn local_client(extend_server: fn(&mut App), extra: impl FnOnce(&mut 
                 command_history: None,
             },
             LocalServerPlugin {
-                asset_path: concat!(env!("MCRS_WORKSPACE_ROOT"), "/assets").to_owned(),
+                asset_path: std::fs::canonicalize("../../..")
+                    .unwrap()
+                    .join("assets")
+                    .display()
+                    .to_string(),
                 data_pack: mcrs_minecraft_client_jar::vanilla_dir()
                     .expect("the vanilla data pack is installed")
                     .to_owned(),

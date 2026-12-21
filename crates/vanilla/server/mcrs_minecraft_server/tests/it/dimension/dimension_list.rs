@@ -19,9 +19,6 @@ use mcrs_minecraft_world_preset::chunk_generator::{ChunkGenerator, NoiseChunkGen
 use mcrs_minecraft_world_preset::dimension::{DimensionEntry, Dimensions};
 
 use crate::support::preset;
-
-const ASSETS: &str = concat!(env!("MCRS_WORKSPACE_ROOT"), "/assets");
-
 fn key(name: &str) -> ResourceKeyBuf<Dimension> {
     ResourceKeyBuf::from_location(name.parse().unwrap())
 }
@@ -126,7 +123,13 @@ fn booted(worlds: DimensionWorldsPlugin) -> App {
         worlds,
         ..MinecraftServerPlugins::embedded()
     };
-    plugins.core.asset_path = Some(ASSETS.to_owned());
+    plugins.core.asset_path = Some(
+        std::fs::canonicalize("../../../..")
+            .unwrap()
+            .join("assets")
+            .display()
+            .to_string(),
+    );
     plugins.network.announce_on_lan = false;
     let mut app = App::new();
     app.add_plugins(plugins);

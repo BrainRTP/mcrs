@@ -54,7 +54,7 @@ struct ReportedEntry {
 #[test]
 fn the_loaded_static_registries_number_their_entries_as_the_report() {
     let report: BTreeMap<String, ReportedRegistry> = serde_json::from_slice(
-        &std::fs::read(assets().join("mcrs/reports/registries.json")).unwrap(),
+        &std::fs::read(assets().unwrap().join("mcrs/reports/registries.json")).unwrap(),
     )
     .unwrap();
     assert!(!report.is_empty());
@@ -537,14 +537,8 @@ fn an_unreadable_registry_file_is_a_report_entry_naming_its_path() {
 #[test]
 fn an_extra_declaration_takes_the_stage_the_report_gives_its_key_or_keeps_its_own() {
     let reports = Reports {
-        datapack: include_bytes!(concat!(
-            env!("MCRS_WORKSPACE_ROOT"),
-            "/assets/mcrs/reports/datapack.json"
-        )),
-        registries: include_bytes!(concat!(
-            env!("MCRS_WORKSPACE_ROOT"),
-            "/assets/mcrs/reports/registries.json"
-        )),
+        datapack: include_bytes!("../../../../../../../assets/mcrs/reports/datapack.json"),
+        registries: include_bytes!("../../../../../../../assets/mcrs/reports/registries.json"),
     };
     let declarations = mcrs_minecraft_game_registries::registries::declarations(
         reports,

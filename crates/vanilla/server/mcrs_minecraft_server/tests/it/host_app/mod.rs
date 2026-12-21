@@ -52,7 +52,11 @@ use mcrs_minecraft_vanilla_light::LightingPlugin;
 
 pub fn add_assets(app: &mut App) {
     let roots = mcrs_minecraft_assets::packs::PackRoots {
-        assets: concat!(env!("MCRS_WORKSPACE_ROOT"), "/assets").to_owned(),
+        assets: std::fs::canonicalize("../../../..")
+            .unwrap()
+            .join("assets")
+            .display()
+            .to_string(),
         vanilla: mcrs_minecraft_client_jar::vanilla_dir()
             .expect("the vanilla data pack is installed")
             .to_owned(),
