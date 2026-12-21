@@ -36,6 +36,7 @@ pub struct ClientOptions {
     pub menu_background_blur: u8,
     pub operator_items_tab: bool,
     pub advanced_tooltips: bool,
+    pub pause_on_lost_focus: bool,
 }
 
 impl Default for ClientOptions {
@@ -58,6 +59,7 @@ impl Default for ClientOptions {
             menu_background_blur: MENU_BACKGROUND_BLUR_DEFAULT,
             operator_items_tab: false,
             advanced_tooltips: false,
+            pause_on_lost_focus: true,
         }
     }
 }
@@ -114,6 +116,7 @@ impl ClientOptions {
             menu_background_blur,
             operator_items_tab,
             advanced_tooltips,
+            pause_on_lost_focus,
         } = *after;
         let kept = *self;
         take_change(&mut self.fov, before.fov, fov);
@@ -156,6 +159,11 @@ impl ClientOptions {
             &mut self.advanced_tooltips,
             before.advanced_tooltips,
             advanced_tooltips,
+        );
+        take_change(
+            &mut self.pause_on_lost_focus,
+            before.pause_on_lost_focus,
+            pause_on_lost_focus,
         );
         *self != kept
     }
