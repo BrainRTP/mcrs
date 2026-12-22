@@ -1,11 +1,10 @@
 use crate::MinecraftEntity;
 use crate::client_view_distance::clamp_view_distance;
-use crate::enter_level_packets::enter_level_packets;
+use crate::enter_level_packets::LevelResources;
 use crate::minecraft_entity::EntityBundle;
-use crate::op_level::AnnouncedOpLevel;
 use crate::persistence;
 use crate::persistence::PersistedSnapshotExt;
-use bevy_ecs::bundle::Bundle;
+use crate::player_bundle::PlayerBundle;
 use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
@@ -17,15 +16,15 @@ use mcrs_minecraft_dimension_key::registry_keys::Dimension as DimensionKey;
 use mcrs_minecraft_engine_bus::{OutboundPlayerPacket, PacketPayload, PlayerInfoEntry, to};
 use mcrs_minecraft_engine_column_lifecycle::SimulationDistance;
 use mcrs_minecraft_engine_dimension::{Dimension, DimensionTypeId, GameRules, InDimension};
-use mcrs_minecraft_engine_entity::{Player, Rotation, Transform};
+use mcrs_minecraft_engine_entity::{Rotation, Transform};
 use mcrs_minecraft_engine_player_state::Arrival;
 use mcrs_minecraft_engine_player_state::{
-    LevelState, ListedGameMode, PlayerFileState, SentAbilities, TeleportSync, player_network_id,
+    LevelState, SentAbilities, TeleportSync, level_info_packets, player_network_id,
 };
-use mcrs_minecraft_engine_session::{Owner, PlayerViewDistance, SentChunkView};
+use mcrs_minecraft_engine_session::PlayerViewDistance;
 use mcrs_minecraft_engine_shared::{
-    DefaultGameMode, DefaultOpLevel, GameProfile, InboundPlayerSpawn, OpLevelAnnounced, OpList,
-    PersistedSnapshot, PlayerEnteredWorld, PlayerFlying, PlayerOpLevel, SavedSpawn, SpawnOverride,
+    DefaultGameMode, DefaultOpLevel, GameProfile, InboundPlayerSpawn, OpList, PersistedSnapshot,
+    PlayerEnteredWorld, PlayerFlying, PlayerOpLevel, SavedSpawn, SpawnOverride,
 };
 use mcrs_minecraft_entity_key::EntityUuid;
 use mcrs_minecraft_game_mode::{AbilitySpeeds, GameMode, PlayerGameMode};
@@ -40,21 +39,6 @@ use tracing::{debug, info};
 
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct AnnounceJoin;
-
-#[derive(Bundle, Default)]
-struct PlayerBundle {
-    teleport_state: TeleportSync,
-    view_distance: PlayerViewDistance,
-    game_mode: PlayerGameMode,
-    ability_speeds: AbilitySpeeds,
-    sent_abilities: SentAbilities,
-    flying: PlayerFlying,
-    op_level: PlayerOpLevel,
-    listed_game_mode: ListedGameMode,
-    announced_op_level: AnnouncedOpLevel,
-    file_state: PlayerFileState,
-    marker: Player,
-}
 
 const VIEW_DISTANCE_FALLBACK: u8 = 2;
 
@@ -75,9 +59,9 @@ pub(crate) fn consume_inbound_player_spawn(
     spawn_override: Option<Res<SpawnOverride>>,
     ops: Res<OpList>,
     default_op_level: Res<DefaultOpLevel>,
-    mut announced_levels: MessageWriter<OpLevelAnnounced>,
     mut entered: MessageWriter<PlayerEnteredWorld>,
     level: LevelState,
+    entry: LevelResources,
     game_rules: Option<Res<GameRules>>,
     saved_spawn: Option<Res<SavedSpawn>>,
 ) {
@@ -161,6 +145,9 @@ pub(crate) fn consume_inbound_player_spawn(
                 },
             },
         ));
+        entry.entry_packets(session, op_level, |packet| {
+            packet_writer.write(packet);
+        });
         let joined = spawn.snapshot.clone();
         let position = arrival.position_packet(login_teleport_id);
         let level_info = level.level_info();
@@ -180,21 +167,11 @@ pub(crate) fn consume_inbound_player_spawn(
                         default_mode.always_flies(),
                     )
                 });
-            enter_level_packets(
-                session,
-                op_level,
-                position,
-                abilities,
-                level_info,
-                |packet| {
-                    world.write_message(packet);
-                },
-            );
-        });
-        announced_levels.write(OpLevelAnnounced {
-            player: new_entity,
-            session,
-            level: op_level,
+            world.write_message(to(session, PacketPayload::PlayerPosition(position)));
+            world.write_message(to(session, PacketPayload::PlayerAbilities(abilities)));
+            level_info_packets(session, level_info, |packet| {
+                world.write_message(packet);
+            });
         });
         entered.write(PlayerEnteredWorld { player: new_entity });
     }
@@ -263,25 +240,21 @@ fn spawn_player_entity(
 ) -> Entity {
     commands
         .spawn((
-            EntityBundle {
-                minecraft_entity: MinecraftEntity,
-                dimension: InDimension(dim),
-                transform,
-                uuid: EntityUuid(profile.id),
-            },
-            PlayerBundle {
-                game_mode: PlayerGameMode(game_mode),
+            PlayerBundle::new(
+                EntityBundle {
+                    minecraft_entity: MinecraftEntity,
+                    dimension: InDimension(dim),
+                    transform,
+                    uuid: EntityUuid(profile.id),
+                },
+                spawn.session,
+                game_mode,
                 op_level,
-                listed_game_mode: ListedGameMode(game_mode),
-                announced_op_level: AnnouncedOpLevel(op_level),
-                view_distance,
-                ..Default::default()
-            },
-            SentChunkView::default(),
+            ),
             AnnounceJoin,
-            Owner(spawn.session),
             profile,
         ))
+        .insert(view_distance)
         .id()
 }
 
@@ -292,6 +265,7 @@ mod tests {
     use bevy_ecs::message::Messages;
     use mcrs_minecraft_dimension_key::dimension_keys::OVERWORLD;
     use mcrs_minecraft_engine_bus::GameTime;
+    use mcrs_minecraft_engine_entity::Player;
     use mcrs_minecraft_engine_player_state::GameModePlugin;
     use mcrs_minecraft_engine_session::PlayerSession;
     use mcrs_minecraft_engine_shared::PersistedRegistry;

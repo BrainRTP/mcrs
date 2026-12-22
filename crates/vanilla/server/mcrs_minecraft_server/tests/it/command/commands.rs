@@ -120,7 +120,7 @@ pub(crate) fn start_in(dimensions: &[(&str, &str)], limits: Limits) -> PlayServe
     PlayServer::start_in(command_host(limits), dimensions, &[(OPERATOR, 2)], 0)
 }
 
-fn command_host(limits: Limits) -> bevy_app::App {
+pub(crate) fn command_host(limits: Limits) -> bevy_app::App {
     let mut app = host_app::make_host_app();
     app.insert_resource(CommandLimits(limits));
     app.add_plugins(WorldClockPlugin);
@@ -321,6 +321,7 @@ fn an_operator_sees_completes_and_runs_a_plugin_command_that_a_guest_cannot() {
             "attribute",
             "damage",
             "data",
+            "difficulty",
             "echo",
             "effect",
             "environmentattribute",
@@ -2208,7 +2209,8 @@ fn the_commands_packet_does_not_depend_on_the_order_of_the_command_plugins() {
             "weather",
             "tick",
             "environmentattribute",
-            "effect"
+            "effect",
+            "difficulty"
         ]
     );
 }

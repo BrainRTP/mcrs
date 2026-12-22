@@ -6,6 +6,7 @@ mod enter_level_packets;
 mod minecraft_entity;
 mod op_level;
 mod persistence;
+mod player_bundle;
 mod player_dimension_change;
 mod player_flow_plugin;
 mod player_order;
@@ -13,7 +14,7 @@ mod player_order;
 pub use consume_inbound_player_spawn::{AnnounceJoin, InboundPlayerSpawnSet};
 pub use departure::{CarriedPlayer, Departure, PlayerTransfer};
 pub use dimension_change::DimensionChangeError;
-pub use enter_level_packets::enter_level_packets;
+pub use enter_level_packets::{EnterLevel, EnterLevelSet};
 pub use minecraft_entity::MinecraftEntity;
 pub use persistence::{
     PersistedSnapshotExt, PlayerPersistencePlugin, PlayerSaveQueue, UnreadablePlayerDat,

@@ -12,13 +12,15 @@ use mcrs_minecraft_engine_connection::run_event_loop;
 use mcrs_minecraft_engine_edge::forget_departures;
 use mcrs_minecraft_engine_entity::Transform;
 use mcrs_minecraft_engine_login::configuration::ConfigurationStatePlugin;
-use mcrs_minecraft_engine_login::login::{LoginPlugin, ProxyForwarding, SingleplayerProfile};
+use mcrs_minecraft_engine_login::login::{LoginPlugin, ProxyForwarding};
 use mcrs_minecraft_engine_login::{ConfigurationStep, LoginState};
 use mcrs_minecraft_engine_login::{ServerProfile, ShutdownPlugin, ShutdownRequest};
 use mcrs_minecraft_engine_packet_events::PacketDispatcher;
 use mcrs_minecraft_engine_player_flow::PlayerPersistencePlugin;
 use mcrs_minecraft_engine_session::{Place, Session, SessionPlacement};
-use mcrs_minecraft_engine_shared::{GameProfile, InboundPlayerDespawn, OpList, OpListEntry};
+use mcrs_minecraft_engine_shared::{
+    GameProfile, InboundPlayerDespawn, OpList, OpListEntry, WorldHost,
+};
 use mcrs_minecraft_engine_tick::BirthClock;
 use mcrs_minecraft_network::OutboundReceiver;
 use mcrs_minecraft_network::ReceivedPacket;
@@ -58,7 +60,7 @@ const OPERATOR: Uuid = Uuid::from_u128(0x0bad_cafe_0000_4000_8000_0000_0000_0001
 const STEVE: Uuid = uuid!("5627dd98-e6be-3c21-b8a8-e92344183641");
 const GUEST: Uuid = uuid!("404198aa-cc64-3021-9fdf-8766c0d0096c");
 
-fn server(host: Option<SingleplayerProfile>) -> App {
+fn server(host: Option<WorldHost>) -> App {
     let mut app = App::new();
     app.add_plugins(LoginPlugin::offline());
     app.add_plugins(AccessPlugin::default());
@@ -116,6 +118,16 @@ impl Client {
 
 fn connect(app: &mut App) -> Client {
     connect_with(app, EndpointProfile::of(PROTOCOL_26_3).unwrap())
+}
+
+fn connect_from(app: &mut App, address: &str) -> Client {
+    let client = connect(app);
+    app.world_mut()
+        .get_mut::<ServerSideConnection>(client.connection)
+        .unwrap()
+        .raw
+        .remote_addr = address.parse().unwrap();
+    client
 }
 
 fn connect_with(app: &mut App, profile: &'static EndpointProfile) -> Client {
@@ -312,8 +324,8 @@ fn switch_login_timeout_after_login_finished_closes_without_packet() {
 }
 
 #[test]
-fn a_hello_under_the_hosts_name_in_any_case_plays_as_the_host() {
-    let host = SingleplayerProfile {
+fn only_a_loopback_peer_plays_under_the_host_id() {
+    let host = WorldHost {
         name: "Host".to_owned(),
         id: OPERATOR,
     };
@@ -324,6 +336,20 @@ fn a_hello_under_the_hosts_name_in_any_case_plays_as_the_host() {
 
     let guest = hello(&mut app, "Guest", host.id);
     assert_eq!(guest.id, GUEST);
+
+    for name in ["Host", "hOST"] {
+        let mut remote = connect_from(&mut app, "192.168.1.20:40000");
+        send_hello(&mut app, &remote, name, host.id);
+        assert!(
+            !connected(&app, &remote),
+            "{name}: a remote peer never plays under the host name"
+        );
+        assert_eq!(
+            login_disconnect_reason(&remote.received(&mut app)),
+            serde_json::json!({"translate": "multiplayer.disconnect.unverified_username"}),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -534,7 +560,7 @@ fn a_login_held_for_a_save_that_never_comes_ends_after_six_hundred_ticks() {
 
 #[test]
 fn a_login_under_the_hosts_name_in_another_case_ends_the_hosts_session() {
-    let host = SingleplayerProfile {
+    let host = WorldHost {
         name: "Host".to_owned(),
         id: OPERATOR,
     };
@@ -885,12 +911,7 @@ fn loop_grant_003_a_loopback_join_that_the_whitelist_refuses_makes_no_operator()
     let mut app = server(None);
     app.insert_resource(ServerProfile::Local);
     app.insert_resource(Whitelist::default().enabled(true));
-    let mut client = connect(&mut app);
-    app.world_mut()
-        .get_mut::<ServerSideConnection>(client.connection)
-        .unwrap()
-        .raw
-        .remote_addr = "127.0.0.1:50000".parse().unwrap();
+    let mut client = connect_from(&mut app, "127.0.0.1:50000");
     send_hello(&mut app, &client, "Steve", Uuid::new_v4());
     assert_eq!(
         login_disconnect_reason(&client.received(&mut app)),
@@ -1152,7 +1173,7 @@ fn wl_enf_003_an_add_does_not_disconnect_an_operator_that_is_not_listed() {
 }
 
 fn forwarding_server() -> App {
-    let mut app = server(Some(SingleplayerProfile {
+    let mut app = server(Some(WorldHost {
         name: "Steve".to_owned(),
         id: OPERATOR,
     }));
@@ -1174,14 +1195,8 @@ fn send_answer(app: &mut App, client: &Client, message_id: i32, payload: Option<
 }
 
 fn forwarded_hello(app: &mut App) -> (Client, i32) {
-    let client = connect(app);
-    app.world_mut()
-        .get_mut::<ServerSideConnection>(client.connection)
-        .unwrap()
-        .raw
-        .remote_addr = "127.0.0.1:40000".parse().unwrap();
+    let mut client = connect_from(app, "127.0.0.1:40000");
     send_hello(app, &client, "Steve", Uuid::nil());
-    let mut client = client;
     let frames = client.received(app);
     assert_eq!(ids(&frames), [CustomQuery::ID], "only the forwarding query");
     let query = CustomQuery::decode(&mut &frames[0].body[..]).unwrap();

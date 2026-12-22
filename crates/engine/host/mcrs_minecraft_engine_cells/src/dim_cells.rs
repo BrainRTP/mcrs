@@ -20,7 +20,7 @@ use mcrs_engine_store::{
 };
 use mcrs_engine_store::{SharedStore, StoreInput};
 use mcrs_minecraft_anvil::StoredColumn;
-use mcrs_minecraft_core::Versioned;
+use mcrs_minecraft_core::{Versioned, WorldDifficulty};
 use mcrs_minecraft_engine_registries::RegistrySnapshot;
 use mcrs_minecraft_environment::{AdvanceTime, WorldClocks};
 use mcrs_minecraft_region_disk::{RegionDisk, RegionDiskError};
@@ -458,12 +458,6 @@ impl DimCells {
     }
 
     #[cfg(feature = "world-access")]
-    #[must_use]
-    pub fn cell_count(&self, label: Entity) -> usize {
-        self.dims.get(&label).map_or(0, |dim| dim.cells.len())
-    }
-
-    #[cfg(feature = "world-access")]
     pub fn cell_sub_apps_mut(&mut self, label: Entity) -> impl Iterator<Item = &mut SubApp> {
         let cells: Vec<CellId> = self.cells_of(label).collect();
         let worlds = self.worlds.get();
@@ -759,6 +753,7 @@ struct Globals {
     clocks: Option<WorldClocks>,
     advance_time: AdvanceTime,
     weather: Option<Weather>,
+    difficulty: Option<WorldDifficulty>,
     ops: Option<OpList>,
     whitelist: Option<Whitelist>,
     bans: Option<BanList>,
@@ -786,6 +781,7 @@ impl Globals {
                 .copied()
                 .unwrap_or_default(),
             weather: changed(host),
+            difficulty: changed(host),
             ops: changed(host),
             whitelist: changed(host),
             bans: changed(host),
@@ -821,6 +817,7 @@ impl Globals {
             clocks: self.clocks.clone(),
             advance_time: self.advance_time,
             weather: self.weather,
+            difficulty: self.difficulty,
             ops: self.ops.clone(),
             whitelist: self.whitelist.clone(),
             bans: self.bans.clone(),

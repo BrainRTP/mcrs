@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mcrs_minecraft_codec::default_true;
-use mcrs_minecraft_core::VERSION;
+use mcrs_minecraft_core::{VERSION, WorldDifficulty};
 use mcrs_minecraft_game_rule::{GameRuleDefinition, GameRuleValueType};
 use mcrs_minecraft_game_rule_key::game_rule_keys::GameRule;
 use mcrs_minecraft_nbt_serde::nbt_int_array;
@@ -82,24 +82,6 @@ impl Default for RespawnData {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Difficulty {
-    Peaceful,
-    Easy,
-    #[default]
-    Normal,
-    Hard,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DifficultySettings {
-    pub difficulty: Difficulty,
-    pub hardcore: bool,
-    pub locked: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DataPacks {
@@ -142,7 +124,7 @@ pub struct LevelDat {
     pub last_played: i64,
     pub game_type: i32,
     pub spawn: RespawnData,
-    pub difficulty_settings: DifficultySettings,
+    pub difficulty_settings: WorldDifficulty,
     pub allow_commands: bool,
     pub initialized: bool,
     pub data_packs: DataPacks,
@@ -163,7 +145,7 @@ impl Default for LevelDat {
             last_played: 0,
             game_type: 0,
             spawn: RespawnData::default(),
-            difficulty_settings: DifficultySettings::default(),
+            difficulty_settings: WorldDifficulty::default(),
             allow_commands: false,
             initialized: true,
             data_packs: DataPacks::default(),
@@ -583,7 +565,7 @@ struct RawLevelData {
     #[serde(default)]
     spawn: Option<RawRespawnData>,
     #[serde(default)]
-    difficulty_settings: Option<DifficultySettings>,
+    difficulty_settings: Option<WorldDifficulty>,
     #[serde(rename = "allowCommands", default)]
     allow_commands: Option<bool>,
     #[serde(default = "default_true")]

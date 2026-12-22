@@ -7,7 +7,7 @@ use bevy_ecs::schedule::{ScheduleLabel, SystemSet};
 use bevy_ecs::system::{Res, ResMut};
 use bevy_ecs::world::World;
 use mcrs_engine_cell::{SubAppWorld, Tick};
-use mcrs_minecraft_core::Versioned;
+use mcrs_minecraft_core::{Versioned, WorldDifficulty};
 use mcrs_minecraft_engine_column_lifecycle::{ColumnTraceLog, HotTicket, LoadCentres, TraceEvent};
 use mcrs_minecraft_engine_entity::Player;
 use mcrs_minecraft_engine_registries::RegistrySnapshot;
@@ -56,6 +56,7 @@ pub struct DimInput {
     pub(crate) clocks: Option<WorldClocks>,
     pub(crate) advance_time: AdvanceTime,
     pub(crate) weather: Option<Weather>,
+    pub(crate) difficulty: Option<WorldDifficulty>,
     pub(crate) ops: Option<OpList>,
     pub(crate) whitelist: Option<Whitelist>,
     pub(crate) bans: Option<BanList>,
@@ -185,6 +186,9 @@ fn apply_input(world: &mut World, _tick: Tick, input: DimInput) {
     }
     if let Some(weather) = input.weather {
         world.insert_resource(weather);
+    }
+    if let Some(difficulty) = input.difficulty {
+        world.insert_resource(difficulty);
     }
     if let Some(ops) = input.ops {
         world.insert_resource(ops);
@@ -371,6 +375,7 @@ mod tests {
             clocks: None,
             advance_time: AdvanceTime(true),
             weather: None,
+            difficulty: None,
             ops: None,
             whitelist: None,
             bans: None,
