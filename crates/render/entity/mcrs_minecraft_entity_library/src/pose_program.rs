@@ -6,7 +6,7 @@ use mcrs_minecraft_entity_animation::{
     LoopMode, Rig, TimeUpdate, VectorValue,
 };
 use mcrs_minecraft_entity_model::BakedGeometry;
-use mcrs_molang::{Expression, QuerySlot, VariableSlot};
+use mcrs_molang::{Expression, QuerySlot, Rate, VariableSlot};
 use mcrs_molang_gpu::{ChannelClass, InputRange, PureInput, PureProgram};
 
 pub(crate) const SAMPLE_LIMIT: f32 = 1.0e6;
@@ -79,6 +79,40 @@ impl InputLayout {
             || !self.variables.is_empty()
             || !self.channels.is_empty()
             || self.entries.iter().any(|entry| entry.weight.is_some())
+    }
+
+    #[must_use]
+    pub fn needs_frame_update(&self, rig: &Rig) -> bool {
+        self.variables
+            .iter()
+            .any(|input| !rig.variable_changes_only_on_ticks(input.slot))
+            || !self.channels.is_empty()
+            || self.entries.len() != rig.animate.len()
+            || rig
+                .animate
+                .iter()
+                .zip(&self.entries)
+                .any(|(entry, inputs)| {
+                    let Some(clip) = entry_clip(rig, entry) else {
+                        return true;
+                    };
+                    matches!(inputs.time, ClipTime::Value(_))
+                        || !rig.changes_only_on_ticks(&entry.weight)
+                        || !rig.changes_only_on_ticks(&clip.blend_weight)
+                        || !is_non_positive_constant(&clip.start_delay)
+                        || (clip.length > 0.0
+                            && clip.loop_mode == LoopMode::Once
+                            && match &clip.time_update {
+                                TimeUpdate::Clock => inputs.time == ClipTime::Unread,
+                                TimeUpdate::Expression(expression) => {
+                                    expression.as_constant().is_none()
+                                }
+                            })
+                })
+            || self.queries.iter().any(|input| {
+                rig.slot_query(input.slot)
+                    .is_none_or(|query| query.rate() != Rate::EntityTick)
+            })
     }
 
     fn query_value(&self, slot: QuerySlot) -> Option<usize> {
@@ -967,5 +1001,154 @@ mod tests {
     fn a_rig_can_read_more_values_than_any_shipped_rig() {
         let program = make_var_rig(100).unwrap();
         assert_eq!(program.inputs.values, 101);
+    }
+
+    const GEOMETRY: &str = r#"{"format_version": "1.12.0", "minecraft:geometry": [{
+        "description": {"identifier": "geometry.spinner", "texture_width": 16, "texture_height": 16},
+        "bones": [{"name": "body", "pivot": [0, 0, 0]}]}]}"#;
+    const CONTROLLERS: &str = r#"{"render_controllers": {"controller.render.spinner": {
+        "geometry": "Geometry.default", "textures": ["Texture.default"]}}}"#;
+
+    const FRAME_UPDATE_CASES: [(&str, &str, &str, bool); 17] = [
+        (
+            "tick query constant loop",
+            r#"{"animate": ["spin"]}"#,
+            r#"{"loop": true, "animation_length": 1.0, "bones": {"body": {"rotation": ["q.hurt_time * 5", 0, 0]}}}"#,
+            false,
+        ),
+        (
+            "tick query once clip",
+            r#"{"animate": ["spin"]}"#,
+            r#"{"loop": false, "animation_length": 1.0, "bones": {"body": {"rotation": ["q.hurt_time * 5", 0, 0]}}}"#,
+            true,
+        ),
+        (
+            "tick rate entry weight",
+            r#"{"animate": [{"spin": "q.is_in_water"}]}"#,
+            r#"{"bones": {"body": {"rotation": ["q.hurt_time * 5", 0, 0]}}}"#,
+            false,
+        ),
+        (
+            "frame rate query",
+            r#"{"animate": ["spin"]}"#,
+            r#"{"bones": {"body": {"rotation": ["q.time_of_day * 360", 0, 0]}}}"#,
+            true,
+        ),
+        (
+            "once clip with pure expression time",
+            r#"{"animate": ["spin"]}"#,
+            r#"{"loop": false, "animation_length": 1.0, "anim_time_update": "q.frame_alpha", "bones": {"body": {"rotation": ["q.hurt_time * 5", 0, 0]}}}"#,
+            true,
+        ),
+        (
+            "hold on last frame tick query",
+            r#"{"animate": ["spin"]}"#,
+            r#"{"loop": "hold_on_last_frame", "animation_length": 1.0, "bones": {"body": {"rotation": ["q.hurt_time * 5", 0, 0]}}}"#,
+            false,
+        ),
+        (
+            "tick rate blend weight",
+            r#"{"animate": ["spin"]}"#,
+            r#"{"loop": true, "blend_weight": "q.is_in_water", "bones": {"body": {"rotation": ["q.hurt_time * 5", 0, 0]}}}"#,
+            false,
+        ),
+        (
+            "start delay",
+            r#"{"animate": ["spin"]}"#,
+            r#"{"loop": true, "animation_length": 1.0, "start_delay": 2.0, "bones": {"body": {"rotation": ["q.hurt_time * 5", 0, 0]}}}"#,
+            true,
+        ),
+        (
+            "state channel",
+            r#"{"animate": ["spin"]}"#,
+            r#"{"loop": true, "animation_length": 1.0, "bones": {"body": {"rotation": ["math.random(0, 5)", 0, 0]}}}"#,
+            true,
+        ),
+        (
+            "variable input",
+            r#"{"pre_animation": ["v.turn = q.time_of_day;"], "animate": ["spin"]}"#,
+            r#"{"loop": true, "animation_length": 1.0, "bones": {"body": {"rotation": ["v.turn * 5", 0, 0]}}}"#,
+            true,
+        ),
+        (
+            "cpu time expression",
+            r#"{"animate": ["spin"]}"#,
+            r#"{"anim_time_update": "q.anim_time + q.hurt_time", "bones": {"body": {"rotation": ["q.anim_time * 5", 0, 0]}}}"#,
+            true,
+        ),
+        (
+            "tick query once clip on the clip clock",
+            r#"{"animate": ["spin"]}"#,
+            r#"{"loop": false, "animation_length": 1.0, "bones": {"body": {"rotation": ["q.anim_time * 5 + q.hurt_time", 0, 0]}}}"#,
+            false,
+        ),
+        (
+            "frame rate entry weight",
+            r#"{"animate": [{"spin": "q.modified_move_speed"}]}"#,
+            r#"{"bones": {"body": {"rotation": ["q.hurt_time * 5", 0, 0]}}}"#,
+            true,
+        ),
+        (
+            "frame rate blend weight",
+            r#"{"animate": ["spin"]}"#,
+            r#"{"loop": true, "blend_weight": "q.modified_move_speed", "bones": {"body": {"rotation": ["q.hurt_time * 5", 0, 0]}}}"#,
+            true,
+        ),
+        (
+            "variable set once",
+            r#"{"initialize": ["v.speed = 90;"], "animate": ["spin"]}"#,
+            r#"{"loop": true, "bones": {"body": {"rotation": ["q.life_time * v.speed", 0, 0]}}}"#,
+            false,
+        ),
+        (
+            "variable from a tick query",
+            r#"{"pre_animation": ["v.turn = q.hurt_time;"], "animate": ["spin"]}"#,
+            r#"{"loop": true, "bones": {"body": {"rotation": ["v.turn * 5", 0, 0]}}}"#,
+            false,
+        ),
+        (
+            "variable that accumulates",
+            r#"{"initialize": ["v.turn = 0;"], "pre_animation": ["v.turn = v.turn + q.hurt_time;"], "animate": ["spin"]}"#,
+            r#"{"loop": true, "bones": {"body": {"rotation": ["v.turn * 5", 0, 0]}}}"#,
+            true,
+        ),
+    ];
+
+    #[test]
+    fn needs_frame_update_distinguishes_tick_only_from_frame_animated_rigs() {
+        for (name, scripts, clip, expected) in FRAME_UPDATE_CASES {
+            let entity = format!(
+                r#"{{"minecraft:client_entity": {{"description": {{"identifier": "test:spinner",
+                "geometry": {{"default": "geometry.spinner"}}, "textures": {{"default": "spinner"}},
+                "animations": {{"spin": "animation.spinner.spin"}},
+                "scripts": {scripts},
+                "render_controllers": ["controller.render.spinner"]}}}}}}"#
+            );
+            let animations = format!(
+                r#"{{"format_version": "1.8.0", "animations": {{"animation.spinner.spin": {clip}}}}}"#
+            );
+            let pack = EntityPack::load([
+                ("entity/spinner.entity.json", entity.as_str()),
+                ("geometry/spinner.json", GEOMETRY),
+                ("render_controllers/spinner.json", CONTROLLERS),
+                ("animations/spinner.json", animations.as_str()),
+            ]);
+            assert!(
+                pack.diagnostics.is_empty(),
+                "{name}: {:?}",
+                pack.diagnostics
+            );
+            let rig = &pack.entities[0].rig;
+            let program = PoseProgram::generate(rig, &[0], &[]).unwrap();
+            assert_eq!(program.inputs.needs_frame_update(rig), expected, "{name}");
+        }
+        assert_eq!(
+            EntityQuery::HeadXRotation(Some(0)).rate(),
+            Rate::EntityFrame
+        );
+        assert_eq!(
+            EntityQuery::HeadYRotation(Some(0)).rate(),
+            Rate::EntityFrame
+        );
     }
 }
