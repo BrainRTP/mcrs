@@ -67,7 +67,7 @@
 181: { state: wip, title: "Direction: one dimension on many nodes for thousands of players" }
 182: { state: wip, title: "Direction: vanilla gameplay and behaviour tests on the scaling architecture" }
 183: { state: undecided, title: "Blocks react to their neighbours and to time as in vanilla" }
-185: { state: partial }
+185: { state: works }
 186: { state: wip, title: "Scheduled block and fluid ticks, saved with the chunk" }
 187: { state: wip, title: "Block events queued per tick and delivered in order" }
 189: { state: wip, title: "Block placing: specification and plugin" }
@@ -156,8 +156,8 @@
 523: { state: partial }
 524: { state: wip, title: "Remove the names of the game's code from comments outside world generation" }
 537: { state: wip, title: "Decision: one implemented version, and the network edge translates client protocols down to 1.21.6" }
-538: { state: wip, title: "Translate between the targeted protocol and 26.3 at the network edge" }
-539: { state: wip, title: "Translation steps for every release down to 1.21.6" }
+538: { state: works, title: "Translate between the targeted protocol and 26.3 at the network edge" }
+539: { state: works, title: "Translation steps for every release down to 1.21.6" }
 545: { state: wip, title: "Library crates hold no locks or atomics without a measured reason" }
 546: { state: wip, title: "Create and remove dimension worlds while the server runs, and move players between them" }
 566: { state: partial, title: "Direction: library code without shared ownership, locks, trait objects or hot-path allocation" }
@@ -191,7 +191,7 @@
 908: { state: wip, title: "Batched /fill by section, plus /setblock and /clone" }
 910: { state: wip, title: "Save block entities from live state and entities in their chunks" }
 912: { state: wip, title: "Operator commands: kick, list, say, msg, stop, save-all, give and title" }
-914: { state: wip, title: "Pin the target to the 26.4 release when it ships" }
+914: { state: works, title: "Pin the target to the 26.4 release when it ships" }
 916: { state: wip, title: "Chat rate limit and mute" }
 917: { state: wip, title: "Cancellable break and place message, and spawn protection with a radius" }
 918: { state: wip, title: "Run the server: config file, release build, restart on crash, world backup" }
@@ -209,7 +209,7 @@
 1013: { state: works }
 1014: { state: works }
 1017: { state: works }
-1021: { state: partial }
+1021: { state: works }
 1022: { state: works }
 1023: { state: partial }
 1027: { state: works }
@@ -256,9 +256,9 @@
 1155: { state: works }
 1160: { state: partial, title: "Split the client GUI into crates by screen" }
 1161: { state: wip, title: "Pack layering: decide where configured extra data packs sit relative to mcrs and beta packs" }
-1175: { state: wip, title: "Worldgen preview: write the area as region files and its climate as JSON" }
+1175: { state: works, title: "Worldgen preview: write the area as region files and its climate as JSON" }
 1180: { state: wip, title: "Tick systems read the wall clock through column streams and the bridge" }
-1181: { state: wip }
+1181: { state: works }
 1182: { state: wip, title: "Lint facts go stale when the lint driver changes" }
 1183: { state: wip, title: "ecs-lint does not follow calls into crates without Bevy" }
 1185: { state: works }
@@ -266,7 +266,7 @@
 1190: { state: works }
 1192: { state: works }
 1194: { state: works }
-1196: { state: wip, title: "The client draws no crosshair" }
+1196: { state: works, title: "The client draws no crosshair" }
 1198: { state: works }
 1200: { state: works }
 1202: { state: wip, title: "Client terrain arenas grow to about 2 GB while the player stands still" }
