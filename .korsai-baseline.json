@@ -1533,18 +1533,8 @@
     },
     {
       "rule": "pub-without-workspace-user",
-      "key": "mcrs_minecraft_engine_column_streams::hot_ticket::HotTicket",
-      "fingerprint": "73823aa53be1f021"
-    },
-    {
-      "rule": "pub-without-workspace-user",
       "key": "mcrs_minecraft_engine_columns::stored_column::RawBlockEntities",
       "fingerprint": "55cedc8e5e65858d"
-    },
-    {
-      "rule": "pub-without-workspace-user",
-      "key": "mcrs_minecraft_engine_connection::connection::ServerSideConnection::disconnect",
-      "fingerprint": "1e1b333745c1e9fc"
     },
     {
       "rule": "pub-without-workspace-user",
@@ -6055,11 +6045,6 @@
       "rule": "unwired-code",
       "key": "mcrs_minecraft_datapack::pack::AvailablePack::zip",
       "fingerprint": "8177390d5d0f7ca0"
-    },
-    {
-      "rule": "unwired-code",
-      "key": "mcrs_minecraft_datapack::pack::PackStack::enabled_features",
-      "fingerprint": "d37fc63a4e2173c9"
     },
     {
       "rule": "unwired-code",
