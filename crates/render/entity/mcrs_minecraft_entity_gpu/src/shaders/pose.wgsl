@@ -1,11 +1,10 @@
-const PALETTE: u32 = #{PALETTE}u;
-const DEFINITION: u32 = #{DEFINITION}u;
-const DEATH_FLIP: f32 = #{DEATH_FLIP};
 const NO_INPUT: u32 = 0xffffffffu;
 
 var<private> rotation: array<vec3<f32>, PALETTE>;
 var<private> position: array<vec3<f32>, PALETTE>;
 var<private> scale: array<vec3<f32>, PALETTE>;
+var<private> relative_to_entity: array<bool, PALETTE>;
+var<private> rest: array<vec3<f32>, PALETTE>;
 
 struct PoseContext {
     input: u32,
@@ -27,14 +26,7 @@ fn input_value(ctx: PoseContext, index: u32) -> f32 {
     if (ctx.input == NO_INPUT) {
         return 0.0;
     }
-    return inputs[ctx.input].values[index];
-}
-
-fn clip_start(ctx: PoseContext, index: u32) -> f32 {
-    if (ctx.input == NO_INPUT) {
-        return 0.0;
-    }
-    return bitcast<f32>(inputs[ctx.input].clips[index].y);
+    return inputs[ctx.input * INPUT_VALUES + index];
 }
 
 fn catmull_rom(p0: vec3<f32>, p1: vec3<f32>, p2: vec3<f32>, p3: vec3<f32>, alpha: f32) -> vec3<f32> {
@@ -70,12 +62,14 @@ fn write_model_bones(model: ModelRecord, first: u32) {
         var turn = vec3<f32>(bone.rest_x, bone.rest_y, bone.rest_z);
         var offset = vec3<f32>(0.0);
         var size = vec3<f32>(bone.scale_x, bone.scale_y, bone.scale_z);
+        var relative = false;
         if (palette < PALETTE) {
             let animated = rotation[palette];
             turn = turn + vec3<f32>(-animated.x, -animated.y, animated.z);
             let moved = position[palette];
             offset = vec3<f32>(-moved.x, moved.y, moved.z);
             size = size * scale[palette];
+            relative = relative_to_entity[palette];
         }
         let pivot = vec3<f32>(bone.pivot_x, bone.pivot_y, bone.pivot_z);
         let turned = rotation_z(turn.z) * rotation_y(turn.y) * rotation_x(turn.x);
@@ -91,7 +85,29 @@ fn write_model_bones(model: ModelRecord, first: u32) {
         } else {
             let parent_linear = read_linear(first + parent);
             let parent_translation = read_translation(first + parent);
-            write_rows(first + index, parent_linear * linear, parent_linear * translation + parent_translation);
+            if (relative) {
+                let placed = parent_linear * (offset + pivot) + parent_translation;
+                write_rows(first + index, linear, placed - linear * pivot);
+            } else {
+                write_rows(first + index, parent_linear * linear, parent_linear * translation + parent_translation);
+            }
+        }
+    }
+}
+
+fn read_rest(state: StateRecord, mask: u32) {
+    for (var after = 4u; after > 0u; after = after - 1u) {
+        let layer = after - 1u;
+        if ((mask & (1u << layer)) == 0u) {
+            continue;
+        }
+        let model = models[layer_word(state, layer) & 0xffffu];
+        for (var index = 0u; index < model.bone_count; index = index + 1u) {
+            let bone = bones[model.first_bone + index];
+            let palette = bone.parent_palette >> 16u;
+            if (palette < PALETTE) {
+                rest[palette] = vec3<f32>(-bone.rest_x, -bone.rest_y, bone.rest_z);
+            }
         }
     }
 }
@@ -149,11 +165,16 @@ fn pose(@builtin(global_invocation_id) id: vec3<u32>) {
         rotation[palette] = vec3<f32>(0.0);
         position[palette] = vec3<f32>(0.0);
         scale[palette] = vec3<f32>(1.0);
+        relative_to_entity[palette] = false;
+        rest[palette] = vec3<f32>(0.0);
+    }
+    let mask = layer_mask(state);
+    if (READS_REST) {
+        read_rest(state, mask);
     }
     pose_offsets(ctx);
 
     var first = entry.y;
-    let mask = layer_mask(state);
     for (var layer = 0u; layer < 4u; layer = layer + 1u) {
         if ((mask & (1u << layer)) != 0u) {
             let model = models[layer_word(state, layer) & 0xffffu];

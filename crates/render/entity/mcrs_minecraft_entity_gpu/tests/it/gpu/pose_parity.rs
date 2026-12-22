@@ -9,8 +9,8 @@ use mcrs_minecraft_entity_animation::{
 };
 use mcrs_minecraft_entity_gpu::{EntityGpu, FrameUniform, RigBuffer};
 use mcrs_minecraft_entity_library::{
-    CULL_VALID, Capacities, CullRecord, DefinitionTables, EntityLibrary, PackEntity, StateRecord,
-    TickRecord, f16_up, input_record,
+    CULL_VALID, Capacities, CullRecord, DefinitionTables, EntityLibrary, InputFrame, PackEntity,
+    StateRecord, TickRecord, f16_up, input_record,
 };
 use mcrs_minecraft_entity_view::{EntityViews, Freshness, SlotArena};
 use mcrs_minecraft_fixtures::fixture;
@@ -24,29 +24,29 @@ struct PoseArtefact {
 }
 
 #[derive(Deserialize)]
-struct PoseCase {
-    model: String,
-    layer: String,
-    inputs: Inputs,
+pub(super) struct PoseCase {
+    pub(super) model: String,
+    pub(super) layer: String,
+    pub(super) inputs: Inputs,
 }
 
 #[derive(Deserialize)]
-struct Inputs {
-    walk_position: f64,
-    walk_speed: f64,
-    head_yaw_degrees: f64,
-    head_pitch_degrees: f64,
-    age_ticks: f64,
+pub(super) struct Inputs {
+    pub(super) walk_position: f64,
+    pub(super) walk_speed: f64,
+    pub(super) head_yaw_degrees: f64,
+    pub(super) head_pitch_degrees: f64,
+    pub(super) age_ticks: f64,
     #[serde(default)]
-    swimming: bool,
+    pub(super) swimming: bool,
     #[serde(default)]
-    clip_start_ticks: BTreeMap<String, Option<f64>>,
+    pub(super) clip_start_ticks: BTreeMap<String, Option<f64>>,
     #[serde(skip)]
-    player: Option<PlayerState>,
+    pub(super) player: Option<PlayerState>,
 }
 
 #[derive(Clone, Copy, Default)]
-struct PlayerState {
+pub(super) struct PlayerState {
     pose: &'static str,
     swim_amount: f64,
     fall_flying: bool,
@@ -143,10 +143,10 @@ const STARTED_CLIPS: [(&str, Option<&str>); 4] = [
     ("idle_water", None),
 ];
 
-const TICK: u32 = 100_000;
+pub(super) const TICK: u32 = 100_000;
 
-struct CaseQueries<'a> {
-    inputs: &'a Inputs,
+pub(super) struct CaseQueries<'a> {
+    pub(super) inputs: &'a Inputs,
 }
 
 impl QuerySource for CaseQueries<'_> {
@@ -224,7 +224,7 @@ fn geometry_of(case: &PoseCase) -> &'static str {
 }
 
 fn animate(rig: &Rig, inputs: &Inputs, vm: &mut ScalarVm) -> EntityAnimation {
-    let mut entity = EntityAnimation::new(rig);
+    let mut entity = EntityAnimation::new(rig, 0);
     entity.update(
         rig,
         vm,
@@ -251,7 +251,7 @@ fn animate(rig: &Rig, inputs: &Inputs, vm: &mut ScalarVm) -> EntityAnimation {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-struct Errors {
+pub(super) struct Errors {
     rotation: f32,
     position: f32,
     scale: f32,
@@ -338,45 +338,59 @@ fn locals(transforms: &[Affine3A], parents: &[Option<usize>]) -> Vec<Affine3A> {
         .collect()
 }
 
-fn write_case(
-    arena: &mut SlotArena,
-    tables: &DefinitionTables,
+struct CaseSpec<'a> {
+    tables: &'a DefinitionTables,
     definition: usize,
     geometry: usize,
-    entity: &PackEntity,
-    animation: &EntityAnimation,
-    inputs: &Inputs,
+    entity: &'a PackEntity,
+    inputs: &'a Inputs,
+}
+
+fn write_case(
+    arena: &mut SlotArena,
+    spec: &CaseSpec<'_>,
+    animation: &mut EntityAnimation,
+    vm: &mut ScalarVm,
+    pose: &mut Pose,
 ) -> u32 {
     let slot = arena.allocate();
-    let age = inputs.age_ticks.floor() as i32;
-    let program = tables.program.as_ref().unwrap();
+    let age = spec.inputs.age_ticks.floor() as i32;
+    let program = spec.tables.program.as_ref().unwrap();
     let uses_input = program.inputs.is_used();
+    let state = StateRecord {
+        definition: spec.definition as u16,
+        layer_mask: 1,
+        layers: [
+            [spec.tables.models[spec.geometry].unwrap(), 0],
+            [0; 2],
+            [0; 2],
+            [0; 2],
+        ],
+        hurt_start: -1e9,
+        scale: f16_up(1.0),
+        section: u32::MAX,
+        clock_offset: TICK as i32 - age,
+        input: if uses_input { slot } else { u32::MAX },
+        ..StateRecord::default()
+    };
     if uses_input {
-        arena.write_input(
-            slot,
-            input_record(&program.inputs, &entity.rig, animation, age as f32),
+        let mut record = Vec::new();
+        input_record(
+            InputFrame {
+                layout: &program.inputs,
+                rig: &spec.entity.rig,
+                state: &state,
+                clock: age as f32,
+            },
+            animation,
+            vm,
+            pose,
+            &mut record,
         );
+        arena.write_input(slot, &record);
     }
-    arena.write_state(
-        slot,
-        StateRecord {
-            definition: definition as u16,
-            layer_mask: 1,
-            layers: [
-                [tables.models[geometry].unwrap(), 0],
-                [0; 2],
-                [0; 2],
-                [0; 2],
-            ],
-            hurt_start: -1e9,
-            scale: f16_up(1.0),
-            section: u32::MAX,
-            clock_offset: TICK as i32 - age,
-            input: if uses_input { slot } else { u32::MAX },
-            ..StateRecord::default()
-        },
-    );
-    let pitch = (inputs.head_pitch_degrees / 180.0 * 32767.0).round() as i16;
+    arena.write_state(slot, state);
+    let pitch = (spec.inputs.head_pitch_degrees / 180.0 * 32767.0).round() as i16;
     arena.write_tick(
         slot,
         TICK,
@@ -384,10 +398,10 @@ fn write_case(
             block: [0, 64, 0],
             fraction: [0; 3],
             body_yaw: 0,
-            head_yaw: TickRecord::turn_from_degrees(inputs.head_yaw_degrees as f32),
+            head_yaw: TickRecord::turn_from_degrees(spec.inputs.head_yaw_degrees as f32),
             pitch,
-            walk_position: (inputs.walk_position as f32).to_bits(),
-            walk_speed: (inputs.walk_speed as f32).to_bits(),
+            walk_position: (spec.inputs.walk_position as f32).to_bits(),
+            walk_speed: (spec.inputs.walk_speed as f32).to_bits(),
         },
         Freshness::Fresh,
     );
@@ -402,14 +416,18 @@ fn write_case(
     slot
 }
 
-struct Slot<'a> {
-    case: &'a PoseCase,
-    entity: &'a PackEntity,
-    geometry: usize,
-    reference: Vec<Affine3A>,
+pub(super) struct Slot<'a> {
+    pub(super) case: &'a PoseCase,
+    pub(super) entity: &'a PackEntity,
+    pub(super) layers: Vec<DrawnLayer>,
 }
 
-fn compare_with_cpu<'a>(
+pub(super) struct DrawnLayer {
+    pub(super) geometry: usize,
+    pub(super) reference: Vec<Affine3A>,
+}
+
+pub(super) fn compare_with_cpu<'a>(
     gpu: &support::Gpu,
     entity_gpu: &EntityGpu,
     library: &EntityLibrary,
@@ -430,39 +448,51 @@ fn compare_with_cpu<'a>(
         let base = definition * capacities.full_rigs as usize;
         for &[slot, first_bone] in &visible[base..base + count] {
             let found = &slots[&slot];
-            let baked = found.entity.geometries[found.geometry].as_ref().unwrap();
-            let gpu_transforms: Vec<Affine3A> = (0..baked.bones.len())
-                .map(|bone| {
-                    let at = (first_bone as usize + bone) * 3;
-                    let [r0, r1, r2] = [bones[at], bones[at + 1], bones[at + 2]].map(Vec4::from);
-                    Affine3A::from_cols_array(&[
-                        r0.x, r1.x, r2.x, r0.y, r1.y, r2.y, r0.z, r1.z, r2.z, r0.w, r1.w, r2.w,
-                    ])
-                })
-                .collect();
-            let parents: Vec<Option<usize>> = baked.bones.iter().map(|bone| bone.parent).collect();
-            let gpu_locals = locals(&gpu_transforms, &parents);
-            let cpu_locals = locals(&found.reference, &parents);
-            for ((bone, gpu_local), cpu_local) in
-                baked.bones.iter().zip(&gpu_locals).zip(&cpu_locals)
-            {
-                let (ratio, difference) = compare(
-                    &decompose(*gpu_local, bone.pivot),
-                    &decompose(*cpu_local, bone.pivot),
-                );
-                assert!(
-                    ratio <= 1.0,
-                    "{} / {} {:?} bone {}: {difference:?}\ngpu {gpu_local:?}\ncpu {cpu_local:?}",
-                    found.case.model,
-                    found.case.layer,
-                    found.case.inputs.clip_start_ticks,
-                    bone.name,
-                );
-                worst = worst.max(ratio);
-                errors
-                    .entry(found.case.model.as_str())
-                    .or_default()
-                    .max(difference);
+            let mut first_bone = first_bone as usize;
+            for layer in &found.layers {
+                let baked = found.entity.geometries[layer.geometry].as_ref().unwrap();
+                let gpu_transforms: Vec<Affine3A> = (0..baked.bones.len())
+                    .map(|bone| {
+                        let at = (first_bone + bone) * 3;
+                        let [r0, r1, r2] =
+                            [bones[at], bones[at + 1], bones[at + 2]].map(Vec4::from);
+                        Affine3A::from_cols_array(&[
+                            r0.x, r1.x, r2.x, r0.y, r1.y, r2.y, r0.z, r1.z, r2.z, r0.w, r1.w, r2.w,
+                        ])
+                    })
+                    .collect();
+                let parents: Vec<Option<usize>> =
+                    baked.bones.iter().map(|bone| bone.parent).collect();
+                let gpu_locals = locals(&gpu_transforms, &parents);
+                let cpu_locals = locals(&layer.reference, &parents);
+                for ((bone, gpu_local), cpu_local) in
+                    baked.bones.iter().zip(&gpu_locals).zip(&cpu_locals)
+                {
+                    assert!(
+                        gpu_local.is_finite() && cpu_local.is_finite(),
+                        "{} bone {}: gpu {gpu_local:?}, cpu {cpu_local:?}",
+                        found.case.model,
+                        bone.name,
+                    );
+                    let (ratio, difference) = compare(
+                        &decompose(*gpu_local, bone.pivot),
+                        &decompose(*cpu_local, bone.pivot),
+                    );
+                    assert!(
+                        ratio <= 1.0,
+                        "{} / {} {:?} bone {}: {difference:?}\ngpu {gpu_local:?}\ncpu {cpu_local:?}",
+                        found.case.model,
+                        found.case.layer,
+                        found.case.inputs.clip_start_ticks,
+                        bone.name,
+                    );
+                    worst = worst.max(ratio);
+                    errors
+                        .entry(found.case.model.as_str())
+                        .or_default()
+                        .max(difference);
+                }
+                first_bone += baked.bones.len();
             }
             seen += 1;
         }
@@ -488,6 +518,7 @@ fn the_gpu_pose_of_each_case_agrees_with_the_cpu_animation() {
     let mut artefact: PoseArtefact = serde_json::from_str(&fixture("entity_poses").text()).unwrap();
     artefact.cases.extend(player_cases());
     let mut arena = SlotArena::new();
+    arena.set_input_values(library.input_values());
     let mut vm = ScalarVm::new();
     let mut slots: HashMap<u32, Slot<'_>> = HashMap::new();
     for case in &artefact.cases {
@@ -505,7 +536,7 @@ fn the_gpu_pose_of_each_case_agrees_with_the_cpu_animation() {
             .unwrap();
         let baked = entity.geometries[geometry].as_ref().unwrap();
         let inputs = &case.inputs;
-        let animation = animate(&entity.rig, inputs, &mut vm);
+        let mut animation = animate(&entity.rig, inputs, &mut vm);
         let mut reference_animation = animation.clone();
         let binding = PoseBinding::new(&entity.rig, baked);
         let mut pose = Pose::new(&entity.rig);
@@ -513,15 +544,27 @@ fn the_gpu_pose_of_each_case_agrees_with_the_cpu_animation() {
         let reference = binding.model_transforms(baked, &pose);
 
         let slot = write_case(
-            &mut arena, tables, definition, geometry, entity, &animation, inputs,
+            &mut arena,
+            &CaseSpec {
+                tables,
+                definition,
+                geometry,
+                entity,
+                inputs,
+            },
+            &mut animation,
+            &mut vm,
+            &mut pose,
         );
         slots.insert(
             slot,
             Slot {
                 case,
                 entity,
-                geometry,
-                reference,
+                layers: vec![DrawnLayer {
+                    geometry,
+                    reference,
+                }],
             },
         );
     }

@@ -52,32 +52,22 @@ pub struct StateRecord {
     pub input: u32,
 }
 
+impl StateRecord {
+    pub fn drawn_models(&self) -> impl Iterator<Item = u16> + '_ {
+        self.layers
+            .iter()
+            .enumerate()
+            .filter(|(layer, _)| self.layer_mask & (1 << layer) != 0)
+            .map(|(_, [model, _])| *model)
+    }
+}
+
 pub const MAX_LAYERS: usize = 4;
 pub const STATE_BABY: u32 = 1;
 pub const STATE_DYING: u32 = 16;
 pub const STATE_STOPPED: u32 = 32;
 pub const STATE_HIDDEN_SHIFT: u32 = 16;
 pub const HIDEABLE_ENTRIES: usize = 16;
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct InputRecord {
-    pub values: [f32; INPUT_VALUES],
-    pub clips: [ClipSlot; CLIP_SLOTS],
-}
-
-pub const INPUT_VALUES: usize = 32;
-pub const CLIP_SLOTS: usize = 4;
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct ClipSlot {
-    pub clip: u16,
-    pub flags: u16,
-    pub start: f32,
-}
-
-pub const CLIP_PLAYING: u16 = 1;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -90,7 +80,6 @@ pub struct ScatterEntry {
 const _: () = assert!(size_of::<TickRecord>() == 32);
 const _: () = assert!(size_of::<CullRecord>() == 16);
 const _: () = assert!(size_of::<StateRecord>() == 48);
-const _: () = assert!(size_of::<InputRecord>() == 160);
 const _: () = assert!(size_of::<ScatterEntry>() == 40);
 
 #[must_use]

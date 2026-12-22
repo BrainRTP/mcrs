@@ -213,25 +213,39 @@ goes into the state record when it changes. A bit of the active layer mask that 
 that the layer draws nothing in this state: for example a pig with no saddle, or a texture
 expression with the value `''`.
 
-### 4.5 Input record, 96 B
+### 4.5 Input record, 4 B for each value
 
 The input record holds the values that the CPU computes and the GPU channels read:
 
-- up to sixteen `f32` values (64 B). Each value is a query of the pose input kind `tick` or
-  `tick_pt` that a `Pure` channel reads, or the result of a `State` channel
-  (`docs/molang.md`, section 10.2);
-- four clip slots, each with a clip id `u16`, a flags word `u16` and a start time `f32`, a value
-  of `C` (32 B).
+- a query of the pose input kind `tick` or `tick_pt` that a `Pure` channel reads;
+- a script variable (`variable.*`) that a `Pure` channel reads;
+- the result of a `State` channel axis;
+- the weight of an `animate` entry;
+- the start time of a clip, a value of `C`;
+- the time of a clip that the CPU computes.
 
-A mob gets an input record only when its client entity definition needs one: it has a `State`
-channel, a `Pure` channel that reads a `tick` or `tick_pt` query, or an animation controller.
-The pig needs none of these. Its channels read only the tick record, the state record and the
-clock.
+Each value is one `f32`. All records have the size of the largest record of the loaded
+definitions. A definition with fewer values uses the first values of its record.
+Section 10.2 of `docs/molang.md` states the rules.
+
+A mob gets an input record only when its client entity definition needs one. The same section
+lists the conditions. The pig needs no input record. Its channels read only the tick record, the
+state record and the clock.
 
 The CPU batch VM evaluates the `State` channels, the scripts, the animation controllers and the
-render controllers in each frame, for each visible mob. It skips an evaluation when no input of
-that evaluation changed, as `docs/spec/client-entity-definition.md`, CENT-SCR-006, allows. It
-writes a value of the input record in each frame in which the value changes. The values are
+render controllers in each frame, for each mob with an input record. The CPU does not know which
+mobs are visible, because the cull runs on the GPU. It skips an evaluation when no input of
+that evaluation changed, as `docs/spec/client-entity-definition.md`, CENT-SCR-006, allows. The
+weights of the `animate` list are one evaluation: the CPU computes them again only when an input
+of one of them changed. The CPU computes the weights in each frame when one of these conditions is
+true:
+
+- a weight draws a random number;
+- a weight reads a variable that a weight writes;
+- a weight writes a variable that another expression also writes;
+- a delay, an `anim_time_update` or a `blend_weight` of a clip writes a variable that a weight reads.
+
+The CPU writes a value of the input record in each frame in which the value changes. The values are
 those of the frame, so the GPU does not interpolate them.
 
 An evaluation that depends on the number of frames (a variable that the script reads and writes,
@@ -239,8 +253,12 @@ a controller during a transition or a cross-fade) runs in each frame, also for a
 visible. For another mob that is not visible, the CPU can skip the evaluation. It brings the mob
 up to date before the next draw of the mob, or before a CPU reader needs the values.
 
-A controller writes the clip slots when its state changes. A cross-fade needs only the start
-time and the duration, so the GPU computes the weight.
+The CPU does not cull the mobs with an input record. A clip instance keeps the time of its start,
+which depends on the weight of each frame. A cull also saves nothing when all mobs are visible.
+The benchmark `input_record` of `mcrs_minecraft_entity_library` measures the cost of 1000 mobs.
+
+A controller writes the start times of its clips when its state changes. A cross-fade needs only
+the start time and the duration, so the GPU computes the weight.
 
 ### 4.6 Light
 
@@ -265,8 +283,8 @@ The upload volume is bounded by the number of mobs that change in a tick: 200,00
 give 6.4 MB of tick records per tick. On the web tier, the scatter pass reads 64 B and writes
 64 B for each moving mob: 6 MB and 0.24 ms for 47,000 mobs, in the frame of each tick (budget
 note, section 4.10). Idle mobs cost no upload, because the clock needs no write. The state
-records add 48 B for each mob with a changed state. The input records add up to 96 B for each
-visible mob with a changed value in a frame.
+records add 48 B for each mob with a changed state. The input records add up to one
+record for each mob with a changed value in a frame.
 
 ## 5. Passes
 
