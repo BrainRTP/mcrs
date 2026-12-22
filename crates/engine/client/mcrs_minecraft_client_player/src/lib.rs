@@ -1,6 +1,7 @@
 mod abilities;
 mod apply_entity_data;
 mod client_player_plugin;
+mod experience;
 mod game_mode;
 mod hardcore_mode;
 mod health_packets;
