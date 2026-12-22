@@ -1,5 +1,6 @@
 pub mod attack_input;
 pub mod block_target;
+mod boss_bars;
 pub mod client_world_plugin;
 mod eye_in_water;
 pub mod frame_target;
@@ -10,6 +11,7 @@ pub mod request_respawn;
 pub mod scripted_input;
 mod send_chat;
 pub mod wheel_input;
+pub use boss_bars::{BossBarArrival, BossBarMotion, WorldDarkness};
 pub use eye_in_water::{EyeInWater, EyeInWaterSystems};
 pub use gui_tick::{GuiTick, GuiTickPlugin};
 pub use send_chat::SendChat;

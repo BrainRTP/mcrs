@@ -195,7 +195,7 @@ Use the crate that owns the item. Do not write a second copy.
 
 ### sound
 
-- `mcrs_minecraft_sound`: Sound events
+- `mcrs_minecraft_sound`: Sound events, sound categories and sound positions
 - `mcrs_minecraft_sound_key`: The keys of the sound event registry and the block sound set registry
 
 ### value
@@ -229,6 +229,7 @@ Use the crate that owns the item. Do not write a second copy.
 - `mcrs_atomic_file`: Atomic file replacement: write a temporary file beside the target, sync it and rename it, and sync a directory
 - `mcrs_minecraft_anvil`: Anvil chunk records: parse_chunk, write_chunk, the stored column, and the saved ticks, structure starts and retrogen data
 - `mcrs_minecraft_attribute_key`: The attribute vocabulary of an entity: the attribute keys, their definitions, their modifier operations and the fold of a base value and its modifiers
+- `mcrs_minecraft_boss_bar`: The parts of a boss bar: id, name, progress, look and flags, with the wire codecs of the look and the flags
 - `mcrs_minecraft_command_tree`: The nodes of the command tree that the commands packet carries
 - `mcrs_minecraft_container_click`: The content of a container click as a plain value: the click kind, the button and the clicked menu entry, with its wire codec
 - `mcrs_minecraft_datapack`: The stack of data packs or resource packs: pack selection, pack.mcmeta, overlays, filters and the files each pack contributes
@@ -251,6 +252,7 @@ Use the crate that owns the item. Do not write a second copy.
 - `mcrs_minecraft_scheduled_tick`: Scheduled block and fluid ticks: tick kinds, urgency, pending ticks and the scheduling view over a volume
 - `mcrs_minecraft_static_registry`: The StaticEntry trait and the helpers that number the entries of a static registry by protocol id
 - `mcrs_minecraft_structure_piece`: The saved form of a structure piece: the piece tags of the chunk record, their registry of piece types and its keys
+- `mcrs_minecraft_team`: The collision rule, the name tag visibility, the options and the settings of a team, and the team packet action, with their wire codecs
 - `mcrs_minecraft_trim`: The values of the trim material and trim pattern registries
 - `mcrs_minecraft_variant_file`: The loaded files of the mob variant registries with spawn conditions and their spawn selectors
 - `mcrs_minecraft_world_preset`: The world presets and the dimension list: dimension entries, chunk generators and the world preset keys
@@ -594,11 +596,12 @@ Use the crate that owns the item. Do not write a second copy.
 
 ### gui
 
+- `mcrs_minecraft_gui_chat`: The chat of a Minecraft client over a world: the log, the overlay, the chat screen and the command suggestions
 - `mcrs_minecraft_gui_container`: The container screens of a Minecraft client: the survival inventory and the chest menus, their clicks, gestures, item tooltips and backgrounds
 - `mcrs_minecraft_gui_creative`: The creative screen of a Minecraft client: its tabs, search, scroller, clicks and item tooltips
 - `mcrs_minecraft_gui_debug`: The F3 debug screen of a Minecraft client, its overlay toggle, the chunk map and the light levels view
 - `mcrs_minecraft_gui_figure`: The player figure of a Minecraft inventory screen: its entity, its pose and its projection into the GUI
-- `mcrs_minecraft_gui_hud`: The HUD of a Minecraft client over a world: hotbar, crosshair, health, game mode switcher and chat
+- `mcrs_minecraft_gui_hud`: The HUD of a Minecraft client over a world: hotbar, crosshair, health, titles, boss bars and game mode switcher
 - `mcrs_minecraft_gui_in_world`: The screens over a running world of a Minecraft client: the pause menu, the pause overlay and the death screen
 - `mcrs_minecraft_gui_options`: The options screens of a Minecraft client: the options, video, accessibility, controls and mouse settings
 - `mcrs_minecraft_gui_session`: The screens that follow the session of a Minecraft client: the title, the connection loss, the level loading and the message screens

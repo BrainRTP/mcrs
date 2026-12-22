@@ -25,10 +25,11 @@ use mcrs_minecraft_environment_attribute::MoonPhase;
 use mcrs_minecraft_environment_key::registry_keys::WorldClock as WorldClockKey;
 
 use crate::rain_fog::{CameraCell, RainFogFactor, rain_fog_target, step_rain_fog};
+use mcrs_minecraft_boss_bar::BossBarFlags;
 use mcrs_minecraft_client_camera::{PlayerCamera, UnderwaterVisionTicks, underwater_vision};
 use mcrs_minecraft_client_session::LocalPlayer;
-use mcrs_minecraft_client_world::EyeInWater;
-use mcrs_minecraft_fog::{CameraMedium, FogInputs, FogParameters, SkyDraw};
+use mcrs_minecraft_client_world::{EyeInWater, WorldDarkness};
+use mcrs_minecraft_fog::{CameraMedium, DenseFog, FogInputs, FogParameters, SkyDraw};
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
 use mcrs_minecraft_mob_effect::{
     ActiveEffects, DarknessBlend, blindness_strength, night_vision_strength,
@@ -305,6 +306,7 @@ fn build_sky_environment(
     commands.insert_resource(environment);
     commands.insert_resource(SkyFrame {
         uniform: SkyUniform::default(),
+        world_darkness: 0.0,
         effects: key.effects,
     });
 }
@@ -368,6 +370,8 @@ struct Viewer<'w, 's> {
     >,
     rain_fog: Res<'w, RainFogFactor>,
     render_distance: Res<'w, RenderDistance>,
+    world_darkness: Option<Res<'w, WorldDarkness>>,
+    boss_bar_flags: Query<'w, 's, &'static BossBarFlags>,
 }
 
 impl Viewer<'_, '_> {
@@ -381,6 +385,20 @@ impl Viewer<'_, '_> {
         *medium
     }
 
+    fn world_darkness(&self, partial_tick: f32) -> f32 {
+        self.world_darkness
+            .as_deref()
+            .map_or(0.0, |darkness| darkness.at(partial_tick))
+    }
+
+    fn dense_fog(&self) -> DenseFog {
+        if self.boss_bar_flags.iter().any(BossBarFlags::dense_fog) {
+            DenseFog::On
+        } else {
+            DenseFog::Off
+        }
+    }
+
     fn fog_inputs(&self, partial_tick: f32, environment: FogInputs) -> FogInputs {
         let (camera, medium) = *self.camera;
         let mut inputs = FogInputs {
@@ -389,6 +407,8 @@ impl Viewer<'_, '_> {
             view_east: camera.forward().x,
             rain_fog_factor: self.rain_fog.0,
             camera_y: camera.translation().y,
+            world_darkness: self.world_darkness(partial_tick),
+            dense_fog: self.dense_fog(),
             ..environment
         };
         if let Some((ticks, in_water, game_mode, effects, blend)) = self.player.as_deref() {
@@ -501,6 +521,7 @@ fn evaluate_sky(
     }
     frame.set_if_neq(SkyFrame {
         uniform: environment.uniform(&values, &view),
+        world_darkness: viewer.world_darkness(partial),
         effects,
     });
 }
@@ -543,6 +564,7 @@ fn extract_sky(
     }
     let sky = ExtractedSky {
         uniform: frame.uniform,
+        world_darkness: frame.world_darkness,
         effects,
         celestials: textures.celestials.id(),
         clouds: textures.clouds.id(),

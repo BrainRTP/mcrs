@@ -1,0 +1,20 @@
+[package]
+name = "mcrs_minecraft_team"
+description = "The collision rule, the name tag visibility, the options and the settings of a team, and the team packet action, with their wire codecs"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bitfield-struct.workspace = true
+mcrs_minecraft_text = { workspace = true, optional = true }
+mcrs_minecraft_wire = { workspace = true, optional = true }
+
+[features]
+default = []
+wire = ["dep:mcrs_minecraft_text", "dep:mcrs_minecraft_wire"]
