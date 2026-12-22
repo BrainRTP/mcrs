@@ -8,6 +8,10 @@ audience: [rust, jvm]
 stability: wip
 tracking: [60, 287, 291, 293, 294, 321]
 sources:
+  - crates/wire/mcrs_minecraft_protocol/src/packet_error.rs
+  - crates/network/mcrs_minecraft_network/src/join_error.rs
+  - crates/network/mcrs_minecraft_network/src/packet_io_error.rs
+  - crates/network/mcrs_minecraft_network_server/src/listen_error.rs
   - crates/network/mcrs_minecraft_network_server/src/status.rs
   - crates/network/mcrs_minecraft_network/Cargo.toml
   - crates/wire/mcrs_minecraft_protocol/Cargo.toml
@@ -51,7 +55,7 @@ sources:
   - crates/data/protocol/mcrs_minecraft_client_column/src/column_decode_error.rs
 verified:
   snapshot: "26.4"
-  commit: c61b11c4a
+  commit: a4cd32cb2
   date: 2026-12-22
 ---
 import { fact } from '~/lib/facts.mjs';
@@ -69,7 +73,7 @@ Publishing the protocol, network and game data crates waits for a decision.[^321
 
 ```toml
 [dependencies]
-mcrs_minecraft_protocol = { git = "https://github.com/PfauLabs/mcrs", rev = "c61b11c4aefd4710dcd1b8c0a515a6fd60fcfbb7", default-features = false }
+mcrs_minecraft_protocol = { git = "https://github.com/PfauLabs/mcrs", rev = "a4cd32cb26d60d67c7dbf23a829843c89341eba9", default-features = false }
 ```
 
 Cargo finds the crate by its name inside the repository, so the same `git` URL works for every mcrs crate. Use one `rev` for all of them in your dependency tree.
@@ -116,7 +120,7 @@ Several lower-layer APIs are usable before their engine integration: `GameRulePr
 
 The crates are not all ready to publish or package. A crate that reads files outside its own folder at build time needs those files to be packaged too. Known cases are `crates/wire/core/mcrs_minecraft_core/src/version.rs`, which reads `assets/minecraft/version.json`, and the status response of the listener in `crates/network/mcrs_minecraft_network_server/src/status.rs`, which embeds `assets/mcrs/server-icon.png`. A git dependency works because Cargo checks out the whole repository.[^321]
 
-Several public protocol and network APIs still return `anyhow` errors. Framing already has a typed `FrameError` with `is_incomplete()`, and `PacketDecoder::try_next_packet()` returns `Ok(None)` when it needs more bytes. A caller can distinguish an incomplete frame from a malformed one without matching error text.
+The packet, connection and login crates return their own error types, so a caller can match on a failure. `PacketError` of `mcrs_minecraft_protocol` separates a codec error from a frame error, `mcrs_minecraft_network` has `PacketIoError` and `JoinError`, and `mcrs_minecraft_network_server` has `ListenError` and `EncodeError`.[^pr1422] Framing has a typed `FrameError` with `is_incomplete()`, and `PacketDecoder::try_next_packet()` returns `Ok(None)` when it needs more bytes. A caller can distinguish an incomplete frame from a malformed one without matching error text.
 
 The programs under [`examples/`](https://github.com/PfauLabs/mcrs/tree/main/examples) are workspace members and take their dependencies with `workspace = true`, so they need the repository's workspace. The smallest tutorial is [Parse SNBT in your own project](/docs/en/crates/hello-nbt/). Its external-project setup was not retested in this docs check either.
 
@@ -130,3 +134,4 @@ mcrs has no artifact on Maven Central and no plugin jar that you drop into a fol
 [^287]: <Status issue={287} /> Plans the minimal server, lobby and arena examples.
 [^288]: <Status issue={288} /> Workspace members under `examples/`, each with a dependency-tree test.
 [^437]: <Status issue={437} /> The decision against a facade or an API crate: the public surface is the crates and plugins.
+[^pr1422]: <Status pr={1422} state="works" /> Replaces `anyhow` in the packet, connection and login crates with one error type per crate.

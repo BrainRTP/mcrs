@@ -3,7 +3,7 @@ title: Индекс спецификаций
 description: Где в docs/spec описан каждый домен игрового поведения, какой префикс id правил он использует и как читать метки происхождения.
 sidebar:
   order: 4
-translated_from: c61b11c4a
+translated_from: a4cd32cb2
 ---
 import { fact } from '~/lib/facts.mjs';
 
@@ -63,6 +63,7 @@ Id правила, например `CMD-TP-013`, состоит из префи
 | Модели блоков и свет | `block-model-resolution.md`, `block-face-bake.md`, `block-entity-models.md`, `block-smooth-light.md`, `client-sign-text.md` | `BMR`, `BFB`, `BEM`, `BSL`, `SIGN` |
 | Клиент: модели предметов | `item-model.md` | `IMD-*` |
 | Звуковая подсистема | `client-sound.md`, `server-sounds.md` | `CSND-*`, `SSND-*` |
+| Клиент: слои ресурс-паков | `resource-pack-layers.md` | `RPL-*` |
 
 Запись в индексе означает, что спецификация есть. Она не подтверждает готовность к реализации или наличие работающего поведения. В `client-knowledge.md` и `reach.md` еще есть непроведенные эксперименты и правила с меткой `source_suggested`. В `client-crosshair.md`, `dialog.md`, `block-connections.md` и `text-component.md` тоже остались нерешенные случаи. Имена и размеры спрайтов прицела подтверждены ассетами, часть правил диалогов и соединений блоков - фикстурами, у вывода текста тоже есть подтвержденные фикстурами правила. Ни один из этих фактов не делает спецификацию готовой целиком. Состояние реализации [подтверждений соединения](/docs/ru/reference/glossary/) и проверок досягаемости описано на странице [Совпадение с ванилью](/docs/ru/concepts/parity/).
 

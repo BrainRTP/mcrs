@@ -3,7 +3,7 @@ title: Использование крейтов в своем проекте
 description: Как подключить крейт mcrs через git-зависимость с закрепленным rev и nightly-компилятором. Публикация на crates.io пока не работает.
 sidebar:
   order: 3
-translated_from: c61b11c4a
+translated_from: a4cd32cb2
 ---
 import { fact } from '~/lib/facts.mjs';
 
@@ -20,7 +20,7 @@ import Status from '~/components/Status.astro';
 
 ```toml
 [dependencies]
-mcrs_minecraft_protocol = { git = "https://github.com/PfauLabs/mcrs", rev = "c61b11c4aefd4710dcd1b8c0a515a6fd60fcfbb7", default-features = false }
+mcrs_minecraft_protocol = { git = "https://github.com/PfauLabs/mcrs", rev = "a4cd32cb26d60d67c7dbf23a829843c89341eba9", default-features = false }
 ```
 
 Cargo находит крейт по имени внутри репозитория, поэтому один и тот же адрес в `git` подходит для любого крейта mcrs. Для всех них в дереве зависимостей указывайте один `rev`.
@@ -67,7 +67,7 @@ cargo tree -e normal --prefix none | grep -i -E "bevy|tokio" || echo "no bevy, n
 
 Не все крейты готовы к публикации и упаковке. Если крейт при сборке читает файлы вне своей папки, их тоже нужно включить в пакет. Известные случаи - `crates/wire/core/mcrs_minecraft_core/src/version.rs`, который читает `assets/minecraft/version.json`, и ответ о статусе слушателя в `crates/network/mcrs_minecraft_network_server/src/status.rs`, который встраивает `assets/mcrs/server-icon.png`. Git-зависимость работает, потому что Cargo клонирует весь репозиторий.[^321]
 
-Некоторые публичные API протокола и сети все еще возвращают ошибки `anyhow`. У фрейминга уже есть тип `FrameError` с методом `is_incomplete()`, а `PacketDecoder::try_next_packet()` возвращает `Ok(None)`, когда нужны дополнительные байты. Вызывающий код может отличить неполный фрейм от некорректного без сравнения текста ошибок.
+Крейты пакетов, соединения и логина возвращают собственные типы ошибок, поэтому вызывающий код может разобрать сбой через `match`. `PacketError` из `mcrs_minecraft_protocol` отделяет ошибку кодека от ошибки фрейма, в `mcrs_minecraft_network` есть `PacketIoError` и `JoinError`, а в `mcrs_minecraft_network_server` - `ListenError` и `EncodeError`.[^pr1422] У фрейминга есть тип `FrameError` с методом `is_incomplete()`, а `PacketDecoder::try_next_packet()` возвращает `Ok(None)`, когда нужны дополнительные байты. Вызывающий код может отличить неполный фрейм от некорректного без сравнения текста ошибок.
 
 Программы в [`examples/`](https://github.com/PfauLabs/mcrs/tree/main/examples) входят в workspace и берут зависимости через `workspace = true`, поэтому им нужен workspace репозитория. Самый маленький туториал - [Разбор SNBT в своем проекте](/docs/ru/crates/hello-nbt/). Его настройка для внешнего проекта при этой проверке документации тоже не тестировалась заново.
 
@@ -81,3 +81,4 @@ cargo tree -e normal --prefix none | grep -i -E "bevy|tokio" || echo "no bevy, n
 [^287]: <Status issue={287} /> Планирует примеры минимального сервера, лобби и арены.
 [^288]: <Status issue={288} /> Примеры как члены workspace в `examples/`, каждый с тестом дерева зависимостей.
 [^437]: <Status issue={437} /> Решение не делать фасад или API-крейт: публичная поверхность - сами крейты и плагины.
+[^pr1422]: <Status pr={1422} state="works" /> Заменяет `anyhow` в крейтах пакетов, соединения и логина на свой тип ошибки в каждом крейте.

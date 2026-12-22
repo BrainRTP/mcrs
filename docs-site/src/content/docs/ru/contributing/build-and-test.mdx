@@ -3,7 +3,7 @@ title: Сборка и тесты
 description: Как запустить тесты mcrs локально, что проверяет CI и как перезаписать устаревший blessed-файл.
 sidebar:
   order: 2
-translated_from: c61b11c4a
+translated_from: a4cd32cb2
 ---
 import { fact } from '~/lib/facts.mjs';
 import Status from '~/components/Status.astro';
@@ -88,7 +88,7 @@ Workflow `.github/workflows/checks.yml` запускается на каждом
 | Форк | `fork-lint`, `fork-clippy` и `fork-test`, каждый на машине GitHub `ubuntu-24.04`. Они стартуют с кешей сборки, которые workflow `cache-warm` сохраняет на `main` раз в неделю и при смене `Cargo.lock` или тулчейна. |
 | Push в `main` | `static` и `test`, а также `client-jar-cache`, который сохраняет клиентский jar игры для остальных job. |
 
-Триггер `portability` в CI не запускается. Запускайте его сами, когда меняете зависимости, feature-флаги или слой крейта.
+Триггер `portability` в CI не запускается. Запускайте его сами, когда меняете зависимости или feature-флаги.
 
 Если pull request из ветки этого репозитория меняет крейт генерации мира, крейт шума или биомов либо оракул блочных сущностей, запускается еще и job `worldgen-full`. На собственном раннере проекта он гоняет профиль `full` для каждого измененного крейта из этой группы и для крейтов группы, которые от него зависят.
 

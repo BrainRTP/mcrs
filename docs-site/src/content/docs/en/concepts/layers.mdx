@@ -8,6 +8,8 @@ audience: [rust, jvm, contributor]
 stability: changing
 tracking: [60, 180, 287, 321, 460, 545, 566, 784]
 sources:
+  - crates/wire/core/mcrs_minecraft_core/src/version.rs
+  - xtask/src/layer_dependencies.rs
   - README.md
   - AGENTS.md
   - CLAUDE.md
@@ -34,7 +36,7 @@ sources:
   - crates/render/gui/mcrs_minecraft_font/Cargo.toml
 verified:
   snapshot: "26.4"
-  commit: c61b11c4a
+  commit: a4cd32cb2
   date: 2026-12-22
 ---
 import { fact } from '~/lib/facts.mjs';
@@ -84,7 +86,7 @@ The project aims for "Minecraft as a set of crates". This is how far that goes o
 
 In CI, {fact('crates_no_bevy')} packages build without Bevy, and a check in `xtask/src/checks.rs` fails when a crate below layer 5 requires Bevy. {fact('crates_no_std')} packages also build without std, for the target `wasm32v1-none`, and {fact('crates_wasm32')} build for a browser, for the target `wasm32-unknown-unknown`.
 
-The crates are not published on crates.io. Two things block that: some crates embed files from outside their folder, and the protocol and network APIs return `anyhow` errors.[^321] A git dependency works, and [Use the crates in your project](/docs/en/crates/use-as-library/) covers that route.
+The crates are not published on crates.io. One thing blocks that: some crates embed files from outside their folder.[^321] A git dependency works, and [Use the crates in your project](/docs/en/crates/use-as-library/) covers that route.
 
 The first library examples live in [`examples/`](https://github.com/PfauLabs/mcrs/tree/main/examples). Each one is a workspace package with a list of crates it must not link in `examples/dependencies.json`, and CI fails when one of those crates enters its dependency tree.[^288]
 

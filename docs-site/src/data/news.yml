@@ -2,9 +2,9 @@
   date: '2026-12-22'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: c61b11c4a
-  commits: 108
-  prs: 108
+  to: a4cd32cb2
+  commits: 114
+  prs: 114
   authors: 4
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -65,6 +65,22 @@
     ru: "После подтвержденного телепорта сохраняется поворот, который прислал клиент, подтверждение с нечисловыми значениями отключает клиента, а широковещательные пакеты уходят только соединениям в игровом состоянии."
     prs: [1305, 1313]
     issues: []
+  - en: "A sword attack on the ground also sweeps nearby mobs, an attack while the player falls deals a critical hit, and attacks add food exhaustion; attack sounds and sweep particles are still missing."
+    ru: "Удар мечом на земле задевает соседних мобов размашистым ударом, удар в падении наносит критический урон, а атаки добавляют истощение; звуков атаки и частиц размашистого удара пока нет."
+    prs: [1396]
+    issues: []
+  - en: "The client stays on the Joining world screen until the columns around the player are loaded and lit, and MCRS_JOIN_DISTANCE sets how many columns the server waits for, from 0 to 32 with a default of 3."
+    ru: "Клиент остается на экране Joining world, пока колонки вокруг игрока не загружены и не освещены, а MCRS_JOIN_DISTANCE задает, скольких колонок сервер ждет: от 0 до 32, по умолчанию 3."
+    prs: [1371]
+    issues: []
+  - en: "A Creative player who leaves in flight joins in flight again, and a plugin changes the game mode of a player with the ChangeGameMode event."
+    ru: "Игрок в креативе, который вышел в полете, после входа снова летит, а плагин меняет режим игры игрока событием ChangeGameMode."
+    prs: [1390]
+    issues: [1214]
+  - en: "A program that builds the client can pass resource packs that load above the vanilla pack, and a broken file of a pack affects only what that file gives."
+    ru: "Программа, которая собирает клиент, может передать ресурс-паки, и они загружаются поверх ванильного пака, а сломанный файл пака влияет только на то, что этот файл дает."
+    prs: [1380]
+    issues: [1300]
   - en: "Crates now live in folders by layer under crates/, there are eight layers, and many crates were cut or renamed by capability, so paths and crate names change in code that depends on mcrs."
     ru: "Крейты разложены по папкам слоев в crates/, слоев стало восемь, многие крейты разделены или переименованы по назначению, поэтому в зависимом коде меняются пути и имена крейтов."
     prs: [1248, 1251, 1262]
@@ -94,6 +110,10 @@
     ru: "Custom payload игрового состояния типизирован на сервере и на клиенте, а в сетевом слое появились профиль конечной точки для каждого допустимого протокола и точки для преобразования кадров."
     prs: [1316, 1378]
     issues: [1301]
+  - en: "The packet, connection and login crates return their own error types instead of anyhow, so a caller can match on a failure, and a check keeps anyhow out of the dependencies of library crates."
+    ru: "Крейты пакетов, соединения и логина возвращают собственные типы ошибок вместо anyhow, так что вызывающий код разбирает сбой через match, а проверка не пускает anyhow в зависимости библиотечных крейтов."
+    prs: [1422]
+    issues: []
   - en: "A client plugin can take mouse wheel notches before the hotbar scrolls, and the offscreen frame period is a field of OffscreenPlugin that MCRS_OFFSCREEN_FPS also sets."
     ru: "Клиентский плагин может забрать щелчки колеса мыши до прокрутки хотбара, а период кадра без окна задается полем OffscreenPlugin или переменной MCRS_OFFSCREEN_FPS."
     prs: [1373, 1409]
@@ -104,6 +124,8 @@
     issues: []
   breaking: []
   all:
+  - pr: 1422
+    title: "refactor!: return typed errors from the packet and login crates"
   - pr: 1415
     title: "feat(command): let summon spawn a warden"
   - pr: 1409
@@ -118,12 +140,16 @@
     title: "build: read workspace paths at run time instead of compile time"
   - pr: 1397
     title: "fix(network,recorder): remove TCP timing races in RawConnection::flush and tee tests"
+  - pr: 1396
+    title: "feat(player-attack): implement sweep attacks, crits, player KB, and exhaustion"
   - pr: 1393
     title: "fix(mcp): report exited and zombie clients in client_state and wait"
   - pr: 1392
     title: "fix(entity-render): fit entity frame buffer capacities to device storage limits"
   - pr: 1391
     title: "feat(font): resolve default keybind labels in ClientLanguage"
+  - pr: 1390
+    title: "fix(player): restore saved creative flight on join"
   - pr: 1389
     title: "feat(inventory): limit creative hotbar pick up all and drag to hotbar entries"
   - pr: 1387
@@ -132,14 +158,20 @@
     title: "feat(gui): draw italic text"
   - pr: 1384
     title: "feat(client): add F1 guard, F3+A/D/N/P chords, and chord movement suppression"
+  - pr: 1380
+    title: "feat(assets): load resource packs above the vanilla pack"
   - pr: 1379
     title: "feat(inventory): add mode-agnostic player slot write action"
   - pr: 1378
     title: "feat(network): add typed play-state custom payloads"
+  - pr: 1377
+    title: "docs(spec): add client-sound and server-sounds specifications"
   - pr: 1373
     title: "feat(client): configure the offscreen frame period"
   - pr: 1372
     title: "feat(persistence): make the host the owner of persisted codecs"
+  - pr: 1371
+    title: "fix(login): prepare the spawn before the configuration ends"
   - pr: 1370
     title: "feat(translation): join from vanilla clients 1.21.6 to 26.3 through hops as rules"
   - pr: 1369

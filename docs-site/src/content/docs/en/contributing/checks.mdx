@@ -43,7 +43,7 @@ sources:
   - issue:1183
 verified:
   snapshot: "26.4"
-  commit: c61b11c4a
+  commit: a4cd32cb2
   date: 2026-12-22
 ---
 import { fact } from '~/lib/facts.mjs';
@@ -60,14 +60,14 @@ Each trigger runs a fixed set of checks. Run `scripts/hooks/run-checks` with no 
 | `edit` | `fmt` |
 | `commit` | `comments`, `registry-model`, `parity`, `fmt` |
 | `push` | `comments`, `registry-model`, `parity`, `fmt` |
-| `lint` | `comments`, `registry-model`, `parity`, `fmt`, `keys`, `crate-map`, `ecs-lint`, `debt`, `unused-dependencies` |
+| `lint` | `comments`, `registry-model`, `parity`, `fmt`, `keys`, `crate-map`, `layer-dependencies`, `ecs-lint`, `debt`, `unused-dependencies` |
 | `clippy` | `clippy` |
 | `test` | The tests of changed crates and their dependents, plus doctests when core, resource or voxel is selected. |
-| `portability` | `no-bevy`, `layers`, `layer-dependencies`, `profiles`, `example-dependencies`, `wasm32`, `no-std`, `own-features` |
+| `portability` | `no-bevy`, `layers`, `profiles`, `example-dependencies`, `wasm32`, `no-std`, `own-features` |
 | `full` | The whole test suite, exhaustive sweeps included. |
 | `gpu` | The tests of the crates that depend on wgpu. |
 
-`edit`, `commit` and `push` run on your machine. `lint`, `clippy` and `test` run in CI on every pull request. `portability` does not run in CI, so run it yourself before you push a change to dependencies, features or layers.
+`edit`, `commit` and `push` run on your machine. `lint`, `clippy` and `test` run in CI on every pull request. `portability` does not run in CI, so run it yourself before you push a change to dependencies or features.
 
 ## Checks
 
@@ -86,7 +86,7 @@ Each trigger runs a fixed set of checks. Run `scripts/hooks/run-checks` with no 
 | `no-bevy` | {fact('crates_no_bevy')} packages must build without Bevy. |
 | `no-std` | {fact('crates_no_std')} packages must build for a target without std. |
 | `wasm32` | {fact('crates_wasm32')} packages must build for wasm32. |
-| `layer-dependencies` | A crate under `crates/` depends only on crates of its own layer directory and the layers below it. Only render and app crates depend on a render crate, and a render crate depends on no network or engine crate. A path outside `crates/` is only a dev-dependency. |
+| `layer-dependencies` | A crate under `crates/` depends only on crates of its own layer directory and the layers below it. Only render and app crates depend on a render crate, and a render crate depends on no network or engine crate. A path outside `crates/` is only a dev-dependency. A crate under `crates/` has `anyhow` only as a dev-dependency, because its errors have a type that a caller can match on. |
 | `profiles` | The stand-alone dependency tree of each crate in `crates/profiles.json` holds nothing that its profile refuses. The profiles are proxy, translating proxy, bot, minigame server, online world map, model and structure viewer, kernel caller and anti-cheat. For example, the play-state packet crates of a proxy must not link inventory layout or rules. |
 | `own-features` | Each changed crate and its dependents build with only their own features, so no crate leans on a feature that another crate of the workspace turns on. |
 | `example-dependencies` | Each package under `examples/` obeys its normal dependency policy in `examples/dependencies.json`. A pattern that starts with `!` exempts the names it matches from the other patterns. A failure shows the dependency path. |

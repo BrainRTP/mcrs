@@ -312,7 +312,7 @@ sources:
   - crates/data/item/mcrs_minecraft_item_table/src/stack_with_table.rs
 verified:
   snapshot: "26.4"
-  commit: c61b11c4a
+  commit: a4cd32cb2
   date: 2026-12-22
 ---
 import { fact } from '~/lib/facts.mjs';
@@ -382,7 +382,7 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | Crate | Description | No Bevy | no_std | wasm32 |
 |---|---|---|---|---|
 | `mcrs_minecraft_cipher` | The AES-128 CFB8 stream cipher of the connection and the key and initial vector of one direction | yes | yes | - |
-| `mcrs_minecraft_codec` | Serde helpers for the data pack and NBT: bounded numbers, compact lists, colours, flags, lenient readers, values of either of two forms and the default checks | yes | - | - |
+| `mcrs_minecraft_codec` | Serde helpers for the data pack and NBT: bounded numbers, compact lists, colours, flags, lenient readers, object-only values, values of either of two forms and the default checks | yes | - | - |
 | `mcrs_minecraft_core` | Directions and axes, cave surfaces, rotation and mirror, heightmap names, codec helpers such as is_default, and the game version | yes | - | - |
 | `mcrs_minecraft_fixtures` | Oracle fixtures by name, checked against the corpus version | yes | - | - |
 | `mcrs_minecraft_key_exchange` | The login key exchange of both forms on the server and the client side: the key pairs, the exchanges and the cipher keys they establish | yes | yes | - |
@@ -433,7 +433,7 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_client_jar` | Locates, downloads and unpacks the vanilla client jar | yes | - | - |
 | `mcrs_minecraft_command_tree` | The nodes of the command tree that the commands packet carries | yes | - | - |
 | `mcrs_minecraft_container_click` | The content of a container click as a plain value: the click kind, the button and the clicked menu entry, with its wire codec | yes | yes | - |
-| `mcrs_minecraft_datapack` | The data pack stack: pack selection, pack.mcmeta, overlays, filters and the files each pack contributes | yes | - | - |
+| `mcrs_minecraft_datapack` | The stack of data packs or resource packs: pack selection, pack.mcmeta, overlays, filters and the files each pack contributes | yes | - | - |
 | `mcrs_minecraft_dimension` | The dimension and dimension type registry values | yes | - | - |
 | `mcrs_minecraft_dimension_environment` | Dimension types and the environment attribute layers of a dimension | yes | - | - |
 | `mcrs_minecraft_dimension_key` | The keys of the dimension, dimension type and chunk generator registries | yes | - | - |
@@ -648,7 +648,7 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_engine_bridge` | The session side of the network edge: the bridge between the connections and the host, sessions, disconnects, dimension inputs, latency and the online count | - | - | - |
 | `mcrs_minecraft_engine_bus` | The messages that a dimension writes for the edge: the outbound packets and their payload, the column changes and requests, the player views, the block action acknowledgements and the game time | - | - | - |
 | `mcrs_minecraft_engine_cells` | The dimension cells and the sub-app of a dimension: the cell tick, the cell mail, the sub-app builder, the entity id ranges, the roster, join placement, the chunk write settings and the autosave cadence | - | - | - |
-| `mcrs_minecraft_engine_channel` | The messages that cross between the host, the edge and a dimension: the dimension inputs and outputs, the command handoff, the dimension mail with its list edits, the held joins and the player roster rows | - | - | - |
+| `mcrs_minecraft_engine_channel` | The messages that cross between the host, the edge and a dimension: the dimension inputs and outputs, the command handoff, the dimension mail with its list edits, the join preparation and the player roster rows | - | - | - |
 | `mcrs_minecraft_engine_column_lifecycle` | The loading, the tickets, the simulation area, the light gate and the trace of a column | - | - | - |
 | `mcrs_minecraft_engine_column_streams` | The column streams of a dimension world: the column packets, the light codec, held light and hot tickets | - | - | - |
 | `mcrs_minecraft_engine_columns` | The column store of a dimension world: cold and stored columns, column production, column light, the scheduled ticks of the loaded columns and heightmap upkeep | - | - | - |

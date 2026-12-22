@@ -39,7 +39,7 @@ sources:
   - pr:1370
 verified:
   snapshot: "26.4"
-  commit: c61b11c4a
+  commit: a4cd32cb2
   date: 2026-12-22
 ---
 import { fact } from '~/lib/facts.mjs';
@@ -76,7 +76,7 @@ The `join_limits` field of `ServerNetworkPlugin` holds a `JoinLimits` with three
 | `per_ip` | 5 | Players joined from one address. `None` turns the check off. |
 | `join_rate` | 3 logins, one more every 4 seconds | Logins from one address, as a bucket of tokens. `None` turns the check off. |
 
-The server checks a login in this order: the ban list, then the whitelist, which every operator passes, then `max_players`, `per_ip` and `join_rate`. The ban list and the whitelist come from `AccessPlugin` of `mcrs_minecraft_vanilla_access`. The server binary adds it with the two files, and a host without it admits each player that passes the limits. The first check that fails ends the login with its reason, so a banned player learns about the ban and not about a full server. `max_players` counts every player who passed the checks, including those still in configuration, but not an older connection with the same UUID, so a player can reconnect to a full server. It makes no exception for an operator or a loopback address, and `0` refuses everyone. `per_ip` and `join_rate` skip a loopback address and read the client address after a [PROXY header](/docs/en/server/connections/#read-the-player-address-from-a-proxy-header) and after [forwarding](/docs/en/server/connections/#put-the-server-behind-velocity).[^pr939]
+The server checks a login in this order: the ban list, then the whitelist, which every operator passes, then `max_players`, `per_ip` and `join_rate`. The ban list and the whitelist come from `AccessPlugin` of `mcrs_minecraft_vanilla_access`. The server binary adds it with the two files, and a host without it admits each player that passes the limits. The first check that fails ends the login with its reason, so a banned player learns about the ban and not about a full server. The server checks duplicate sessions, the ban list and the whitelist again when the player enters the world, so a player who gets a ban during configuration is refused there.[^pr1371] `max_players` counts every player who passed the checks, including those still in configuration, but not an older connection with the same UUID, so a player can reconnect to a full server. It makes no exception for an operator or a loopback address, and `0` refuses everyone. `per_ip` and `join_rate` skip a loopback address and read the client address after a [PROXY header](/docs/en/server/connections/#read-the-player-address-from-a-proxy-header) and after [forwarding](/docs/en/server/connections/#put-the-server-behind-velocity).[^pr939]
 
 Before the login starts, the network layer limits new TCP connections from one address to 5 at once and then one every 2 seconds. Loopback addresses are exempt. The limit is off when forwarding is on, because at that point the server sees only the address of the proxy.
 
@@ -99,3 +99,4 @@ The loopback check reads the client address after a [PROXY header](/docs/en/serv
 [^pr939]: <Status pr={939} state="works" /> Adds the player limit, the per-address cap, the join rate and the packet rate.
 [^pr1006]: <Status pr={1006} state="works" /> Adds a total NBT budget for each serverbound packet and each stack.
 [^pr933]: <Status pr={933} state="works" /> Gives operator rights to a loopback join only on the local profile.
+[^pr1371]: <Status pr={1371} state="works" /> Prepares the spawn while the client is in configuration and repeats the access checks at the entry.
