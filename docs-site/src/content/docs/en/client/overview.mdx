@@ -6,7 +6,7 @@ sidebar:
 kind: reference
 audience: [player, observer, rust]
 stability: changing
-tracking: [29, 132, 133, 135, 136, 137, 337, 338, 341, 342, 344, 521, 966, 1196]
+tracking: [29, 132, 133, 135, 136, 137, 337, 338, 341, 342, 344, 521, 966]
 sources:
   - README.md
   - crates/app/mcrs_minecraft_client/src/config.rs
@@ -80,6 +80,13 @@ sources:
   - issue:1033
   - issue:1036
   - issue:1021
+  - issue:1196
+  - issue:966
+  - pr:1384
+  - crates/app/gui/mcrs_minecraft_gui_hud/src/crosshair.rs
+  - crates/app/gui/mcrs_minecraft_gui_debug/src/debug_overlay_plugin.rs
+  - crates/app/client/mcrs_minecraft_client_sky/src/rain_fog.rs
+  - crates/app/client/mcrs_minecraft_client_local_server/src/local_server.rs
   - issue:1022
   - issue:1023
   - crates/engine/client/mcrs_minecraft_client_local_player/src/block_breaking.rs
@@ -95,9 +102,9 @@ sources:
   - pr:1159
   - pr:1187
 verified:
-  snapshot: 26.4-snapshot-7
-  commit: 1cf84286c
-  date: 2026-11-30
+  snapshot: "26.4"
+  commit: c61b11c4a
+  date: 2026-12-22
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -123,6 +130,8 @@ mcrs has its own client, written in Rust on Bevy and wgpu. You can explore world
 | Mobs | Works for pigs, frogs and players, the types that have a model in the entity pack of the repository. The client does not draw the other mob types of the server yet. The native client draws a player with the skin of its profile. The client draws far mobs as flat images, which [How the client renders](/docs/en/client/rendering/) explains |
 | Name tags | Players show their names, and named mobs show a tag when their name-visible flag is set. Tags face the camera and remain faintly visible through blocks, except when crouching. [Name tags and sign text](/docs/en/client/rendering/#name-tags-and-sign-text) gives the limits |
 | F3 overlay with frame and stage times | Works |
+| Debug keys | F3+A reloads the chunks, F3+D clears the chat log and F3+H switches advanced item tooltips on and off. F3+N toggles spectator mode for a player with the game-master level, and F3+P toggles pause on lost focus. F1 hides the HUD. The chord keys do not move the player while the pointer is grabbed[^1384] |
+| Crosshair | <Status issue={1196} />. The client draws the crosshair and the attack indicator, and hides them in third person |
 | Chat with command suggestions | Works. New messages keep the scroll position when reading older chat |
 | Breaking blocks in creative mode, and showing the block you aim at | Works |
 | Entity attacks | A press attacks the entity under the crosshair and swings the hand; holding the button does not repeat the hit. The mcrs server applies baseline melee damage and knockback[^1106] |
@@ -134,7 +143,7 @@ mcrs has its own client, written in Rust on Bevy and wgpu. You can explore world
 | Hotbar | Works. The mouse wheel and the keys 1 to 9 select a slot, and spectator mode shows no hotbar |
 | Health and food HUD | The native client draws hearts and a food bar in survival and adventure modes. The hearts follow health and maximum health received from the server |
 | Death screen | The native client shows the server's death message and buttons to request respawn or leave for the title screen. Both buttons wait 20 ticks before they become active |
-| Pause menu and option screens | Works in the native client. Escape opens the pause menu. The video settings change the render distance, the frame limit, vsync and fullscreen while the client runs, and the client keeps the options in `options.json` in the game directory |
+| Pause menu and option screens | Works in the native client. Escape opens the pause menu. In a world that the client hosts, the world stops while the pause menu or an options screen is open, unless `MCRS_OPEN_TO_LAN` is on. The video settings change the render distance, the frame limit, vsync and fullscreen while the client runs, and the client keeps the options in `options.json` in the game directory |
 | Joining the mcrs server or an embedded one | Works. A vanilla client of the same snapshot can also join the mcrs server in offline mode |
 
 <div class="mcrs-media-row">
@@ -160,12 +169,12 @@ mcrs has its own client, written in Rust on Bevy and wgpu. You can explore world
 |---|---|
 | Sound | <Status issue={136} />. The client is silent |
 | Particles | <Status issue={137} /> |
-| Weather (rain, snow, lightning) | <Status issue={341} />. Today rain only dims the sun and the moon |
+| Weather (rain, snow, lightning) | <Status issue={341} />. The client takes the rain and thunder level from the server's packets; rain dims the moon and thickens the fog under open sky. Rain, snow and lightning are not drawn[^966] |
 | Combat | The client ignores velocity packets for its own player, so received knockback is missing, as is camera tilt on a hit. Sweep attacks, critical hits, attack sounds and attack exhaustion remain follow-up work on the server[^1106] |
 | Creative inventory details | Saved hotbars have no content (<Status issue={1032} />) |
 | Creative session settings | The client assumes only the `minecraft:vanilla` feature flag (<Status issue={1031} />). The operator tab option has no button in Controls (<Status issue={1033} />); [Client variables](/docs/en/client/env-vars/) describes the file setting |
 | Item icons | Special models such as chests and shields draw no icon. Dynamic icons such as clocks and compasses do not refresh while their slot stays unchanged (<Status issue={1036} />) |
-| Item tooltips | Enchantment lines are missing (<Status issue={1021} />), and the advanced component count can be low (<Status issue={1023} />). Disabled-item warnings and map summaries are not filled in yet, and creative stew tooltips do not list effects |
+| Item tooltips | Enchantment lines show their descriptions (<Status issue={1021} />), and the advanced component count can be low (<Status issue={1023} />). Disabled-item warnings and map summaries are not filled in yet, and creative stew tooltips do not list effects |
 | A web build | <Status issue={344} />. Chrome draws the world over WebGPU and over WebGL2. On WebGL2 the browser draws no mobs, and the CPU and GPU times of the web build are not measured yet |
 
 If the player's creative ability changes while the inventory is open, the client replaces the screen and clears its pending gestures and queued input.[^1187]
@@ -176,7 +185,7 @@ The author checks the client on an Apple M4 Max with macOS and Metal. On Linux t
 
 ## Health and death
 
-The native HUD draws normal or hardcore hearts, including half hearts, extra rows for higher maximum health and a shake at low health. It does not yet draw absorption, poisoned, withered or frozen hearts, damage blinking or the regeneration wave. The food bar has no hunger-effect appearance or shake, and it stays visible on a living vehicle. The death screen has no score line.[^1085]
+The native HUD draws normal or hardcore hearts, including half hearts, extra rows for higher maximum health, absorption hearts, frozen hearts, blinking when health changes and a shake at low health. It does not yet draw poisoned or withered hearts or the regeneration wave. The food bar shakes, has no hunger-effect appearance, and stays visible on a living vehicle. The death screen has no score line.[^1085]
 
 On death, Respawn asks the server to revive the player; Title Screen leaves the world. In hardcore mode the first button is labeled Spectate and sends the same request. The screen closes when the player is alive again. If the server asks for immediate respawn, the client sends the request without opening the screen. The mcrs server currently returns the player to the world spawn; beds and respawn anchors are treated as missing, and hardcore rules, the full reset and packet resend after death are unfinished.[^1082]
 
@@ -186,7 +195,7 @@ On death, Respawn asks the server to revive the player; Title Screen leaves the 
 <Media src="video/client-death-respawn.mp4" autoplay alt="The player dies, the death screen buttons become active, Respawn brings the player back" caption="Death and respawn" />
 </div>
 
-The native client adds the removable `HealthHudPlugin` and `DeathScreenPlugin` from `mcrs_minecraft_client_gui`; the browser entry point adds neither yet.[^1085]
+The native client adds the removable `HealthHudPlugin` and `DeathScreenPlugin` from `mcrs_minecraft_gui_hud` and `mcrs_minecraft_gui_in_world`; the browser entry point adds neither yet.[^1085]
 
 For clients without a window, scripted input and bot APIs, see [Automate the client](/docs/en/client/automation/).
 
@@ -226,3 +235,5 @@ The server and its world rules are on [Worlds and saves](/docs/en/server/worlds/
 [^1085]: <Status pr={1085} state="works" /> Adds the health HUD, death screen and headless respawn messages, with the remaining display and combat limits.
 [^1106]: <Status pr={1106} state="works" /> Adds baseline entity attacks and records the remaining combat, client-knowledge and reach work.
 [^1187]: <Status pr={1187} state="works" /> Replaces the open inventory screen when the creative ability changes.
+[^966]: <Status issue={966} /> Shows the weather and the advance of time that the server sends.
+[^1384]: <Status pr={1384} state="works" /> Adds the F1 guard, the F3 chords A, D, N and P, and the suppression of chord keys for movement.
