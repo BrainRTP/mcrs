@@ -46,12 +46,14 @@ sources:
   - crates/engine/player/mcrs_minecraft_engine_player/src/lib.rs
   - crates/rules/world/mcrs_minecraft_simulation/src/shard.rs
   - docs/spec/block-connections.md
+  - crates/rules/world/mcrs_minecraft_block_support/src/connections.rs
+  - pr:1344
   - pr:1080
   - pr:1081
 verified:
-  snapshot: 26.4-snapshot-7
-  commit: 1cf84286c
-  date: 2026-11-30
+  snapshot: "26.4"
+  commit: c61b11c4a
+  date: 2026-12-22
 ---
 
 import Status from '~/components/Status.astro';
@@ -83,7 +85,7 @@ To place by your own rules, leave it out of the group with `disable::<VanillaBlo
 
 ### Reach follows the pose of the player
 
-The reach check is public, so your placement can use the same one as the vanilla placement and the break. `PlayerBody` comes from `mcrs_minecraft_engine_player`; the three functions below come from `mcrs_minecraft_engine_block`:
+The reach check is public, so your placement can use the same one as the vanilla placement and the break. `PlayerBody` comes from `mcrs_minecraft_engine_player_state`; the three functions below come from `mcrs_minecraft_engine_block`:
 
 | Item | What it gives |
 |---|---|
@@ -112,7 +114,7 @@ The rules reach the dimension worlds through the resource `DimensionBlockRules`,
 
 <Example file="crates/vanilla/server/mcrs_minecraft_server/src/vanilla_blocks.rs" from="impl Plugin for VanillaBlocksPlugin" title="VanillaBlocksPlugin" />
 
-That function adds `BlockSimulationPlugin` with two values: the behaviour, a type that implements `BlockBehaviour`, and the drops, a type that implements `BlockDrops`. The vanilla behaviour is `BlockSupport`, and the vanilla drops are `VanillaBlockDrops`. To drop something else, disable `VanillaBlocksPlugin` and insert your own `DimensionBlockRules`. Your function then chooses both values, and it can keep `BlockSupport` as the behaviour. Without any rules, a dimension world runs inert blocks, which drop nothing and keep a block that loses its support. The dropped stacks travel as the public message `ItemDropped`, which the item entity plugin turns into item entities and your system can read as well.
+That function adds `BlockSimulationPlugin`, which bakes two values when the dimension world is built: the behaviour, a type that implements `BlockBehaviour`, and the drops, a type that implements `BlockDrops`. The vanilla behaviour is `SupportAndConnections`, and the vanilla drops are `VanillaBlockDrops`. `SupportAndConnections` joins the support rules of `BlockSupport`, the placement rules and the connections of fences, glass panes, bars, walls and fence gates, which change their shape with their neighbours.[^pr1344] To drop something else, disable `VanillaBlocksPlugin` and insert your own `DimensionBlockRules`. Your function then chooses both values, and it can keep `BlockSupport` or `SupportAndConnections` as the behaviour. Without any rules, a dimension world runs inert blocks, which drop nothing and keep a block that loses its support. The dropped stacks travel as the public message `ItemDropped`, which the item entity plugin turns into item entities and your system can read as well.
 
 ## Bound the neighbour-update chain
 
@@ -139,8 +141,6 @@ A falling block is a moving entity. It has the owned components of the motion pl
 
 ## Not there yet
 
-The connections of fences, panes, bars, walls and gates have a [specification](https://github.com/PfauLabs/mcrs/blob/main/docs/spec/block-connections.md), but the vanilla connection rules are not implemented yet. Configuring the neighbour-update chain limit does not add those rules.[^pr1081]
-
 A plugin cannot refuse a break, and it can refuse a placement only by replacing the whole vanilla placement plugin. Public block break and block place events that a plugin can cancel are planned. After a cancel, the engine would send the client what it needs to undo its prediction, for example the block back. The plan sets a direction without a promise.[^283]
 
 A plugin cannot give one kind of block its own behaviour either. A dimension world runs one set of block rules, the one that `DimensionBlockRules` installs, so a second set replaces the vanilla rules instead of joining them. A rule can set blocks and schedule ticks, but it cannot start anything outside the blocks, such as a new entity. For that reason no code in the server sends `FallRequest`, and sand that a player places over air does not fall by itself. The plan is a way to combine the rules of several plugins and an effect that a rule can emit, which the falling block plugin would turn into its request.[^785]
@@ -158,4 +158,5 @@ Next: [Add a command](/docs/en/plugins/commands/).
 [^785]: <Status issue={785} /> Block behaviours from plugins: compose them and let a rule emit an effect.
 [^pr1064]: <Status pr={1064} state="works" /> Sends placement swings to current observers before the block update.
 [^pr1080]: <Status pr={1080} state="works" /> Makes the neighbour-update chain limit a field of the vanilla blocks plugin.
-[^pr1081]: <Status pr={1081} state="works" /> Adds the block-connection specification and captured experiments; implementation remains separate.
+[^pr1081]: <Status pr={1081} state="works" /> Adds the block-connection specification and captured experiments.
+[^pr1344]: <Status pr={1344} state="works" /> Implements the connections of fences, panes, bars, walls and gates from the [specification](https://github.com/PfauLabs/mcrs/blob/main/docs/spec/block-connections.md).
