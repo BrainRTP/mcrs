@@ -83,7 +83,6 @@ sources:
   - crates/engine/player/mcrs_minecraft_inventory_server/src/apply_creative_packet.rs
   - crates/data/protocol/mcrs_minecraft_protocol_serverbound/src/serverbound.rs
   - crates/data/protocol/mcrs_minecraft_protocol_clientbound/tests/it/item/stack/wire_frame.rs
-  - crates/render/gui/mcrs_minecraft_gui_screen/src/screen_entry.rs
   - crates/app/gui/mcrs_minecraft_gui_creative/src/creative_screen_state.rs
   - crates/app/gui/mcrs_minecraft_gui_container/src/menu_screen_kind.rs
   - crates/app/gui/mcrs_minecraft_gui_container/src/inventory_clicks.rs
@@ -92,7 +91,6 @@ sources:
   - pr:1135
   - pr:1137
   - pr:1186
-  - pr:1187
   - pr:1342
   - pr:1379
   - docs/inventory-design.md
@@ -197,7 +195,7 @@ A successful vanilla hand-drop request emits `SwingPlayer` for the main hand, wi
 
 The mcrs client takes clicks in its inventory screen.[^129] It draws the eight generic container screens with item tooltips, drag previews and double clicks, so a player sees a menu your plugin opens.[^130] In creative mode the inventory key opens the creative screen with tabs, scrolling, search and stack clicks.[^131] The remaining screen limits are on [The client today](/docs/en/client/overview/#what-is-missing). The player inventory issue still covers agreement with a vanilla client and persistence across a rejoin.[^521]
 
-Container and creative screens are entities on `ScreenStack` from `mcrs_minecraft_gui_screen`; `ScreenEntry` controls how a new screen replaces existing ones. [The client today](/docs/en/client/overview/#what-is-missing) describes inventory screen changes when the creative ability changes.[^pr1187]
+Screens are entities on `ScreenStack`; [Extend the client from a plugin](/docs/en/client/extend/#screens-are-entities-on-screenstack) describes how a screen enters the stack and what its escape rule does.
 
 Next: [Dimensions are separate worlds](/docs/en/plugins/dimensions/).
 
@@ -217,4 +215,3 @@ Next: [Dimensions are separate worlds](/docs/en/plugins/dimensions/).
 [^pr1186]: <Status pr={1186} state="works" /> Adds prototype-aware stacks and correct component-presence predicates.
 [^pr1137]: <Status pr={1137} state="works" /> Checks the creative-slot wire frame before semantic reading.
 [^pr1135]: <Status pr={1135} state="works" /> Moves container-click hashes to the registry-free stack type.
-[^pr1187]: <Status pr={1187} state="works" /> [Client inventory screen rules](/docs/en/client/overview/#what-is-missing).

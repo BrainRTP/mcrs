@@ -38,18 +38,14 @@ sources:
   - crates/render/world/mcrs_minecraft_render/src/name_tag.rs
   - crates/render/world/mcrs_minecraft_render/src/world_text.rs
   - crates/app/client/mcrs_minecraft_client_entity_view/src/sign_text_layout.rs
-  - crates/app/gui/mcrs_minecraft_gui_hud/src/health_hud.rs
-  - crates/app/gui/mcrs_minecraft_gui_in_world/src/death_screen_plugin.rs
   - crates/app/mcrs_minecraft_client/src/native.rs
   - crates/app/mcrs_minecraft_client/src/web.rs
   - crates/render/entity/mcrs_minecraft_entity_library/src/impostor_frame.rs
   - crates/render/entity/mcrs_minecraft_entity_gpu/src/impostor_atlas.rs
   - docs/spec/client-entity-render.md
   - docs/spec/client-sign-text.md
-  - docs/spec/client-health-hud.md
   - pr:1056
   - pr:1062
-  - pr:1085
   - issue:16
   - issue:37
   - issue:506
@@ -69,8 +65,6 @@ sources:
   - pr:1159
   - pr:1177
   - pr:1179
-  - pr:1187
-  - pr:1209
   - pr:1392
   - crates/render/entity/mcrs_minecraft_entity_gpu/src/gpu_buffers.rs
   - crates/app/client/mcrs_minecraft_client_entity_view/src/name_tag.rs
@@ -147,7 +141,7 @@ The survival inventory screen and the survival tab of the creative inventory dra
 
 The [crate map](/docs/en/crates/overview/) lists the reusable GUI crates and their responsibilities.
 
-Every client screen is a screen entity with an Escape policy: chat, containers, the creative inventory, the game mode switcher, and the title, pause, options, world and session screens.[^1209] The [GUI split RFD](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0005-gui-crates.md) lists the later migration steps. Changes between creative and survival inventories follow the [client screen rules](/docs/en/client/overview/#what-is-missing).
+Screens are entities on `ScreenStack`; [Extend the client from a plugin](/docs/en/client/extend/#screens-are-entities-on-screenstack) describes how a screen enters the stack and what its escape rule does.
 
 Chat, screens and tooltips flatten text through `mcrs_minecraft_text_flatten`. Selector text stays literal; unresolved score and NBT content display nothing. A malformed translation template displays the whole template. Chat and creative search use the same edit-box drawing model, with a caret that blinks from the time the box gains focus.
 
@@ -164,10 +158,6 @@ Name tags face the camera above players and named mobs. A host's `NameTag` takes
 `NameTagPlugin` in `mcrs_minecraft_client_entity_view` is included by `ClientTerrainPlugin`. A host can add it after the renderer and entity plugins, set `NameTag` on an entity and mark the camera's entity with `CameraEntity`. The client supplies the hidden-HUD state, so F1 hides the tags. It does not yet supply the crosshair target or passenger state to the visibility check, so those rules do not affect tags yet. Team visibility and a score line below the name are also absent. The text pass works on the minimal WebGL2 path even though that path draws no entity models.[^1062]
 
 Signs share the font and glyph atlas with name tags. Standing and wall signs draw each side's text only toward its viewer, so looking from inside a sign no longer shows the far side mirrored. The fix applies to both rendering paths.[^1056]
-
-## Health and death use GUI plugins
-
-The health HUD draws hearts and food from the local player's `Health`, `FoodLevel` and maximum-health attribute, and the death screen's button requests respawn. [Health and death](/docs/en/client/overview/#health-and-death) lists the display limits; the [crate map](/docs/en/crates/overview/) lists the GUI crates, and the HUD rules are in [`docs/spec/client-health-hud.md`](https://github.com/PfauLabs/mcrs/blob/main/docs/spec/client-health-hud.md).[^1085]
 
 ## Where the rules are
 
@@ -188,6 +178,4 @@ Two more pieces of work are planned: a bound on memory at 96 columns, and render
 [^506]: <Status issue={506} /> Tracks rendering that embeds in a host app, which owns the window and the camera.
 [^1062]: <Status pr={1062} state="works" /> Adds name tags with host inputs and records the inputs the client does not yet supply.
 [^1056]: <Status pr={1056} state="works" /> Culls sign text seen from behind its plane.
-[^1085]: <Status pr={1085} state="works" /> Adds the removable health HUD and death-screen plugins.
 [^1392]: <Status pr={1392} state="works" /> Fits the entity frame buffers to the storage limits of the device.
-[^1209]: <Status pr={1209} state="works" /> Opens the title, pause, options and session screens as screen entities.
