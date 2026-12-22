@@ -10,6 +10,7 @@ use bevy::log::{BoxedLayer, LogPlugin};
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
 use bevy::render::render_resource::WgpuFeatures;
+use bevy::render::renderer::RenderDevice;
 use bevy::render::settings::WgpuSettings;
 use bevy::transform::TransformSystems;
 use bevy::window::ExitCondition;
@@ -22,14 +23,16 @@ use mcrs_minecraft_datapack::DirectoryPacks;
 use mcrs_minecraft_dimension_environment::dimension_type::DimensionTypeFile;
 use mcrs_minecraft_engine_entity::Transform as PhysicsTransform;
 use mcrs_minecraft_engine_inventory_menu::Menus;
+use mcrs_minecraft_font::Font;
 use mcrs_minecraft_game_mode::Abilities;
+use mcrs_minecraft_gui_atlas::StitchRequests;
 use mcrs_minecraft_gui_container::menu_screen_kind::MenuScreenKind;
 use mcrs_minecraft_gui_in_world::PauseScreen;
 use mcrs_minecraft_registries::CurrentRegistries;
+use mcrs_minecraft_render::texture_side;
 
 use mcrs_minecraft_assets::packs::PackRoots;
 use mcrs_minecraft_client::config::{Knobs, MAX_VIEW_DISTANCE, TerrainLimits};
-use mcrs_minecraft_client::vanilla::VanillaAssets;
 use mcrs_minecraft_client::{
     ClientPlugins, ClientTerrainPlugin, CullKeys, config,
     game_directory::{GameDirectory, Platform},
@@ -56,6 +59,7 @@ use mcrs_minecraft_gui_screen::WorldShown;
 use mcrs_minecraft_gui_session::{SessionScreensPlugin, TitlePlugin};
 use mcrs_minecraft_gui_worlds::WorldsPlugin;
 use mcrs_minecraft_mesh_format::pack::SECTION_SIZE;
+use mcrs_minecraft_resource_set::active_resource_set::ActiveResourceSet;
 
 #[cfg(feature = "telemetry-tracy")]
 #[global_allocator]
@@ -154,7 +158,7 @@ pub fn run() -> AppExit {
             vanilla: data_pack.clone(),
         }),
     );
-    vanilla::register(&mut app);
+    vanilla::register(&mut app, Vec::new());
     let defaults = DefaultPlugins
         .set(bevy::app::TaskPoolPlugin { task_pool_options })
         .set(AssetPlugin {
@@ -215,12 +219,11 @@ pub fn run() -> AppExit {
     .add_plugins({
         let plugins = ClientPlugins(knobs.clone())
             .build()
-            .add_before::<SkyPlugin<VanillaAssets>>(mcrs_minecraft_gui_slots::SlotIconPlugin)
-            .add_before::<SkyPlugin<VanillaAssets>>(knobs.gui())
-            .add_before::<SkyPlugin<VanillaAssets>>(mcrs_minecraft_gui_screen::GuiScreenPlugin);
+            .add_before::<SkyPlugin>(mcrs_minecraft_gui_slots::SlotIconPlugin)
+            .add_before::<SkyPlugin>(knobs.gui())
+            .add_before::<SkyPlugin>(mcrs_minecraft_gui_screen::GuiScreenPlugin);
         if scene.is_none() {
-            plugins
-                .add_before::<SkyPlugin<VanillaAssets>>(mcrs_minecraft_gui_render::GuiRenderPlugin)
+            plugins.add_before::<SkyPlugin>(mcrs_minecraft_gui_render::GuiRenderPlugin)
         } else {
             plugins
         }
@@ -229,19 +232,14 @@ pub fn run() -> AppExit {
             capture: knobs.capture_path(),
         })
     })
-    .init_resource::<mcrs_minecraft_gui_atlas::StitchRequests>()
+    .init_resource::<StitchRequests>()
     .add_systems(
         First,
         show_world.run_if(
             any_match_filter::<Added<LocalPlayer>>.or_else(any_component_removed::<LocalPlayer>),
         ),
     )
-    .add_systems(
-        Update,
-        mcrs_minecraft_client_terrain::block_catalog::load_gui_atlas.run_if(not(
-            resource_exists::<mcrs_minecraft_gui_atlas::GuiAtlasLayout>,
-        )),
-    )
+    .add_systems(Update, load_gui_atlas.run_if(resource_added::<Font>))
     .add_systems(
         Update,
         log_registry_counts.run_if(resource_exists_and_changed::<CurrentRegistries>),
@@ -570,6 +568,17 @@ fn world_folder(path: PathBuf) -> PathBuf {
         std::process::exit(1);
     }
     path
+}
+
+fn load_gui_atlas(
+    pack: Res<ActiveResourceSet>,
+    font: Res<Font>,
+    requests: Res<StitchRequests>,
+    device: Option<Res<RenderDevice>>,
+    commands: Commands,
+) {
+    let limit = texture_side(device.as_deref());
+    mcrs_minecraft_gui_atlas::load_gui_atlas(pack.files(), &font, &requests, limit, commands);
 }
 
 fn log_registry_counts(registries: Res<CurrentRegistries>) {

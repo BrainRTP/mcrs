@@ -393,11 +393,6 @@
     },
     {
       "rule": "panic-reachable-from-pub",
-      "key": "mcrs_minecraft_gui_atlas::gui_atlas_load::build_gui_atlas",
-      "fingerprint": "cf92f10240a6a4aa"
-    },
-    {
-      "rule": "panic-reachable-from-pub",
       "key": "mcrs_minecraft_gui_primitives::gui_test_assets::corpus_font",
       "fingerprint": "6463d6e64e580f21"
     },
@@ -1395,11 +1390,6 @@
       "rule": "pub-without-workspace-user",
       "key": "mcrs_minecraft_damage::knockback::knockback",
       "fingerprint": "11668db4ec609144"
-    },
-    {
-      "rule": "pub-without-workspace-user",
-      "key": "mcrs_minecraft_datapack::pack::AvailablePack::embedded",
-      "fingerprint": "d63cbc31f053f3e9"
     },
     {
       "rule": "pub-without-workspace-user",
@@ -3373,16 +3363,6 @@
     },
     {
       "rule": "pub-without-workspace-user",
-      "key": "mcrs_minecraft_resource_set::atlas::ARRAY_LAYERS",
-      "fingerprint": "7c4c76b01721097f"
-    },
-    {
-      "rule": "pub-without-workspace-user",
-      "key": "mcrs_minecraft_resource_set::atlas::PaletteMapping",
-      "fingerprint": "8454e4f6a04ca70c"
-    },
-    {
-      "rule": "pub-without-workspace-user",
       "key": "mcrs_minecraft_resource_set::atlas::SpriteRegistry::sprite",
       "fingerprint": "3890976aacedd0e8"
     },
@@ -5235,11 +5215,6 @@
       "rule": "shim-reexport",
       "key": "mcrs_minecraft_registries::WireNames",
       "fingerprint": "2079cdb582533d56"
-    },
-    {
-      "rule": "shim-reexport",
-      "key": "mcrs_minecraft_resource_set::is_resource::is_resource",
-      "fingerprint": "2110e7cd523b1689"
     },
     {
       "rule": "silent-error",

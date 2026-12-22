@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -189,9 +190,9 @@ fn templates(
     RootPacks::read(packs)?.read_files(packs, stack, &mut files, ".nbt", |path| {
         wanted.contains(path)
     })?;
-    let (visible, _) = stack.files(&mut files);
-    let mut top: BTreeMap<(&str, &str), &[u8]> = BTreeMap::new();
-    for file in visible {
+    let listing = stack.files(&mut files);
+    let mut top: BTreeMap<(&str, &str), Cow<'_, [u8]>> = BTreeMap::new();
+    for file in listing.visible {
         if let PackContent::Bytes(bytes) = file.content {
             top.insert((file.namespace, file.relative), bytes);
         }
