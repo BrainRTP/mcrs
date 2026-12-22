@@ -9,7 +9,7 @@ use mcrs_minecraft_entity::SPRINT_MODIFIER;
 use mcrs_minecraft_entity_attribute::{AttributeInstances, Instance, InstanceModifier};
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_visual::SyncedData;
-use mcrs_minecraft_game_mode::{Abilities, GameMode, PlayerGameMode};
+use mcrs_minecraft_game_mode::{Abilities, AbilitySpeeds, GameMode, PlayerGameMode};
 use mcrs_minecraft_motion_state::MotionAttributes;
 use mcrs_minecraft_player_motion_state::{PlayerState, SneakingSpeed, SprintSpeed, WalkingSpeed};
 use mcrs_minecraft_pose::Pose;
@@ -83,25 +83,10 @@ pub(crate) fn on_local_player_spawned(
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Flight {
-    Grounded,
-    Flying,
-}
-
-#[must_use]
-pub(crate) fn flight_after_change(mode: GameMode, flight: Flight) -> bool {
-    match mode {
-        GameMode::Survival | GameMode::Adventure => false,
-        GameMode::Creative => flight == Flight::Flying,
-        GameMode::Spectator => true,
-    }
-}
-
 impl LocalMotion {
     pub(crate) fn spawned(mode: GameMode, position: DVec3) -> Self {
         Self(PlayerState {
-            flight0: flight_after_change(mode, Flight::Grounded),
+            flight0: mode.always_flies(),
             ..PlayerState::new(position)
         })
     }
@@ -109,19 +94,26 @@ impl LocalMotion {
 
 pub fn write_motion_inputs(
     mut players: Populated<
-        (&mut LocalMotion, &Attributes, &Sprint, &Abilities),
+        (
+            &mut LocalMotion,
+            &Attributes,
+            &Sprint,
+            &Abilities,
+            &AbilitySpeeds,
+        ),
         (
             With<LocalPlayer>,
             Or<(
                 Changed<Attributes>,
                 Changed<Sprint>,
                 Changed<Abilities>,
+                Changed<AbilitySpeeds>,
                 Added<LocalMotion>,
             )>,
         ),
     >,
 ) {
-    for (mut motion, attributes, sprint, abilities) in &mut players {
+    for (mut motion, attributes, sprint, abilities, ability_speeds) in &mut players {
         let instances = attributes.instances();
         let mut next = motion.0;
         let speeds = speeds(instances, *sprint).unwrap_or(Speeds {
@@ -137,7 +129,7 @@ pub fn write_motion_inputs(
         );
         next.sprint_speed = SprintSpeed(speeds.sprint);
         next.may_fly = abilities.may_fly;
-        next.flight_speed = abilities.flying_speed;
+        next.flight_speed = ability_speeds.flying;
         motion.set_if_neq(LocalMotion(next));
     }
 }
