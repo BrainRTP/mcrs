@@ -43,8 +43,11 @@ use mcrs_minecraft_engine_server::take_dim_outputs;
 use mcrs_minecraft_engine_session::{
     Owner, Place, PlayerSession, PlayerSessionCounter, Session, SessionAnchors, SessionPlacement,
 };
+use mcrs_minecraft_engine_tick::{PaceEdit, TickPace};
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
 use mcrs_minecraft_light_engine::block_light::{BlockLightRegistry, block_light_registry};
+use mcrs_minecraft_mob_effect::{ActiveEffects, Effect, EffectDuration, EffectFlags};
+use mcrs_minecraft_mob_effect_key::mob_effect_keys::MobEffect;
 use mcrs_minecraft_network::Instant;
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::configuration::ServerboundFinishConfiguration;
@@ -52,6 +55,7 @@ use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{Decode, Encode, Packet, VarInt};
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundLogin;
 use mcrs_minecraft_protocol_serverbound::serverbound::ServerboundPlayerLoaded;
+use mcrs_minecraft_text::Text;
 use mcrs_minecraft_vanilla_light::LightingPlugin;
 
 pub fn add_assets(app: &mut App) {
@@ -227,6 +231,14 @@ pub struct PlayServer {
 }
 
 impl PlayServer {
+    pub fn freeze(&mut self) {
+        let mut pace = TickPace::new(20);
+        pace.edit(PaceEdit::Freeze);
+        pace.begin_tick();
+        self.app.insert_resource(pace.state());
+        self.app.insert_resource(pace);
+    }
+
     pub fn start(app: App, ops: &[(Uuid, u8)], default_level: u8) -> Self {
         let overworld = [("minecraft:overworld", "minecraft:overworld")];
         Self::start_in(app, &overworld, ops, default_level)
@@ -381,6 +393,22 @@ impl PlayServer {
     pub fn game_mode(&mut self, anchor: Entity) -> GameMode {
         let player = self.player(anchor);
         self.world().get::<PlayerGameMode>(player).unwrap().0
+    }
+
+    pub fn set_game_mode(&mut self, player: Entity, mode: GameMode) {
+        self.world().get_mut::<PlayerGameMode>(player).unwrap().0 = mode;
+    }
+
+    pub fn push_effect(&mut self, player: Entity, kind: MobEffect, amplifier: u8, duration: u32) {
+        let effect = Effect::new(
+            kind,
+            amplifier,
+            EffectDuration::Ticks(duration),
+            EffectFlags::default(),
+        );
+        let mut effects = ActiveEffects::default();
+        let _ = effects.add(effect, |_| true, &mut Vec::new());
+        self.world().entity_mut(player).insert(effects);
     }
 }
 
@@ -544,6 +572,56 @@ pub fn replicated(packets: &[PacketPayload]) -> Vec<(i32, Vec<u8>)> {
         }
     }
     out
+}
+
+pub fn decoded<P: Packet + for<'a> Decode<'a>>(packets: &[PacketPayload]) -> Vec<P> {
+    replicated(packets)
+        .into_iter()
+        .filter(|(id, _)| *id == P::ID)
+        .map(|(_, bytes)| P::decode(&mut bytes.as_slice()).unwrap())
+        .collect()
+}
+
+pub fn own_body<P: Packet>(packet: &PacketPayload) -> Option<&[u8]> {
+    let PacketPayload::OwnEntityState(bytes) = packet else {
+        return None;
+    };
+    let mut rest: &[u8] = bytes;
+    let id = VarInt::decode(&mut rest).unwrap();
+    (id.0 == P::ID).then_some(rest)
+}
+
+pub fn own_bodies<P: Packet>(packets: &[PacketPayload]) -> impl Iterator<Item = &[u8]> {
+    packets.iter().filter_map(own_body::<P>)
+}
+
+pub fn health_updates(packets: &[PacketPayload]) -> Vec<f32> {
+    packets
+        .iter()
+        .filter_map(|packet| match packet {
+            PacketPayload::SetHealth(health) => Some(health.health),
+            _ => None,
+        })
+        .collect()
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Kill {
+    pub id: i32,
+    pub message: Text,
+}
+
+pub fn kills(packets: &[PacketPayload]) -> Vec<Kill> {
+    packets
+        .iter()
+        .filter_map(|payload| match payload {
+            PacketPayload::PlayerCombatKill(packet) => Some(Kill {
+                id: packet.player_id.0,
+                message: packet.message.to_text().unwrap(),
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 pub fn sent_to(session: PlayerSession, packets: Vec<OutboundPlayerPacket>) -> Vec<PacketPayload> {

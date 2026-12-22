@@ -48,7 +48,7 @@ impl Plugin for PlayerDeathPlugin {
             FixedUpdate,
             PlayerDeathSet::Describe
                 .in_set(TickSet::WorldWrite)
-                .after(DamageSet::Apply),
+                .after(DamageSet::Report),
         );
         app.add_systems(
             FixedUpdate,
@@ -56,7 +56,6 @@ impl Plugin for PlayerDeathPlugin {
                 .run_if(on_message::<Died>.or_else(on_message::<DeathMessage>))
                 .in_set(PlayerDeathSet::Notify)
                 .after(PlayerDeathSet::Describe)
-                .after(DamageSet::Report)
                 .after(send_health),
         );
         app.configure_sets(
@@ -87,7 +86,7 @@ impl Plugin for PlayerDeathPlugin {
             )
                 .chain()
                 .in_set(TickSet::WorldWrite)
-                .after(DamageSet::PlayerCount)
+                .after(DamageSet::Report)
                 .before(DamageSet::Requests),
         );
         app.configure_sets(

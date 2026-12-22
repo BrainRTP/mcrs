@@ -277,6 +277,10 @@ impl TimerWork {
 }
 
 impl WorkList {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Entity> {
+        self.entities.iter().copied()
+    }
+
     fn deduplicate(&mut self, merged: &mut Vec<Entity>) {
         let Some((carried, added)) = self.entities.split_at_mut_checked(self.sorted) else {
             return;

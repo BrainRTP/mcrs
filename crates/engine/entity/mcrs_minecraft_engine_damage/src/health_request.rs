@@ -5,7 +5,7 @@ use bevy_ecs::resource::Resource;
 use bevy_ecs::system::{Commands, Local, Query, Res, ResMut};
 use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
 use mcrs_minecraft_damage::{
-    HURT_COOLDOWN, HealthState, HitRecordState, HurtTimersState, max_health,
+    Air, HURT_COOLDOWN, HealthState, HitRecordState, HurtTimersState, max_health,
 };
 use mcrs_minecraft_engine_entity::Player;
 use mcrs_minecraft_engine_mob_attributes::{AttributeChanged, Attributes};
@@ -59,6 +59,14 @@ impl HealthRequest {
     }
 
     #[must_use]
+    pub const fn set_air(target: Entity, ticks: i16) -> Self {
+        Self {
+            target,
+            write: HealthWrite::SetAir { ticks },
+        }
+    }
+
+    #[must_use]
     pub const fn reset(target: Entity, max_health: f32) -> Self {
         Self {
             target,
@@ -74,9 +82,10 @@ pub enum HealthWrite {
     Received { health: f32 },
     SetDamageCooldown { ticks: u8 },
     SetAbsorption { absorption: f32 },
+    SetAir { ticks: i16 },
 }
 
-type Targets<'w, 's> = Query<'w, 's, HealthParts>;
+type Targets<'w, 's> = Query<'w, 's, (HealthParts, Option<&'static mut Air>)>;
 
 pub(crate) fn apply_health_requests(
     mut messages: ResMut<Messages<HealthRequest>>,
@@ -86,7 +95,7 @@ pub(crate) fn apply_health_requests(
     mut commands: Commands,
 ) {
     for (target, group) in run.groups(messages.drain(), |request| request.target) {
-        let Ok(mut parts) = targets.get_mut(target) else {
+        let Ok((mut parts, mut air)) = targets.get_mut(target) else {
             continue;
         };
         let mut next = parts.load();
@@ -95,6 +104,9 @@ pub(crate) fn apply_health_requests(
             match request.write {
                 HealthWrite::Reset { max_health } => {
                     reset = true;
+                    if let Some(air) = &mut air {
+                        air.set_if_neq(Air::default());
+                    }
                     next = HealthSnapshot {
                         health: HealthState::new(max_health),
                         timers: HurtTimersState::default(),
@@ -109,6 +121,11 @@ pub(crate) fn apply_health_requests(
                 }
                 HealthWrite::SetDamageCooldown { ticks } => next.timers.damage_cooldown = ticks,
                 HealthWrite::SetAbsorption { absorption } => next.health.absorption = absorption,
+                HealthWrite::SetAir { ticks } => {
+                    if let Some(air) = &mut air {
+                        air.set_if_neq(Air::new(ticks));
+                    }
+                }
             }
         }
         parts.store(&next);

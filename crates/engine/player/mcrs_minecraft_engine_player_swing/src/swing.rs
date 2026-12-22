@@ -32,6 +32,7 @@ impl Plugin for PlayerSwingPlugin {
             FixedUpdate,
             (TickSet::ClientInput, TickSet::Simulate, TickSet::Project).chain(),
         );
+        app.init_resource::<BirthClock>();
         app.add_systems(
             FixedUpdate,
             apply_player_swings
@@ -135,7 +136,7 @@ fn player_can_swing(
 
 fn apply_player_swings(
     mut requests: MessageReader<SwingPlayer>,
-    clock: Option<Res<BirthClock>>,
+    clock: Res<BirthClock>,
     mut players: Query<(
         Option<&PlayerGameMode>,
         Option<&ActiveEffects>,
@@ -144,7 +145,7 @@ fn apply_player_swings(
     )>,
     mut pending: Option<ResMut<PendingPlayerSwings>>,
 ) {
-    let now = clock.map_or(0, |clock| clock.0);
+    let now = clock.0;
     for &request in requests.read() {
         let Ok((mode, effects, dying, mut swing)) = players.get_mut(request.player) else {
             continue;
