@@ -50,9 +50,9 @@ sources:
   - crates/data/protocol/mcrs_minecraft_client_column/src/column.rs
   - crates/data/protocol/mcrs_minecraft_client_column/src/column_decode_error.rs
 verified:
-  snapshot: 26.4-snapshot-7
-  commit: 1cf84286c
-  date: 2026-11-30
+  snapshot: "26.4"
+  commit: c61b11c4a
+  date: 2026-12-22
 ---
 import { fact } from '~/lib/facts.mjs';
 
@@ -69,7 +69,7 @@ Publishing the protocol, network and game data crates waits for a decision.[^321
 
 ```toml
 [dependencies]
-mcrs_minecraft_protocol = { git = "https://github.com/PfauLabs/mcrs", rev = "51d45c26ae772bd71fb1e02caae8cab2e5ad4495", default-features = false }
+mcrs_minecraft_protocol = { git = "https://github.com/PfauLabs/mcrs", rev = "c61b11c4aefd4710dcd1b8c0a515a6fd60fcfbb7", default-features = false }
 ```
 
 Cargo finds the crate by its name inside the repository, so the same `git` URL works for every mcrs crate. Use one `rev` for all of them in your dependency tree.
@@ -84,11 +84,11 @@ Stable compiler support for the lower layers has not been verified here. It is p
 
 ## 3. Leave Bevy out
 
-The crates are grouped into layers, from the wire protocol at layer 1 up to the applications at layer 7. The wire, data and rules crates are intended to work without Bevy. For `mcrs_minecraft_protocol`, `default-features = false` in the dependency line above leaves its optional Bevy integration off.
+The crates are grouped into layers, from the base crates at layer 1 up to the applications at layer 8. The crates under `crates/base`, `crates/wire`, `crates/network`, `crates/data` and `crates/rules` are intended to work without Bevy. For `mcrs_minecraft_protocol`, `default-features = false` in the dependency line above leaves its optional Bevy integration off.
 
-CI checks {fact('crates_no_bevy')} package names with `cargo check --no-default-features`. The list is `NO_BEVY_PACKAGES` in [`xtask/src/checks.rs`](https://github.com/PfauLabs/mcrs/blob/main/xtask/src/checks.rs), and the [crate map](/docs/en/crates/overview/) marks each of them.
+CI checks {fact('crates_no_bevy')} packages with `cargo check --no-default-features`: every crate in those five folders, plus the crates that `NO_BEVY_OUTSIDE_LAYERS` names in [`xtask/src/checks.rs`](https://github.com/PfauLabs/mcrs/blob/main/xtask/src/checks.rs). The [crate map](/docs/en/crates/overview/) marks each of them.
 
-Layer 4 uses Bevy to schedule the rules. The higher layers contain both pure behavior crates and Bevy plugins, so check the crate's manifest. Below the engine, `mcrs_minecraft_assets` still requires Bevy even with default features off.
+Layer 5, the engine, uses Bevy to schedule the rules. The higher layers contain both pure behavior crates and Bevy plugins, so check the crate's manifest. For example, `mcrs_minecraft_assets` in the engine layer always requires Bevy, and `mcrs_minecraft_datapack` in `crates/data` is the Bevy-free route to data packs.
 
 ## 4. Check what you pulled in
 
@@ -98,11 +98,11 @@ Run this in your project to see whether Bevy or tokio reached your dependency tr
 cargo tree -e normal --prefix none | grep -i -E "bevy|tokio" || echo "no bevy, no tokio"
 ```
 
-If Bevy shows up for a crate from the no-Bevy list, that is a bug in mcrs, so please open an issue. The same command shows tokio, which is an optional feature below layer 2.
+If Bevy shows up for a crate from the no-Bevy list, that is a bug in mcrs, so please open an issue. The same command shows tokio, which is an optional feature below layer 3.
 
 ## Library entry points
 
-For a terrain tool, call `FeatureDecoration::tables` with parsed registries, blocks and templates. For a seed and dimension, call `TerrainPlan::carvers`, `FeatureDecoration::plan` and `TerrainPlan::build`. Each returns a typed error. `TerrainPlan::context` gives the terrain context, and `generate_area` takes it with the decoration and returns the filled columns of a rectangle. The library reads no files; [worldgen_preview](https://github.com/PfauLabs/mcrs/blob/main/examples/worldgen_preview/README.md) loads packs and writes PNG views. `DirectoryPacks::with_pack` stacks extra standard packs in caller order.
+For a terrain tool, call `WorldTables::build` with parsed registries, blocks and templates. For a seed and dimension, call `DimensionWorldgen::build` with those tables, the dimension, its generator and its height. It returns the terrain, the structure index and the feature decoration. Both calls return a typed error. `generate_area` takes the terrain context, the index and the decoration and returns the filled columns of a rectangle. The library reads no files; [worldgen_preview](https://github.com/PfauLabs/mcrs/blob/main/examples/worldgen_preview/README.md) loads packs and writes PNG views. `DirectoryPacks::with_pack` stacks extra standard packs in caller order.
 
 For the item stack model and its codecs, see [Inventory](/docs/en/plugins/inventory/#stacks-at-the-packet-boundary) and the remaining migration in [RFD 8](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0008-item-stack-model.md).
 

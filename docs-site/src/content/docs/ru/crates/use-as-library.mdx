@@ -3,7 +3,7 @@ title: Использование крейтов в своем проекте
 description: Как подключить крейт mcrs через git-зависимость с закрепленным rev и nightly-компилятором. Публикация на crates.io пока не работает.
 sidebar:
   order: 3
-translated_from: 1cf84286c
+translated_from: c61b11c4a
 ---
 import { fact } from '~/lib/facts.mjs';
 
@@ -20,7 +20,7 @@ import Status from '~/components/Status.astro';
 
 ```toml
 [dependencies]
-mcrs_minecraft_protocol = { git = "https://github.com/PfauLabs/mcrs", rev = "51d45c26ae772bd71fb1e02caae8cab2e5ad4495", default-features = false }
+mcrs_minecraft_protocol = { git = "https://github.com/PfauLabs/mcrs", rev = "c61b11c4aefd4710dcd1b8c0a515a6fd60fcfbb7", default-features = false }
 ```
 
 Cargo находит крейт по имени внутри репозитория, поэтому один и тот же адрес в `git` подходит для любого крейта mcrs. Для всех них в дереве зависимостей указывайте один `rev`.
@@ -35,11 +35,11 @@ Cargo находит крейт по имени внутри репозитор�
 
 ## 3. Оставьте Bevy снаружи
 
-Крейты разложены по слоям, от сетевого протокола в слое 1 до приложений в слое 7. Крейты протокола, данных и правил должны работать без Bevy. Для `mcrs_minecraft_protocol` параметр `default-features = false` в строке зависимости выше оставляет необязательную интеграцию с Bevy выключенной.
+Крейты разложены по слоям, от базовых крейтов в слое 1 до приложений в слое 8. Крейты из `crates/base`, `crates/wire`, `crates/network`, `crates/data` и `crates/rules` должны работать без Bevy. Для `mcrs_minecraft_protocol` параметр `default-features = false` в строке зависимости выше оставляет необязательную интеграцию с Bevy выключенной.
 
-CI проверяет пакеты командой `cargo check --no-default-features`. Их имена лежат в списке `NO_BEVY_PACKAGES` в [`xtask/src/checks.rs`](https://github.com/PfauLabs/mcrs/blob/main/xtask/src/checks.rs), всего имен - {fact('crates_no_bevy')}, а в [карте крейтов](/docs/ru/crates/overview/) отмечен каждый из этих пакетов.
+CI проверяет пакеты командой `cargo check --no-default-features`, всего их {fact('crates_no_bevy')}: все крейты из этих пяти папок и крейты, которые называет `NO_BEVY_OUTSIDE_LAYERS` в [`xtask/src/checks.rs`](https://github.com/PfauLabs/mcrs/blob/main/xtask/src/checks.rs). В [карте крейтов](/docs/ru/crates/overview/) отмечен каждый из этих пакетов.
 
-Слой 4 использует Bevy, чтобы запускать правила по расписанию. В верхних слоях есть и крейты поведения без Bevy, и плагины Bevy, поэтому проверяйте манифест крейта. Ниже движка `mcrs_minecraft_assets` все еще требует Bevy даже с отключенными feature-флагами по умолчанию.
+Слой 5, движок, использует Bevy, чтобы запускать правила по расписанию. В верхних слоях есть и крейты поведения без Bevy, и плагины Bevy, поэтому проверяйте манифест крейта. Например, `mcrs_minecraft_assets` в слое движка всегда требует Bevy, а `mcrs_minecraft_datapack` из `crates/data` - путь к датапакам без Bevy.
 
 ## 4. Проверьте, что подтянулось
 
@@ -49,11 +49,11 @@ CI проверяет пакеты командой `cargo check --no-default-fe
 cargo tree -e normal --prefix none | grep -i -E "bevy|tokio" || echo "no bevy, no tokio"
 ```
 
-Если Bevy появился из-за крейта из списка "без Bevy", это баг в mcrs, заведите issue. Та же команда покажет и tokio, который ниже слоя 2 тоже необязательная feature.
+Если Bevy появился из-за крейта из списка "без Bevy", это баг в mcrs, заведите issue. Та же команда покажет и tokio, который ниже слоя 3 тоже необязательная feature.
 
 ## Библиотечные API
 
-Для инструмента работы с рельефом вызовите `FeatureDecoration::tables` с разобранными реестрами, блоками и шаблонами. Для сида и измерения вызовите `TerrainPlan::carvers`, `FeatureDecoration::plan` и `TerrainPlan::build`. Каждый метод возвращает типизированную ошибку. `TerrainPlan::context` дает контекст рельефа, а `generate_area` принимает его вместе с декорацией и возвращает заполненные колонки прямоугольной области. Библиотека не читает файлы; [пример предпросмотра генерации](https://github.com/PfauLabs/mcrs/blob/main/examples/worldgen_preview/README.md) загружает паки и сохраняет виды в PNG. `DirectoryPacks::with_pack` добавляет дополнительные стандартные паки в порядке, который задает вызывающий код.
+Для инструмента работы с рельефом вызовите `WorldTables::build` с разобранными реестрами, блоками и шаблонами. Для сида и измерения вызовите `DimensionWorldgen::build` с этими таблицами, измерением, его генератором и высотой. Он возвращает рельеф, индекс структур и декорацию features. Оба вызова возвращают типизированную ошибку. `generate_area` принимает контекст рельефа, индекс и декорацию и возвращает заполненные колонки прямоугольной области. Библиотека не читает файлы; [пример предпросмотра генерации](https://github.com/PfauLabs/mcrs/blob/main/examples/worldgen_preview/README.md) загружает паки и сохраняет виды в PNG. `DirectoryPacks::with_pack` добавляет дополнительные стандартные паки в порядке, который задает вызывающий код.
 
 Модель стеков предметов и ее кодеки описаны на странице [Инвентарь](/docs/ru/plugins/inventory/#стеки-на-пакетной-границе), а оставшаяся миграция - в [RFD 8](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0008-item-stack-model.md).
 
