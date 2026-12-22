@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use bevy_ecs::entity::Entity;
 use bevy_math::DVec3;
 use mcrs_minecraft_command_argument_vanilla::{Candidate, EntityBounds};
@@ -10,6 +12,7 @@ use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_game_mode::GameMode;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_text::{IntoText, Text};
+use mcrs_minecraft_text_flatten::{NoHost, plain_text};
 use mcrs_minecraft_vanilla_command_set::BodyView;
 
 #[derive(Clone, Copy, Debug)]
@@ -47,7 +50,7 @@ impl EntityView<'_> {
     pub(crate) fn eye_height(&self) -> f64 {
         match self {
             Self::Player(player) => f64::from(player.dimensions.eye_height),
-            Self::Body { view, .. } => f64::from(view.kind.eye_height),
+            Self::Body { view, .. } => f64::from(view.size.eye_height),
         }
     }
 
@@ -96,17 +99,19 @@ impl Candidate for EntityView<'_> {
         }
     }
 
-    fn name(&self) -> &str {
+    fn name(&self) -> Cow<'_, str> {
         match self {
-            Self::Player(player) => &player.name,
-            Self::Body { view, .. } => view.custom_name().unwrap_or_default(),
+            Self::Player(player) => Cow::Borrowed(&player.name),
+            Self::Body { view, .. } => view.custom_name().map_or(Cow::Borrowed(""), |name| {
+                Cow::Owned(plain_text(&NoHost, name))
+            }),
         }
     }
 
     fn entity_type(&self) -> EntityType {
         match self {
             Self::Player(_) => EntityType::Player,
-            Self::Body { view, .. } => view.entity_type(),
+            Self::Body { view, .. } => view.entity_type,
         }
     }
 
@@ -120,7 +125,7 @@ impl Candidate for EntityView<'_> {
                 f64::from(player.dimensions.width),
                 f64::from(player.dimensions.height),
             ),
-            Self::Body { view, .. } => (f64::from(view.kind.width), f64::from(view.kind.height)),
+            Self::Body { view, .. } => (f64::from(view.size.width), f64::from(view.size.height)),
         };
         let position = EntityView::position(self);
         let half = DVec3::new(width / 2.0, 0.0, width / 2.0);
