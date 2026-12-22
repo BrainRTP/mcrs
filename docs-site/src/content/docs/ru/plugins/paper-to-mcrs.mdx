@@ -3,7 +3,7 @@ title: Paper и Minestom в терминах mcrs
 description: Таблица соответствий от понятий Paper, Velocity и Minestom к mcrs и Bevy, с состоянием каждой строки.
 sidebar:
   order: 4
-translated_from: 1cf84286c
+translated_from: c61b11c4a
 ---
 
 import Status from '~/components/Status.astro';
@@ -21,8 +21,8 @@ import { Aside } from '@astrojs/starlight/components';
 |---|---|---|---|
 | `JavaPlugin`, `onEnable` | `impl Plugin for X` с `fn build(&self, app: &mut App)` | <Status issue={279} /> | Как и в Minestom, свой `main` пишете вы, см. [src/main.rs](https://github.com/PfauLabs/mcrs/blob/main/src/main.rs). Ни `plugin.yml`, ни отдельного jar нет |
 | `onDisable` | Хука нет. Остановка идет через сообщение `ShutdownRequest` | <Status state="partial" doc="crates/engine/host/mcrs_minecraft_engine_login/src/shutdown.rs" /> | Запрос отправляет код, который встраивает сервер, либо этот код вызывает `request_shutdown` у `ServerThread`. Плагин не ставит обработчик сигналов |
-| `depend:` и `softdepend:` | Группа плагинов: если плагину нужен другой, он падает в `build` и называет недостающий | <Status issue={279} /> | См. `MinecraftServerPlugins` в [lib.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/vanilla/server/mcrs_minecraft_server/src/lib.rs) |
-| Отключить встроенную часть | `server.disable::<SomePlugin>()` на группе плагинов | <Status issue={282} /> | Используется в [`main.rs`](https://github.com/PfauLabs/mcrs/blob/main/src/main.rs), чтобы выключить мозг мобов |
+| `depend:` и `softdepend:` | Группа плагинов: если плагину нужен другой, он падает в `build` и называет недостающий | <Status issue={279} /> | См. `MinecraftServerPlugins` в [minecraft_server_plugins.rs](https://github.com/PfauLabs/mcrs/blob/main/crates/vanilla/server/mcrs_minecraft_server/src/minecraft_server_plugins.rs) |
+| Отключить встроенную часть | `server.disable::<SomePlugin>()` на группе плагинов | <Status issue={282} /> | Используется в [`main.rs`](https://github.com/PfauLabs/mcrs/blob/main/src/main.rs), чтобы выключить ИИ мобов |
 | `/reload`, PlugMan | Нет. Код не перезагружается | <Status issue={316} /> | Планируется только перезагрузка датапаков |
 | NMS, CraftBukkit | Любой публичный крейт библиотечных слоев | <Status issue={437} /> | Фасада между вашим кодом и движком нет, поэтому эти крейты - одновременно NMS и API |
 | Статический `Bukkit.getServer()` | Нет. `Res<T>`, `Query<..>` и `Commands` берутся как параметры системы | <Status issue={437} /> | Статический доступ отклонили |
@@ -77,7 +77,7 @@ import { Aside } from '@astrojs/starlight/components';
 | Brigadier, `registerCommand` | `add_command`, типизированное дерево команд, узлы литералов и аргументов | <Status pr={579} state="works" /> | Эталон - ванильные команды |
 | Tab-дополнение и пакет команд с уровнями | Дерево команд с уровнями прав и пакет команд | <Status issue={285} /> | См. [Добавить команду](/docs/ru/plugins/commands/) |
 | `hasPermission("x.y")` | `PermissionCheck::Require(CommandLevel::..)`, уровень оператора 0-4 в `PlayerOpLevel` | <Status issue={285} /> | Строковых узлов прав нет, плагина вроде LuckPerms тоже нет |
-| Whitelist, бан-лист | Ресурс бан-листа и команды `/ban` и `/whitelist` | <Status state="works" doc="crates/vanilla/server/mcrs_minecraft_server/tests/it/ban.rs" /> | Покрыто тестами `ban.rs` и `whitelist.rs` |
+| Whitelist, бан-лист | Ресурс бан-листа и команды `/ban` и `/whitelist` | <Status state="works" doc="crates/vanilla/server/mcrs_minecraft_server/tests/it/access/ban.rs" /> | Покрыто тестами `ban.rs` и `whitelist.rs` |
 | Свой тип аргумента | Добавляется только при компиляции, как часть набора команд | <Status issue={285} /> | |
 
 ## Данные и конфиг
@@ -94,8 +94,8 @@ import { Aside } from '@astrojs/starlight/components';
 | `ProxyServer`, `@Subscribe` из Velocity | Библиотека прокси без Bevy: маршрутизация, online mode, modern forwarding, смена бэкенда | <Status issue={296} /> | В коде пока нет |
 | `proxies.velocity` в Paper, modern forwarding | Поле `forwarding` в `ServerNetworkPlugin` с `ForwardingSecret`. Бинарник читает `MCRS_FORWARDING` и `MCRS_FORWARDING_SECRET` | <Status pr={855} state="works" /> | Что получает игрок и когда бинарник не стартует, описано на странице [Подключения, прокси и операторы](/docs/ru/server/connections/#сервер-за-velocity) |
 | `proxies.proxy-protocol` в Paper | Поле `proxy_upstreams` в `ServerNetworkPlugin`. Бинарник читает `MCRS_PROXY_UPSTREAMS`, IP-адреса через запятую | <Status pr={927} state="works" /> | Какие соединения должны прислать заголовок и что сервер из него берет, описано на странице [Подключения, прокси и операторы](/docs/ru/server/connections/#адрес-игрока-из-заголовка-proxy) |
-| Online mode, аутентификация Mojang | Нет. Сервер работает только в offline-режиме | <Status issue={82} /> | Не открывайте порт наружу |
-| ViaVersion | Трансляция протокола на границе сети, вниз до 1.21.6 | <Status issue={537} /> | Решение еще не принято |
+| Online mode, аутентификация Mojang | Бинарник сервера работает в онлайн-режиме, пока `MCRS_ONLINE_MODE` не равен `off`. Он проверяет каждое имя на сервере сессий | <Status pr={1259} state="works" /> | Работают обе формы входа. Что будет при выключенном онлайн-режиме, написано в [Подключения, прокси и операторы](/docs/ru/server/connections/#проверка-игроков-в-онлайн-режиме) |
+| ViaVersion | Трансляция протокола на границе сети: клиенты 1.21.6-26.3 заходят на сервер текущего релиза | <Status pr={1370} state="works" /> | Диапазон задает решение <Status issue={537} />. См. [Подключения, прокси и операторы](/docs/ru/server/connections/#вход-со-старых-клиентов) |
 
 ## Тесты
 

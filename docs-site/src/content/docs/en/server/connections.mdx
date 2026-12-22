@@ -18,6 +18,11 @@ sources:
   - crates/network/mcrs_minecraft_network_server/src/forwarding_secret.rs
   - crates/network/mcrs_minecraft_network_server/src/proxy_header.rs
   - crates/network/mcrs_minecraft_network_server/src/accept.rs
+  - crates/engine/host/mcrs_minecraft_engine_login/src/login_settings.rs
+  - crates/engine/host/mcrs_minecraft_engine_login/src/online_login.rs
+  - crates/engine/host/mcrs_minecraft_engine_server/tests/it/online_login.rs
+  - docs/spec/login.md
+  - docs/rfd/0059-versions-and-protocol-compatibility.md
   - crates/network/mcrs_minecraft_network_server/src/intent.rs
   - crates/wire/mcrs_minecraft_nbt/src/budget.rs
   - crates/engine/core/mcrs_minecraft_engine_shared/src/ops.rs
@@ -36,24 +41,46 @@ sources:
   - pr:933
   - pr:939
   - pr:1006
+  - pr:1259
+  - pr:1316
+  - pr:1324
+  - pr:1326
+  - pr:1370
 verified:
-  snapshot: 26.4-snapshot-7
-  commit: 1cf84286c
-  date: 2026-11-30
+  snapshot: "26.4"
+  commit: c61b11c4a
+  date: 2026-12-22
 ---
 import { Aside } from '@astrojs/starlight/components';
+import { fact } from '~/lib/facts.mjs';
 import Status from '~/components/Status.astro';
 import Example from '~/components/Example.astro';
 
-This page is for an admin who puts the mcrs server behind a proxy and for a Rust developer who embeds the server. It shows how the server learns the real profile and address of a player, how many players and logins it lets in, and who becomes an operator.
+This page is for an admin who puts the mcrs server behind a proxy and for a Rust developer who embeds the server. It shows how the server checks a player, how it learns the real profile and address of a player behind a proxy, which client versions it accepts, how many players and logins it lets in, and who becomes an operator.
 
 <Aside type="danger" title="A proxy adds no authentication">
-The server has no online mode, so nobody checks a player name with Mojang.[^82] Velocity forwarding signs the player data with your secret, and the signature proves only that the data comes from your proxy. The proxy checks the player only when it runs in online mode itself. A PROXY header carries an address and no identity. Without forwarding, anyone who reaches the port of the server past the proxy joins under any name, the name of an operator included. Do not open that port to the internet.
+Online mode is on by default, and the server then checks every player name with the Mojang session server.[^pr1259][^82] Velocity forwarding replaces that check: it signs the player data with your secret, and the signature proves only that the data comes from your proxy. The proxy checks the player only when it runs in online mode itself. A PROXY header carries an address and no identity. With online mode off and without forwarding, anyone who reaches the port of the server joins under any name, the name of an operator included. Do not open that port to the internet.
 </Aside>
+
+## Check players with online mode
+
+The server binary runs in online mode unless `MCRS_ONLINE_MODE` is `off`. A player joins when the session server confirms the name, and the server takes the profile, skin textures included, from the session server. Both login forms work: the RSA form of 26.3 and the X25519 form of the {fact('snapshot')} release. `MCRS_PREVENT_PROXY_CONNECTIONS` makes the server send the address of the client with its check, so the session server can refuse a player who joins through a proxy. `MCRS_KEY_ROTATION_PERIOD_SECONDS` sets how often the server replaces its key pair for the X25519 form, 60 seconds by default. [Environment variables](/docs/en/reference/env-vars/#server) lists the values.
+
+The session calls run on their own threads with a cap, and a closed connection cancels its call. A key failure ends the login with one fixed reason, and a failed session check shows the client the translated text of an unverified or an unavailable name. The [login spec](https://github.com/PfauLabs/mcrs/blob/main/docs/spec/login.md) states both forms step by step. The test `login_seq_002_an_online_login_ends_with_the_profile_of_the_session_server` logs in against a fake session server.
+
+An app that embeds the server sets the `login` field of `ServerNetworkPlugin` to a `LoginSettings`. `LoginPlugin::offline()` builds the offline settings. In an integrated server, the owner joins without an account from the same machine, and a guest with the same name does not.
+
+Online mode and forwarding exclude each other. With both on, the server logs "proxy forwarding and online mode are both on; set MCRS_ONLINE_MODE=off or MCRS_FORWARDING=off" and exits before it binds the port.
+
+## Join from an older client
+
+A client of any release from 1.21.6 to 26.3 can join a server of the {fact('snapshot')} release. The network edge translates its frames in both directions, one hop for each protocol step, so the game systems of the server see only the native packets. The default feature `oldest-771` of the server binary compiles every hop. Building with `oldest-777`, `oldest-776` and so on down to `oldest-772` keeps fewer hops and admits fewer old clients. A client of an unknown protocol gets a refusal text that names the supported range. The design is in the [versions and protocol compatibility RFD](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0059-versions-and-protocol-compatibility.md), and `docs/spec/translation-771.md` to `translation-777.md` state the rules of each hop.[^pr1324]
+
+An app that embeds the server can change two parts of the edge. The `disconnect` field of `ServerNetworkPlugin` holds the `DisconnectTexts` that a client sees when a packet is malformed or the server fails inside. The endpoint profile of a protocol and the frame transform and selector traits let a host replace the translation.[^pr1316]
 
 ## Put the server behind Velocity
 
-Velocity modern forwarding tells the server who the player is and where the player connects from. The server binary turns it on when `MCRS_FORWARDING` is `on`, and it takes the forwarding secret of your Velocity from `MCRS_FORWARDING_SECRET`. The server uses the secret as it is and trims no whitespace. Velocity drops the line breaks from its secret file, so the secret must not contain one. A value of `MCRS_FORWARDING` that does not parse stops the binary, and so does `on` with an empty secret, which the log reports as "proxy forwarding is on, but its secret is empty".
+Velocity modern forwarding tells the server who the player is and where the player connects from. The server binary turns it on when `MCRS_FORWARDING` is `on`, together with `MCRS_ONLINE_MODE` set to `off`, and it takes the forwarding secret of your Velocity from `MCRS_FORWARDING_SECRET`. The server uses the secret as it is and trims no whitespace. Velocity drops the line breaks from its secret file, so the secret must not contain one. A value of `MCRS_FORWARDING` that does not parse stops the binary, and so does `on` with an empty secret, which the log reports as "proxy forwarding is on, but its secret is empty".
 
 When forwarding is on, every login must come through the proxy. After the server checks the player name, it asks the proxy for the player data and checks the signature of the answer with the secret. A login that fails a check ends with its own message:
 
@@ -112,6 +139,9 @@ The loopback check reads the client address after a PROXY header and after forwa
 [Environment variables](/docs/en/reference/env-vars/#server) lists the values that the variables of the binary accept, and [Server commands](/docs/en/reference/commands/) lists the commands that need operator rights.
 
 [^82]: <Status issue={82} /> Tracks online mode: encryption and session authentication.
+[^pr1259]: <Status pr={1259} state="works" /> Adds both online login forms and makes online mode the default.
+[^pr1316]: <Status pr={1316} state="works" /> Adds the endpoint profile, the frame transform seams and the close texts.
+[^pr1324]: <Status pr={1324} state="works" /> Lets clients of 26.3 and, with <Status pr={1326} state="works" /> and <Status pr={1370} state="works" />, of every release down to 1.21.6 join through protocol translation.
 [^pr855]: <Status pr={855} state="works" /> Accepts players that Velocity forwards in modern mode.
 [^pr927]: <Status pr={927} state="works" /> Reads a PROXY protocol header from trusted upstreams.
 [^pr939]: <Status pr={939} state="works" /> Adds the player limit, the per-address cap, the join rate and the packet rate.

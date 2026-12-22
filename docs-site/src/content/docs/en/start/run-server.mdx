@@ -16,6 +16,10 @@ sources:
   - src/main.rs
   - crates/engine/host/mcrs_minecraft_engine_server/src/world_options.rs
   - issue:82
+  - Cargo.toml
+  - docs/rfd/0059-versions-and-protocol-compatibility.md
+  - issue:538
+  - issue:539
   - pr:933
   - pr:735
   - pr:749
@@ -24,9 +28,9 @@ sources:
   - crates/vanilla/server/mcrs_minecraft_server/tests/it/player/player_attack.rs
   - pr:1106
 verified:
-  snapshot: 26.4-snapshot-7
-  commit: 1cf84286c
-  date: 2026-11-30
+  snapshot: "26.4"
+  commit: c61b11c4a
+  date: 2026-12-22
 ---
 import { fact } from '~/lib/facts.mjs';
 
@@ -40,7 +44,7 @@ A detailed guide will come before the alpha. This page copies the commands of th
 </Aside>
 
 <Aside type="danger" title="Do not open the port to the internet">
-The server has no authentication, so anyone who reaches it can join under any name, including the name of an operator. It listens on all network interfaces (`0.0.0.0:25565`). Run it only on your own machine or on a trusted local network.
+The server is not ready for production, and it listens on all network interfaces (`0.0.0.0:25565`). It checks accounts in online mode by default. With `MCRS_ONLINE_MODE` set to `off` it has no authentication, so anyone who reaches it can join under any name, including the name of an operator. Run it only on your own machine or on a trusted local network.
 </Aside>
 
 ## Start the server
@@ -50,11 +54,11 @@ cargo run --release
 cargo run --release -- "<path to a world folder>"
 ```
 
-The first command generates a world in memory. The second opens a Java Edition save, or creates one if the folder exists but has no saved world settings. An existing save must have the same data version as the game snapshot ({fact('snapshot')}). Saves of other versions do not load, and there are no datafixers.[^388]
+The first command generates a world in memory. The second opens a Java Edition save, or creates one if the folder exists but has no saved world settings. An existing save must have the same data version as the game ({fact('snapshot')}). Saves of other versions do not load, and there are no datafixers.[^388]
 
 ## Join with a vanilla client
 
-Use a vanilla client of the same snapshot, {fact('snapshot')}. The server announces itself in the LAN worlds list, and you can also join by the address `localhost:25565`. The server runs in offline mode.
+Use a vanilla client of the same version, {fact('snapshot')}. A vanilla client of a release from 1.21.6 to 26.3 can join too, because the server translates its protocol.[^538][^539] The server announces itself in the LAN worlds list, and you can also join by the address `localhost:25565`. The server runs in online mode, so the client must be signed in to an account. Set `MCRS_ONLINE_MODE` to `off` to start the server in offline mode.
 
 ## What you can do
 
@@ -73,6 +77,8 @@ The server writes changed chunks back to the region files of the world folder ev
 The expected console output and a first-run checklist are not written yet. For those details, read the README.
 
 [^388]: <Status issue={388} /> The decision that saves are read at exactly the targeted data version, with no datafixers.
+[^538]: <Status issue={538} /> Translation between the targeted protocol and 26.3 at the network edge.
+[^539]: <Status issue={539} /> Translation steps for every release down to 1.21.6.
 [^pr624]: <Status pr={624} state="works" /> The server disconnects and saves every player before a shutdown exits.
 [^pr933]: <Status pr={933} state="works" /> The server binary gives operator rights only to the players that `ops.json` or the `op` command names.
 [^1106]: <Status pr={1106} state="works" /> Adds baseline player attacks and knockback.
