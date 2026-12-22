@@ -69,7 +69,7 @@ This page is for an admin who wants to point the mcrs server at a world. The ser
 
 Give the server a folder as the first argument. The [README Quick start](https://github.com/PfauLabs/mcrs#quick-start) shows how to build and start the server.
 
-The server listens on all network interfaces and checks players with the Mojang session server unless `MCRS_ONLINE_MODE` is `off`.[^1259] With online mode off, anyone who connects can use any name, so keep the server on your machine or a trusted local network. [Connections, proxies and operators](/docs/en/server/connections/) covers both modes.
+The server listens on all network interfaces and checks players with the Mojang session server unless `MCRS_ONLINE_MODE` is `off`.[^1259] With online mode off, anyone who connects can use any name, so keep the server on your machine or a trusted local network. [Who can join: accounts, old clients and limits](/docs/en/server/login/) covers both modes.
 
 ```bash
 cargo run --release -- "<path to a world folder>"
