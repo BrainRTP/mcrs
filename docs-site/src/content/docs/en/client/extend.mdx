@@ -68,7 +68,7 @@ The limits, from the code:
 
 `WheelInput` is a resource that holds the whole notches of the current frame as `WheelNotches { horizontal, vertical }`. An interceptor reads them with `notches()` and takes them with `claim()`, which drains the list. A claimed notch changes neither the selected hotbar slot nor the flying speed of a spectator, and the resource is empty again after the `Apply` set, so a claim never reaches the next frame.[^pr1409]
 
-`WheelInputSet` orders the frame in `RunFixedMainLoop`: `Read`, `InterceptInterface`, `InterceptWorld`, `Apply`. All four run before `ApplySelectedSlot`. Put a system for an interface in `InterceptInterface`, which runs first, and a system for the world in `InterceptWorld`. `Apply` is the client itself: it spends the notches that are left on the hotbar or on the spectator's flying speed.
+`WheelInputSet` orders the frame in `RunFixedMainLoop`: `Read`, `InterceptInterface`, `InterceptWorld`, `Apply`. All four run before `ApplySelectedSlot`. Put a system for an interface in `InterceptInterface`, which runs first, and a system for the world in `InterceptWorld`. `Apply` belongs to the client, which spends the notches that are left on the hotbar or on the spectator's flying speed.
 
 <Example file="crates/app/mcrs_minecraft_client/tests/it/input.rs" from="fn intercept_world(" title="An interceptor of the world" />
 

@@ -16,7 +16,7 @@ import Example from '~/components/Example.astro';
 
 <Example file="crates/vanilla/server/mcrs_minecraft_server/tests/it/bridge/custom_payload.rs" from="fn single_player_receives_exact_custom_payload_bytes" to={"epoch: 0,\n        });"} title="Серверный плагин отправляет одну нагрузку" />
 
-На стороне клиента нужны один трейт и один вызов регистрации. Тип реализует `CustomPayloadChannel`: задает `CHANNEL` и `decode` над байтами, а приложение один раз вызывает для него `register_custom_payload::<P>()`. Повторный вызов для того же типа ничего не делает. Дальше система читает `MessageReader<CustomPayload<P>>`; каждое сообщение несет сущность `connection` и разобранный `payload`.
+На стороне клиента нужны один трейт и один вызов регистрации. Тип реализует `CustomPayloadChannel`: задает `CHANNEL` и `decode`, который разбирает байты, а приложение один раз вызывает для него `register_custom_payload::<P>()`. Повторный вызов для того же типа ничего не делает. Дальше система читает `MessageReader<CustomPayload<P>>`; каждое сообщение несет сущность `connection` и разобранный `payload`.
 
 <Example file="crates/engine/client/mcrs_minecraft_client_local_player/tests/it/custom_payload.rs" from="impl CustomPayloadChannel for Alpha {" title="Канал и его разбор" />
 
@@ -32,7 +32,7 @@ import Example from '~/components/Example.astro';
 
 `WheelInput` - ресурс с целыми щелчками текущего кадра в виде `WheelNotches { horizontal, vertical }`. Перехватчик читает их через `notches()` и забирает через `claim()`, который опустошает список. Занятый щелчок не меняет ни выбранный слот хотбара, ни скорость полета наблюдателя, а после набора `Apply` ресурс снова пуст, поэтому занятый щелчок не доживает до следующего кадра.[^pr1409]
 
-`WheelInputSet` упорядочивает кадр в `RunFixedMainLoop`: `Read`, `InterceptInterface`, `InterceptWorld`, `Apply`. Все четыре идут раньше `ApplySelectedSlot`. Систему для интерфейса ставят в `InterceptInterface`, он идет первым, а систему для мира - в `InterceptWorld`. `Apply` - это сам клиент: он тратит оставшиеся щелчки на хотбар или на скорость полета наблюдателя.
+`WheelInputSet` упорядочивает кадр в `RunFixedMainLoop`: `Read`, `InterceptInterface`, `InterceptWorld`, `Apply`. Все четыре идут раньше `ApplySelectedSlot`. Систему для интерфейса ставят в `InterceptInterface`, он идет первым, а систему для мира - в `InterceptWorld`. `Apply` принадлежит клиенту, который тратит оставшиеся щелчки на хотбар или на скорость полета наблюдателя.
 
 <Example file="crates/app/mcrs_minecraft_client/tests/it/input.rs" from="fn intercept_world(" title="Перехватчик мира" />
 
@@ -40,7 +40,7 @@ import Example from '~/components/Example.astro';
 
 ## Экраны - сущности в ScreenStack
 
-Каждый экран клиента - сущность экрана с правилом Escape: чат, контейнеры, творческий инвентарь, переключатель режимов игры, а также титульный экран, паузы, настроек, миров и сессии.[^1209] Экраны контейнера и творческого инвентаря - сущности в `ScreenStack` из `mcrs_minecraft_gui_screen`. `ScreenEntry` задает, как новый экран заменяет существующие: его поле `replace` принимает `ScreenReplace::None`, `Top`, `All` или `At(entity)`. Вместе с записью приходит `EscapeRule`: по умолчанию `Close`, либо `Refuse`.
+Каждый экран клиента - сущность экрана с правилом Escape: чат, контейнеры, творческий инвентарь, переключатель режимов игры, а также титульный экран и экраны паузы, настроек, миров и сессии.[^1209] Экраны контейнера и творческого инвентаря - сущности в `ScreenStack` из `mcrs_minecraft_gui_screen`. `ScreenEntry` задает, как новый экран заменяет существующие: его поле `replace` принимает `ScreenReplace::None`, `Top`, `All` или `At(entity)`. Вместе с записью приходит `EscapeRule`: по умолчанию `Close`, либо `Refuse`.
 
 Следующие шаги миграции перечислены в [RFD о разделении GUI](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0005-gui-crates.md). Замену экрана инвентаря при смене творческой способности описывает страница [Клиент сегодня](/docs/ru/client/overview/#чего-не-хватает).[^pr1187]
 

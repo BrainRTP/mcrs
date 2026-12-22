@@ -24,7 +24,7 @@
     prs: [1345]
     issues: [339]
   - en: "Entity selectors find every loaded entity, so commands reach item entities and falling blocks; summon can spawn a warden, which stands still and is not drawn by the native client yet."
-    ru: "Селекторы находят любую загруженную сущность, поэтому команды достают до предметов на земле и падающих блоков; summon создает вардена, но он стоит на месте, и родной клиент его пока не рисует."
+    ru: "Селекторы находят любую загруженную сущность, поэтому команды достают до предметов на земле и падающих блоков; summon создает вардена, но он стоит на месте, и нативный клиент его пока не рисует."
     prs: [1315, 1415]
     issues: []
     states: {"1415": "partial"}

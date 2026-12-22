@@ -41,7 +41,7 @@ import { fact } from '~/lib/facts.mjs';
 import Status from '~/components/Status.astro';
 import { Aside } from '@astrojs/starlight/components';
 
-mcrs is a repository of {fact('crates')} crates, sorted into eight layers. Each layer is meant to depend only on the layers below it, with one exception: rendering and the engine are siblings. So you take the layers you need and pay for nothing above them. A proxy needs the first three layers, and a full server needs the first six.[^180]
+mcrs is a repository of {fact('crates')} crates, sorted into eight layers. Each layer is meant to depend only on the layers below it, so you take the layers you need and pay for nothing above them. The one exception is rendering and the engine, which are siblings. A proxy needs the first three layers, and a full server needs the first six.[^180]
 
 ## The eight layers
 
