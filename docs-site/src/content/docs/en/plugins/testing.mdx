@@ -34,7 +34,7 @@ If you write Paper plugins, you may know MockBukkit, which gives you a fake serv
 All integration tests of the server crate are modules of one test binary, `tests/it/main.rs`, and a new file becomes a module there. To run one module, pass a filter. This is the command that runs the chat tests:[^pr636]
 
 ```bash
-cargo test -p mcrs_minecraft_server --test it chat::
+cargo nextest run -p mcrs_minecraft_server --test it chat::
 ```
 
 The harness is in `tests/it/host_app/mod.rs`. Its function `make_host_app()` builds a host app with the message sets and registries that a dimension tick needs.
