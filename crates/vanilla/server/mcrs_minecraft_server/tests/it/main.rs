@@ -71,10 +71,12 @@ mod mob {
     mod item_summon;
     mod mob_ai;
     pub(crate) mod mob_replication;
+    pub(crate) mod pig_watch;
 }
 mod player {
     mod death_drops;
     mod death_messages;
+    mod flight;
     mod inventory;
     mod own_attributes;
     mod player_attack;

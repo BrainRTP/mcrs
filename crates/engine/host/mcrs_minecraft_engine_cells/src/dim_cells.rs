@@ -34,7 +34,9 @@ use crate::entity_id_ranges::EntityIdRanges;
 use crate::roster::PlayerRoster;
 use mcrs_minecraft_engine_access::{BanList, Whitelist};
 use mcrs_minecraft_engine_bus::{GameTime, PlayerView};
-use mcrs_minecraft_engine_channel::{DimClosed, DimDelivered, DimOpened, RosterRow, RoutedInput};
+use mcrs_minecraft_engine_channel::{
+    DimClosed, DimDelivered, DimOpened, JoinPrepared, RosterRow, RoutedInput,
+};
 use mcrs_minecraft_engine_columns::{
     ColumnStoreInput, ColumnStoreOutput, GenerationAnswer, GenerationAsk, GenerationOutcome,
     SaveRequest,
@@ -56,6 +58,7 @@ impl Plugin for DimCellsPlugin {
         app.init_resource::<RunningDimensions>();
         app.add_message::<DimOpened>();
         app.add_message::<DimClosed>();
+        app.add_message::<JoinPrepared>();
         app.add_message::<DimDelivered>();
         app.add_message::<RoutedInput>();
         if let Some(mut order) = app.world_mut().get_resource_mut::<MainScheduleOrder>() {
@@ -528,6 +531,16 @@ impl DimCells {
                         pin: want.pin,
                     })
             })
+    }
+
+    pub fn take_load_centres(
+        &mut self,
+        label: Entity,
+    ) -> impl Iterator<Item = (CellId, Vec<ColumnPos>)> + '_ {
+        self.outputs
+            .iter_mut()
+            .filter(move |ticked| ticked.label == label)
+            .filter_map(|ticked| Some((ticked.cell, ticked.output.load_centres.take()?)))
     }
 
     pub fn reported_views(&self) -> impl Iterator<Item = ReportedView> + '_ {

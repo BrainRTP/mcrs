@@ -31,8 +31,8 @@ use mcrs_minecraft_game_rule_key::game_rule_keys::GameRule;
 use mcrs_minecraft_item_key::item_keys::Item;
 use mcrs_minecraft_item_stack::{Count, Kind};
 use mcrs_minecraft_loot_table::BakedLoot;
-use mcrs_minecraft_protocol::VarInt;
 use mcrs_minecraft_protocol::uuid::Uuid;
+use mcrs_minecraft_protocol::{ConnectionState, VarInt};
 use mcrs_minecraft_protocol_field::player::PlayerAction;
 use mcrs_minecraft_protocol_serverbound::serverbound::ServerboundPlayerAction;
 use mcrs_minecraft_random_tick::BlockUpdateFlags;
@@ -44,7 +44,7 @@ use mcrs_minecraft_server::{
 use mcrs_voxel::{BlockPos, BlockStateId, ColumnPos, LocalPos, SectionPos};
 
 use crate::host_app::{self, PlayServer};
-use crate::mock_connection::make_mock_raw_connection;
+use crate::mock_connection::{bring_client_to, make_mock_raw_connection};
 use crate::support::{Captured, Out, capture, ticks};
 
 const BREAKER: Uuid = Uuid::from_u128(1);
@@ -373,7 +373,7 @@ fn brk_srv_012_range_modifier_allows_break_beyond_base_reach() {
         .translation = DVec3::new(f64::from(NEAR.x) - 6.5, eye_level, f64::from(NEAR.z) + 0.5);
 
     let refused = send(&mut server, &breaker, &start_action(NEAR, 5));
-    server.world().write_message(AttributeEdit::instance(
+    server.world().trigger(AttributeEdit::instance(
         player,
         Attribute::BlockInteractionRange,
         InstanceEdit::Put(InstanceModifier::new(
@@ -651,7 +651,8 @@ fn brk_seq_005_a_negative_sequence_breaks_the_block_and_closes_the_connection() 
     let mut server = server();
     let stone = default_state(&mut server, STONE);
     let breaker = breaker_at(&mut server, GameMode::Creative, stone, NEAR);
-    let (raw, mut sent) = make_mock_raw_connection();
+    let (mut raw, mut sent) = make_mock_raw_connection();
+    bring_client_to(ConnectionState::Game, &mut raw, &mut sent);
     let world = server.app.world_mut();
     let connection = world
         .get::<SessionConnection>(breaker.anchor)

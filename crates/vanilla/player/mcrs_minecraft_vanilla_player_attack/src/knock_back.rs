@@ -1,6 +1,8 @@
 use bevy_ecs::{
-    entity::Entity, message::MessageReader, message::MessageWriter, query::With, system::Local,
-    system::Query, system::Res, system::ResMut,
+    entity::Entity,
+    message::{MessageReader, MessageWriter},
+    query::With,
+    system::{Local, Query, Res, ResMut},
 };
 use glam::DVec3;
 use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
@@ -12,16 +14,22 @@ use mcrs_minecraft_engine_entity_motion::Body;
 use mcrs_minecraft_engine_entity_motion_state::{BodyRequest, BodyWrite};
 use mcrs_minecraft_engine_mob::Mob;
 use mcrs_minecraft_engine_mob_attributes::Attributes;
-use mcrs_minecraft_engine_player_state::{ClientOnGround, PlayerRequest, player_network_id};
+use mcrs_minecraft_engine_player::PlayerSignal;
+use mcrs_minecraft_engine_player_state::{
+    ClientOnGround, PlayerFileState, PlayerRequest, player_network_id,
+};
 use mcrs_minecraft_engine_session::Owner;
 use mcrs_minecraft_engine_tick::BirthClock;
 use mcrs_minecraft_entity_key::{EntityUuid, KeyedStream};
 use mcrs_minecraft_protocol::VarInt;
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundSetEntityMotion;
 use mcrs_minecraft_protocol_field::LpVec3;
+use mcrs_minecraft_replication::MobSignal;
 
-use crate::attack_knockback::{AttackKnockback, AttackKnockbacks};
+use crate::attack_knockback::{AttackHit, AttackKnockbacks};
 use crate::birth_tick::birth_tick;
+
+const MAX_EXHAUSTION: f32 = 40.0;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Composed {
@@ -49,14 +57,10 @@ fn footing(on_ground: bool) -> Footing {
     }
 }
 
-fn take(knockbacks: &mut AttackKnockbacks, hit: &Damaged) -> Option<AttackKnockback> {
-    knockbacks
-        .0
-        .extract_if(.., |knockback| {
-            knockback.target == hit.target
-                && hit.source.cause.direct == Some(knockback.attacker_uuid)
-        })
-        .next()
+fn resistance(attributes: Option<&Attributes>) -> f64 {
+    attributes
+        .and_then(|attributes| attributes.instances().value(Attribute::KnockbackResistance))
+        .unwrap_or(0.0)
 }
 
 pub(crate) fn knock_back(
@@ -66,18 +70,17 @@ pub(crate) fn knock_back(
     clock: Option<Res<BirthClock>>,
     players: Players,
     mobs: Query<(&EntityUuid, &Body, Option<&Attributes>), With<Mob>>,
+    mut file_states: Query<&mut PlayerFileState>,
     mut bodies: MessageWriter<BodyRequest>,
     mut packets: MessageWriter<OutboundPlayerPacket>,
+    mut signals: MessageWriter<PlayerSignal>,
     mut sprint_stops: MessageWriter<PlayerRequest>,
     mut composed: Local<Vec<Composed>>,
 ) {
     let tick = birth_tick(clock.as_deref());
     composed.clear();
     for hit in hits.read() {
-        if hit.report.outcome == HitOutcome::Rejected {
-            continue;
-        }
-        let Some(attack) = take(&mut knockbacks, hit) else {
+        let Some(attack) = knockbacks.of(hit.hit) else {
             continue;
         };
         let full = hit.report.outcome == HitOutcome::Full
@@ -88,22 +91,24 @@ pub(crate) fn knock_back(
             });
         if let Ok((uuid, owner, transform, on_ground, attributes)) = players.get(hit.target) {
             if full {
-                let after = attack.knockback.push(
+                let velocity = attack.knockback.push(
                     DVec3::ZERO,
                     Some(transform.translation),
-                    attributes
-                        .and_then(|attributes| {
-                            attributes.instances().value(Attribute::KnockbackResistance)
-                        })
-                        .unwrap_or(0.0),
+                    resistance(attributes),
                     footing(on_ground.is_some_and(|ground| ground.0)),
                     &KeyedStream::new(uuid, tick),
                 );
                 let packet = ClientboundSetEntityMotion {
                     entity_id: VarInt(player_network_id(owner.0)),
-                    velocity: LpVec3(after),
+                    velocity: LpVec3(velocity),
                 };
                 send_own_entity_state(&mut packets, owner.0, &packet, "knockback");
+                if attack.hit == AttackHit::Sweep {
+                    signals.write(PlayerSignal::new(
+                        hit.target,
+                        MobSignal::Motion { velocity },
+                    ));
+                }
             }
         } else if let Ok((key, body, attributes)) = mobs.get(hit.target) {
             let state = body.state();
@@ -116,11 +121,7 @@ pub(crate) fn knock_back(
             let after = attack.knockback.push(
                 before,
                 full.then_some(state.position),
-                attributes
-                    .and_then(|attributes| {
-                        attributes.instances().value(Attribute::KnockbackResistance)
-                    })
-                    .unwrap_or(0.0),
+                resistance(attributes),
                 footing(state.flags.on_ground),
                 &KeyedStream::new(key, tick),
             );
@@ -138,13 +139,23 @@ pub(crate) fn knock_back(
                 ));
             }
         }
-        if attack.knockback.strength <= 0.0 {
+        let AttackHit::Primary {
+            attacker,
+            sprint_changed,
+            exhaustion,
+        } = attack.hit
+        else {
             continue;
+        };
+        if exhaustion > 0.0
+            && let Ok(mut state) = file_states.get_mut(attacker)
+        {
+            state.food_exhaustion_level =
+                (state.food_exhaustion_level + exhaustion).min(MAX_EXHAUSTION);
         }
-        sprint_stops.write(PlayerRequest::stop_sprint(
-            attack.attacker,
-            attack.sprint_changed,
-        ));
+        if attack.knockback.strength > 0.0 {
+            sprint_stops.write(PlayerRequest::stop_sprint(attacker, sprint_changed));
+        }
     }
     knockbacks.0.clear();
 }

@@ -181,8 +181,8 @@ These facts are measured at commit `f406832b5`.
 - The users of `vanilla_worldgen` are `mcrs_minecraft_server`, `mcrs_minecraft_client` and
   `mcrs`. Each holds the set today. The client names `vanilla_worldgen` in the feature
   `singleplayer`, which also names `mcrs_minecraft_server`.
-- `attribute.rs` writes the message `AttributeEdit`, and a plugin of `engine_mob_attributes`
-  reads it. `Worlds::set_game_mode` calls `engine_player`. `list.rs` reads the players of the
+- `attribute.rs` triggers the event `AttributeEdit`, and a plugin of `engine_mob_attributes`
+  applies it. `Worlds::set_game_mode` calls `engine_player`. `list.rs` reads the players of the
   command targets and `JoinLimits`.
 - `vanilla_worldgen` has 14 entries. One is `generation_tests.rs`.
 - The registration is free of the crate: a plugin of each crate calls `add_command` and
@@ -716,7 +716,9 @@ The points for the engine:
    The shape is a gate event and a gate observer. It has three public items in `login.rs`:
    - `AwaitingAdmission` holds the profile on the connection until the engine admits it;
    - `LoginGate` is the gate event. The engine triggers it on the connection when the profile
-     is known;
+     is known, and again at the entry to the world, because a list can change between the two.
+     The `ConnectionState` of the connection is `Login` at the first and `Configuration` at the
+     second;
    - `LoginRefusal` holds the text of a refusal. A gate observer puts it on the connection.
 
    The engine then triggers a private event. Its observer refuses the connection with the text

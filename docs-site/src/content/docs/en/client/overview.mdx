@@ -174,7 +174,7 @@ mcrs has its own client, written in Rust on Bevy and wgpu. You can explore world
 | Sound | <Status issue={136} />. The client is silent |
 | Particles | <Status issue={137} /> |
 | Weather (rain, snow, lightning) | <Status issue={341} />. The client takes the rain and thunder level from the server's packets; rain dims the moon and thickens the fog under open sky. Rain, snow and lightning are not drawn[^966] |
-| Combat | The client ignores velocity packets for its own player, so received knockback is missing, as is camera tilt on a hit. Sweep attacks, critical hits, attack sounds and attack exhaustion remain follow-up work on the server[^1106] |
+| Combat | The client ignores velocity packets for its own player, so received knockback is missing, as is camera tilt on a hit. Attack sounds remain follow-up work on the server[^1106] |
 | Creative inventory details | Saved hotbars have no content (<Status issue={1032} />) |
 | Creative session settings | The client assumes only the `minecraft:vanilla` feature flag (<Status issue={1031} />). The operator tab option has no button in Controls (<Status issue={1033} />); [Client variables](/docs/en/client/env-vars/) describes the file setting |
 | Item icons | Special models such as chests and shields draw no icon. An icon holds at most 4 layers and 4 tints in a layer; for an item model of a resource pack above either limit the client logs a warning with the model name, and the icon does not hold the model whole (<Status issue={1039} />). Dynamic icons such as clocks and compasses do not refresh while their slot stays unchanged (<Status issue={1036} />) |

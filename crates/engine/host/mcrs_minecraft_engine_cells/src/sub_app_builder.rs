@@ -19,7 +19,9 @@ use crate::entity_id_ranges::EntityIdRanges;
 use crate::own_players::{OwnPlayers, report_own_players};
 use mcrs_minecraft_engine_block_update::{BlockPlaced, BlockSetRequest};
 use mcrs_minecraft_engine_bus::OutboundPlayerPacket;
-use mcrs_minecraft_engine_channel::{CommandHandoff, DimMail, DimOpened, ForeignPlayers};
+use mcrs_minecraft_engine_channel::{
+    CommandHandoff, DimMail, DimOpened, ForeignPlayers, JoinPrepared,
+};
 use mcrs_minecraft_engine_dimension::{
     CellEntityIds, DimSpawnQueue, DimSpawnRequest, DimensionPlugins, DimensionTypeConfig,
     DimensionTypeId, HasSkyLight, HasWeather, LevelEntropy, WorldSave,
@@ -89,7 +91,7 @@ fn spawn_dim_subapp(app: &mut App, request: &DimSpawnRequest) -> Result<Entity, 
         .cloned()
         .ok_or(DimSpawnError::NoPackRoots)?;
 
-    let disk = column_disk(app.world(), request)?;
+    let disk = column_disk(app.world(), request, type_config)?;
 
     let label_entity = app
         .world_mut()
@@ -331,11 +333,11 @@ fn land_cell_sub_app(
 
 fn register_cell_messages(sub_app: &mut SubApp) {
     sub_app.add_message::<OutboundPlayerPacket>();
+    sub_app.add_message::<JoinPrepared>();
     sub_app.add_message::<InboundPlayerSpawn>();
     sub_app.add_message::<mcrs_minecraft_engine_shared::InboundPlayerDespawn>();
     sub_app.add_message::<mcrs_minecraft_engine_shared::OutboundPlayerReleased>();
     sub_app.add_message::<mcrs_minecraft_engine_shared::InboundPlayerPacket>();
-    sub_app.add_message::<mcrs_minecraft_engine_shared::OutboundPlayerAttached>();
     sub_app.add_message::<mcrs_minecraft_engine_player_flow::PlayerTransfer>();
     sub_app.add_message::<mcrs_minecraft_engine_entity::ChangeDimensionRequest>();
     sub_app.add_message::<OrderedPlayer>();
@@ -400,6 +402,8 @@ pub enum DimSpawnError {
     NoPackRoots,
     #[error("the world has a save but no block table for its region files")]
     NoBlocks,
+    #[error("the dimension type gives no column extent")]
+    NoColumnExtent,
     #[error("the dimension key leaves the world save")]
     DimensionOutsideSave,
 }
@@ -491,7 +495,11 @@ pub struct ChunkRecordCompression(pub RecordCompression);
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SynchronousChunkWrites(pub SynchronousWrites);
 
-fn column_disk(world: &World, request: &DimSpawnRequest) -> Result<ColumnDisk, DimSpawnError> {
+fn column_disk(
+    world: &World,
+    request: &DimSpawnRequest,
+    type_config: DimensionTypeConfig,
+) -> Result<ColumnDisk, DimSpawnError> {
     let Some(save) = world.get_resource::<WorldSave>() else {
         return Ok(ColumnDisk::Memory(MemoryDisk::new()));
     };
@@ -506,6 +514,7 @@ fn column_disk(world: &World, request: &DimSpawnRequest) -> Result<ColumnDisk, D
                 dimension_type: request.dimension_type.number(),
             })?;
     let dir = region_dir(&save.0, &request.dimension).ok_or(DimSpawnError::DimensionOutsideSave)?;
+    let layout = type_config.layout().ok_or(DimSpawnError::NoColumnExtent)?;
     let sync = world
         .get_resource::<SynchronousChunkWrites>()
         .copied()
@@ -514,7 +523,7 @@ fn column_disk(world: &World, request: &DimSpawnRequest) -> Result<ColumnDisk, D
         .get_resource::<ChunkRecordCompression>()
         .copied()
         .unwrap_or_default();
-    let mut disk = RegionDisk::new(dir, blocks.clone(), (**registries).clone())
+    let mut disk = RegionDisk::new(dir, layout, blocks.clone(), (**registries).clone())
         .with_synchronous_writes(sync.0)
         .with_record_compression(compression.0);
     if let Some(quarantine) = quarantine_dir(&save.0, &request.dimension) {

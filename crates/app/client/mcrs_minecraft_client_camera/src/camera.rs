@@ -10,6 +10,7 @@ use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::Msaa;
+use mcrs_minecraft_attribute_key::attribute_keys::Attribute;
 use mcrs_minecraft_block::definition::Blocks;
 use mcrs_minecraft_client_column_cache::ColumnStore;
 use mcrs_minecraft_client_options::{ClientOptions, VIEW_DISTANCE_DEFAULT};
@@ -24,16 +25,13 @@ use mcrs_minecraft_engine_entity_visual::CameraMode;
 use mcrs_minecraft_engine_mob_attributes::Attributes;
 use mcrs_minecraft_entity_visual::{Living, SyncedData};
 use mcrs_minecraft_fog::CameraMedium;
-use mcrs_minecraft_game_mode::Abilities;
+use mcrs_minecraft_game_mode::AbilitySpeeds;
 use mcrs_minecraft_numeric::{Ticked, lerp};
 use mcrs_minecraft_render_frame::CameraOrigin;
 use mcrs_minecraft_render_terrain::RenderDistance;
 
-const DEFAULT_WALKING_SPEED: f32 = 0.1;
 const BASE_MOVEMENT_SPEED: f32 = 0.1;
 const SPRINT_SPEED_MODIFIER: f32 = 0.3;
-const MIN_MOVEMENT_SPEED: f64 = 0.0;
-const MAX_MOVEMENT_SPEED: f64 = 1024.0;
 const FLYING_MODIFIER: f32 = 1.1;
 const MIN_ZOOM: f32 = 0.1;
 const MAX_ZOOM: f32 = 1.5;
@@ -164,16 +162,21 @@ impl CameraFilters {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Motion {
     flying: bool,
-    sprinting: bool,
+    movement_speed: f32,
 }
 
 #[must_use]
-fn movement_speed(sprinting: bool) -> f32 {
-    let mut speed = f64::from(BASE_MOVEMENT_SPEED);
-    if sprinting {
-        speed *= 1.0 + f64::from(SPRINT_SPEED_MODIFIER);
-    }
-    speed.clamp(MIN_MOVEMENT_SPEED, MAX_MOVEMENT_SPEED) as f32
+fn movement_speed(attributes: Option<&Attributes>, sprint: Sprint) -> f32 {
+    let received =
+        attributes.and_then(|attributes| attributes.instances().value(Attribute::MovementSpeed));
+    received.unwrap_or_else(|| {
+        let base = f64::from(BASE_MOVEMENT_SPEED);
+        if sprint.active {
+            base * (1.0 + f64::from(SPRINT_SPEED_MODIFIER))
+        } else {
+            base
+        }
+    }) as f32
 }
 
 #[must_use]
@@ -183,7 +186,7 @@ fn target_zoom(motion: Motion, walking_speed: f32, effect_scale: f32) -> f32 {
         modifier *= FLYING_MODIFIER;
     }
     if walking_speed != 0.0 {
-        modifier *= (movement_speed(motion.sprinting) / walking_speed + 1.0) / 2.0;
+        modifier *= (motion.movement_speed / walking_speed + 1.0) / 2.0;
     }
     1.0 + (modifier - 1.0) * effect_scale
 }
@@ -292,8 +295,8 @@ fn flies(motion: Option<&LocalMotion>) -> bool {
     motion.is_some_and(|motion| motion.0.flight0)
 }
 
-fn walking_speed(abilities: Option<&Abilities>) -> f32 {
-    abilities.map_or(DEFAULT_WALKING_SPEED, |abilities| abilities.walking_speed)
+fn walking_speed(speeds: Option<&AbilitySpeeds>) -> f32 {
+    speeds.copied().unwrap_or_default().walking
 }
 
 #[derive(Resource, Default, PartialEq, Eq)]
@@ -327,16 +330,24 @@ fn apply_perspective_presses(
 
 fn tick_camera(
     options: Res<FovOptions>,
-    player: Single<(Option<&LocalMotion>, Option<&Abilities>, &Sprint), With<LocalPlayer>>,
+    player: Single<
+        (
+            Option<&LocalMotion>,
+            Option<&AbilitySpeeds>,
+            Option<&Attributes>,
+            &Sprint,
+        ),
+        With<LocalPlayer>,
+    >,
     mut filters: Single<&mut CameraFilters, With<PlayerCamera>>,
 ) {
-    let (motion, abilities, sprint) = *player;
+    let (motion, speeds, attributes, &sprint) = *player;
     let eye = eye_height(motion);
     let flight = Motion {
         flying: flies(motion),
-        sprinting: sprint.active,
+        movement_speed: movement_speed(attributes, sprint),
     };
-    let zoom = target_zoom(flight, walking_speed(abilities), options.effect_scale);
+    let zoom = target_zoom(flight, walking_speed(speeds), options.effect_scale);
     filters.get_or_settle(eye, zoom).tick(eye, zoom);
 }
 
@@ -348,7 +359,7 @@ fn place_camera(
             &PhysicsTransform,
             &PreviousPosition,
             Option<&LocalMotion>,
-            Option<&Abilities>,
+            Option<&AbilitySpeeds>,
             &Sprint,
             Option<&Attributes>,
             &mut Transform,
@@ -368,16 +379,16 @@ fn place_camera(
     >,
     origin: Option<ResMut<CameraOrigin>>,
 ) {
-    let (current, previous, motion, abilities, sprint, instances, mut body_transform) =
+    let (current, previous, motion, speeds, &sprint, attributes, mut body_transform) =
         player.into_inner();
     let (mut filters, mut camera, mut projection, &previous_medium) = camera.into_inner();
     let flight = Motion {
         flying: flies(motion),
-        sprinting: sprint.active,
+        movement_speed: movement_speed(attributes, sprint),
     };
     let filters = *filters.get_or_settle(
         eye_height(motion),
-        target_zoom(flight, walking_speed(abilities), options.effect_scale),
+        target_zoom(flight, walking_speed(speeds), options.effect_scale),
     );
     let partial_tick = time.overstep_fraction();
 
@@ -406,7 +417,7 @@ fn place_camera(
             _ => 1.0,
         };
         let offset = camera_distance::corner_offset(fov_degrees, options.fov, aspect_ratio);
-        let distance = third_person.distance(instances.map(Attributes::instances), view, offset);
+        let distance = third_person.distance(attributes.map(Attributes::instances), view, offset);
         eye - direction * f64::from(distance)
     };
     let placed = Transform {
@@ -466,13 +477,13 @@ mod tests {
         let options = FovOptions::default();
         let flying = Motion {
             flying: true,
-            sprinting: false,
+            movement_speed: movement_speed(None, Sprint { active: false }),
         };
         let sprinting = Motion {
             flying: true,
-            sprinting: true,
+            movement_speed: movement_speed(None, Sprint { active: true }),
         };
-        let walking_speed = DEFAULT_WALKING_SPEED;
+        let walking_speed = AbilitySpeeds::default().walking;
         let start = target_zoom(flying, walking_speed, options.effect_scale);
         assert!((start - 1.1).abs() < 1e-6, "flying alone is {start}");
         let target = target_zoom(sprinting, walking_speed, options.effect_scale);

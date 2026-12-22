@@ -8,28 +8,29 @@ use bevy_ecs::system::{Res, ResMut};
 use bevy_ecs::world::World;
 use mcrs_engine_cell::{SubAppWorld, Tick};
 use mcrs_minecraft_core::Versioned;
-use mcrs_minecraft_engine_column_lifecycle::{ColumnTraceLog, TraceEvent};
+use mcrs_minecraft_engine_column_lifecycle::{ColumnTraceLog, HotTicket, LoadCentres, TraceEvent};
 use mcrs_minecraft_engine_entity::Player;
 use mcrs_minecraft_engine_registries::RegistrySnapshot;
 use mcrs_minecraft_engine_section::ColumnPosComponent;
 use mcrs_minecraft_environment::{AdvanceTime, WorldClocks};
-use mcrs_voxel::SectionPos;
+use mcrs_voxel::{ColumnPos, SectionPos};
 
 use crate::own_players::OwnPlayers;
 use mcrs_minecraft_engine_access::{BanList, EditBans, EditWhitelist, Whitelist};
 use mcrs_minecraft_engine_bus::{ColumnRequest, EditClock, GameTime};
 use mcrs_minecraft_engine_channel::{
-    ClientOutput, CommandHandoff, DimMail, ForeignPlayers, HeldJoins, RosterRow, ToDim,
+    ClientOutput, CommandHandoff, DimMail, ForeignPlayers, JoinPrepared, PrepareJoin, RosterRow,
+    ToDim,
 };
 use mcrs_minecraft_engine_column_streams::ColumnRequests;
 use mcrs_minecraft_engine_columns::{
     ColumnProduction, ColumnStoreInput, ColumnStoreLink, ColumnStoreOutput, GenerationWant,
 };
-use mcrs_minecraft_engine_dimension::RunningDimensions;
 use mcrs_minecraft_engine_dimension::{CellEntityIds, EntityIdRange, GameRules};
+use mcrs_minecraft_engine_dimension::{DimensionLabel, RunningDimensions};
 use mcrs_minecraft_engine_player_flow::OrderedPlayer;
+use mcrs_minecraft_engine_player_flow::PlayerSaveQueue;
 use mcrs_minecraft_engine_player_flow::{Departure, PlayerTransfer};
-use mcrs_minecraft_engine_player_flow::{PersistedSnapshotExt, PlayerSaveQueue};
 use mcrs_minecraft_engine_shared::{
     EditOps, InboundPlayerDespawn, InboundPlayerPacket, InboundPlayerSpawn, OpList,
     OutboundPlayerReleased, ServerEdit, TileEvents, Weather,
@@ -77,6 +78,7 @@ pub struct DimOutput {
     pub(crate) client: ClientOutput,
     pub(crate) traces: Vec<TraceEvent>,
     pub(crate) departures: Vec<Departure>,
+    pub(crate) prepared: Vec<JoinPrepared>,
     pub(crate) wants_entity_ids: bool,
     pub(crate) roster: Vec<RosterRow>,
     pub(crate) clock_edits: Vec<EditClock>,
@@ -86,6 +88,7 @@ pub struct DimOutput {
     pub(crate) server_edits: Vec<ServerEdit>,
     pub(crate) store_inputs: Vec<ColumnStoreInput>,
     pub(crate) generation_asks: Vec<GenerationWant>,
+    pub(crate) load_centres: Option<Vec<ColumnPos>>,
     pub(crate) player_save_failed: bool,
 }
 
@@ -93,6 +96,7 @@ impl DimOutput {
     pub(crate) fn merge(&mut self, other: Self) {
         self.client.append(other.client);
         self.departures.extend(other.departures);
+        self.prepared.extend(other.prepared);
         self.clock_edits.extend(other.clock_edits);
         self.whitelist_edits.extend(other.whitelist_edits);
         self.ban_edits.extend(other.ban_edits);
@@ -134,15 +138,13 @@ fn is_idle(world: &mut World) -> bool {
         && world
             .get_resource::<PlayerSaveQueue>()
             .is_none_or(PlayerSaveQueue::is_idle)
-        && world
-            .get_resource::<HeldJoins>()
-            .is_none_or(|held| held.0.is_empty())
         && !holds_busy_entity(world)
 }
 
 fn holds_busy_entity(world: &World) -> bool {
-    let busy: [Option<ComponentId>; 3] = [
+    let busy: [Option<ComponentId>; 4] = [
         world.component_id::<Player>(),
+        world.component_id::<HotTicket>(),
         world.component_id::<SectionPos>(),
         world.component_id::<ColumnPosComponent>(),
     ];
@@ -243,6 +245,7 @@ fn take_output(world: &mut World) -> DimOutput {
     let mut output = DimOutput::default();
     world.remove_resource::<mcrs_minecraft_engine_columns::SaveRequest>();
     mcrs_minecraft_engine_player_flow::depart_players(world, &mut output.departures);
+    drain_into(world, &mut output.prepared);
     drain_into(world, &mut output.client.packets);
     if let Some(mut released) = world.get_resource_mut::<Messages<OutboundPlayerReleased>>() {
         output
@@ -250,7 +253,6 @@ fn take_output(world: &mut World) -> DimOutput {
             .released
             .extend(released.drain().map(|released| released.session));
     }
-    drain_into(world, &mut output.client.attached);
     output.player_save_failed = world
         .get_resource_mut::<PlayerSaveQueue>()
         .is_some_and(|mut queue| queue.take_failed());
@@ -290,6 +292,11 @@ fn take_output(world: &mut World) -> DimOutput {
         store.take_sent(&mut output.store_inputs);
         store.take_generation_asks(&mut output.generation_asks);
     }
+    if world.is_resource_changed::<LoadCentres>() {
+        output.load_centres = world
+            .get_resource::<LoadCentres>()
+            .map(|centres| centres.columns().to_vec());
+    }
     output
 }
 
@@ -300,8 +307,10 @@ fn drain_into<M: Message>(world: &mut World, out: &mut Vec<M>) {
 }
 
 pub(crate) fn drain_dim_inbox(
+    label: Res<DimensionLabel>,
     mut inbox: ResMut<DimInbox>,
-    mut held: Option<ResMut<HeldJoins>>,
+    mut prepares: Option<ResMut<Messages<PrepareJoin>>>,
+    mut prepared: ResMut<Messages<JoinPrepared>>,
     mut spawns: ResMut<Messages<InboundPlayerSpawn>>,
     mut despawns: ResMut<Messages<InboundPlayerDespawn>>,
     mut serverbound: ResMut<Messages<InboundPlayerPacket>>,
@@ -312,12 +321,21 @@ pub(crate) fn drain_dim_inbox(
     let inbox = &mut *inbox;
     for message in inbox.control.drain(..) {
         match message {
-            ToDim::Spawn(spawn) => match held.as_deref_mut() {
-                Some(held) if matches!(spawn.snapshot.pos(), Ok(None)) => held.0.push(spawn),
-                _ => {
-                    spawns.write(spawn);
+            ToDim::Prepare(join) => match prepares.as_deref_mut() {
+                Some(prepares) => {
+                    prepares.write(join);
+                }
+                None => {
+                    prepared.write(JoinPrepared {
+                        dim: label.0,
+                        session: join.session,
+                        pose: join.pose,
+                    });
                 }
             },
+            ToDim::Spawn(spawn) => {
+                spawns.write(spawn);
+            }
             ToDim::Despawn(despawn) => {
                 despawns.write(despawn);
             }

@@ -254,7 +254,7 @@ pub fn write<L: NameLookup>(file: &PlayerInventoryFile, names: &L, player: &mut 
 ```rust
 pub struct VanillaInventoryPlugin;
 pub struct InventoryPersistencePlugin;
-pub enum InventorySet { Input, Drops }
+pub enum InventorySet { Drops }
 pub enum HandAction { DropOne, DropStack, SwapHands }
 pub trait PlayerInventoryCommandsExt {                   // for `EntityCommands` of a player
     fn hand_action(&mut self, action: HandAction) -> &mut Self;
@@ -275,7 +275,6 @@ impl PlayerInventories<'_, '_> {
 |-|-|
 | `VanillaInventoryPlugin` | Gives each new player its holders and their `SlotPolicy`. At the player spawn, it opens the inventory menu. It launches each dropped stack. |
 | `InventoryPersistencePlugin` | Registers the codecs over `inventory_file` on the main app. They save the whole player inventory. It also adds the systems that close the inventory menu in the dimension before a player leaves it. |
-| `InventorySet::Input` | An edge applies the intents of the players here, in the order of arrival. It is in `TickSet::ClientInput`. |
 | `InventorySet::Drops` | Makes an item entity from each `RequestDrop` of a player holder. |
 | `hand_action` | The request of INV-SEL-004 or INV-SEL-005. A spectator and an empty hand give no request. |
 | `select_slot` | Sets `Selected` for a value in `0..=8`. It ignores each other value (INV-SEL-002). |
@@ -299,6 +298,7 @@ the serial of `RequestId`.
 ```rust
 pub struct InventoryServerPlugin;
 #[derive(Message)] #[non_exhaustive] pub enum InventoryInput { Click { .. }, Close { .. }, Hand { .. }, CreativeSet { .. }, SelectSlot { .. } }
+pub struct ApplyInventoryInput(pub InventoryInput);      // a `Command`
 pub struct ClaimedSlot { pub index: u16, pub view: SlotView }
 #[derive(Component)] #[component(immutable)] pub struct ContainerId(pub u8);
 #[derive(Event)] pub enum MenuViewChange {
@@ -349,11 +349,12 @@ The sync reads `ContainerId`, `MenuViewChange`, `InventoryInput` and `MenuSlots`
 
 | Name | Contract |
 |-|-|
-| `InventoryServerPlugin` | Applies each `InventoryInput` in `InventorySet::Input`. |
+| `InventoryServerPlugin` | Adds the messages and the plugins that `ApplyInventoryInput` needs. |
+| `ApplyInventoryInput` | The one way to apply an `InventoryInput`. The command writes the message `InventoryInput` and applies it before the next packet. A server that checks the packets itself queues this command from its packet observer. |
 | `InventorySyncPlugin` | In `inventory_server_sync`. Syncs each open menu and the held slot of each player in `InventoryServerSet::Sync`. |
-| `InventoryDecodePlugin` | In `inventory_server_decode`. Decodes the five inventory packets of a client into `InventoryInput`. A server that checks the packets itself does not add it. |
+| `InventoryDecodePlugin` | In `inventory_server_decode`. Decodes the five inventory packets of a client and queues one `ApplyInventoryInput` for each. A server that checks the packets itself does not add it. |
 | `InventoryServerSet::Sync` | In `inventory_server_sync`. The comparison and the packets. After `TickSet::Project` and `InventorySet::Drops`, before `TickSet::Output`. |
-| `InventoryInput` | One decoded inventory packet with its Java fields. Read only for a user. |
+| `InventoryInput` | One decoded inventory packet with its Java fields. The message is a record for readers. A write of the message applies nothing. |
 | `ClaimedSlot` | A field type of `InventoryInput::Click`: the menu entry and the client view that the click gives for it. |
 | `ContainerId` | A component of a menu: the Java container id. The sync inserts it when the menu opens. It does not change. |
 | `MenuViewChange` | Triggered after one input. `Resend` asks for the full content of the menu. `Click` and `CreativeSet` name the input that holds the client claims. `RejectedSwap` names the player and the hotbar slot that the player selected at the swap. |
@@ -431,9 +432,8 @@ network id to each changed slot.
 
 | Phase | Set | What runs |
 |-|-|-|
-| ingest | observers of the edge | Each inventory packet becomes one `InventoryInput`. |
-| input | `InventorySet::Input` | The edge queues one command for each input, in the order of arrival (ITX-MOD-005). |
-| commit | the command flush of that set | Each command reads the slots after the command before it (ITX-JAV-003). |
+| input | observers of the edge | Each inventory packet queues one command `ApplyInventoryInput`, in the order of arrival (ITX-MOD-005). |
+| commit | the command flush after each packet | Each command reads the slots after the command before it (ITX-JAV-003). |
 | simulate | `TickSet` of the engine | Plugins write slots through commands. |
 | drops | `InventorySet::Drops` | Each `RequestDrop` of a player holder becomes an item entity. |
 | sync | `InventoryServerSet::Sync` | The edge compares each open menu and writes the packets. |

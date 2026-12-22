@@ -4,18 +4,36 @@ use mcrs_minecraft_damage::Hit;
 use mcrs_minecraft_entity_key::{EntityUuid, WriterKey};
 
 use crate::DamageRequest;
+use crate::HitKey;
 use crate::HitTarget;
 use crate::crowd_count::{Crowd, CrowdCount, CrowdMember};
+use crate::damage_request::HitList;
 
 #[derive(Resource, Clone, Debug, Default)]
 pub struct PendingHits {
     requests: Vec<DamageRequest>,
     members: Vec<CrowdMember>,
-    next_sequence: u32,
+    next_sequence: u64,
+    list: HitList,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
-pub struct CommandHits(pub PendingHits);
+#[derive(Resource, Clone, Debug)]
+pub struct CommandHits(pub(crate) PendingHits);
+
+impl Default for CommandHits {
+    fn default() -> Self {
+        Self(PendingHits {
+            list: HitList::Command,
+            ..PendingHits::default()
+        })
+    }
+}
+
+impl CommandHits {
+    pub fn push(&mut self, target: HitTarget, writer: WriterKey, hit: Hit) -> HitKey {
+        self.0.push(target, writer, hit, None)
+    }
+}
 
 impl PendingHits {
     pub fn push(
@@ -24,7 +42,7 @@ impl PendingHits {
         writer: WriterKey,
         hit: Hit,
         crowd: Option<Crowd<'_>>,
-    ) {
+    ) -> HitKey {
         let crowd = crowd.map(|crowd| {
             let start = self.members.len();
             self.members.extend_from_slice(crowd.members);
@@ -34,15 +52,63 @@ impl PendingHits {
                 limit: crowd.limit,
             }
         });
-        let sequence = self.next_sequence;
-        self.next_sequence = sequence.saturating_add(1);
+        self.enqueue(target, writer, hit, None, crowd)
+    }
+
+    #[must_use]
+    pub fn push_follow_up(
+        &mut self,
+        primary: HitKey,
+        target: HitTarget,
+        hit: Hit,
+    ) -> Option<HitKey> {
+        self.request(primary)
+            .filter(|request| request.follows.is_none())?;
+        Some(self.enqueue(target, primary.writer, hit, Some(primary), None))
+    }
+
+    fn enqueue(
+        &mut self,
+        target: HitTarget,
+        writer: WriterKey,
+        hit: Hit,
+        follows: Option<HitKey>,
+        crowd: Option<CrowdCount>,
+    ) -> HitKey {
+        let key = HitKey {
+            list: self.list,
+            writer,
+            sequence: self.next_sequence,
+        };
+        self.next_sequence = self.next_sequence.wrapping_add(1);
         self.requests.push(DamageRequest {
             target,
             hit,
-            writer,
-            sequence,
+            key,
+            follows,
             crowd,
         });
+        key
+    }
+
+    pub(crate) fn primary_of<'a>(
+        &'a self,
+        request: &'a DamageRequest,
+    ) -> Option<&'a DamageRequest> {
+        match request.follows {
+            Some(primary) => self.request(primary),
+            None => Some(request),
+        }
+    }
+
+    fn request(&self, key: HitKey) -> Option<&DamageRequest> {
+        let index = self
+            .requests
+            .binary_search_by_key(&key.sequence, |request| request.key.sequence)
+            .ok()?;
+        self.requests
+            .get(index)
+            .filter(|request| request.key == key)
     }
 
     #[must_use]
@@ -69,7 +135,6 @@ impl PendingHits {
     pub(crate) fn clear(&mut self) {
         self.requests.clear();
         self.members.clear();
-        self.next_sequence = 0;
     }
 }
 

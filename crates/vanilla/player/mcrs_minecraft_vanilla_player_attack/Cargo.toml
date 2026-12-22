@@ -18,7 +18,11 @@ mcrs_minecraft_attack_cooldown = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_attribute_key.workspace = true
 mcrs_minecraft_damage = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_engine_block.workspace = true
+mcrs_minecraft_body_grid = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_engine_player.workspace = true
 mcrs_minecraft_engine_player_state.workspace = true
+mcrs_minecraft_engine_player_swing.workspace = true
+mcrs_minecraft_replication.workspace = true
 mcrs_minecraft_engine_bus.workspace = true
 mcrs_minecraft_engine_damage.workspace = true
 mcrs_minecraft_engine_entity_motion.workspace = true
@@ -26,18 +30,34 @@ mcrs_minecraft_engine_entity_motion_state.workspace = true
 mcrs_minecraft_engine_entity_motion_replication.workspace = true
 mcrs_minecraft_engine_mob.workspace = true
 mcrs_minecraft_engine_mob_attributes.workspace = true
+mcrs_minecraft_engine_slots.workspace = true
 mcrs_minecraft_entity_attribute.workspace = true
 mcrs_minecraft_entity_data_key.workspace = true
 mcrs_minecraft_entity_key = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_entity_type_key = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_game_mode = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_item_key.workspace = true
+mcrs_minecraft_item_stack = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_engine_packet_events.workspace = true
+mcrs_minecraft_block = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_collision_query.workspace = true
 mcrs_minecraft_collision_shape.workspace = true
+mcrs_minecraft_collision_table.workspace = true
+mcrs_minecraft_engine_item.workspace = true
+mcrs_minecraft_engine_section.workspace = true
+mcrs_minecraft_entity_tick.workspace = true
+mcrs_minecraft_item_equipment.workspace = true
+mcrs_minecraft_item_shape.workspace = true
+mcrs_minecraft_mob_effect = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_mob_effect_key.workspace = true
+mcrs_minecraft_volume.workspace = true
+mcrs_minecraft_pose.workspace = true
 mcrs_minecraft_protocol.workspace = true
 mcrs_minecraft_protocol_field.workspace = true
 mcrs_minecraft_protocol_clientbound.workspace = true
 mcrs_minecraft_protocol_serverbound.workspace = true
 mcrs_minecraft_registries = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_resource_id.workspace = true
 mcrs_minecraft_text.workspace = true
 tracing.workspace = true
 mcrs_minecraft_game_rule_key.workspace = true

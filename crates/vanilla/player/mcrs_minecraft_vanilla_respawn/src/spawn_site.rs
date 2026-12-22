@@ -4,6 +4,8 @@ use bevy_ecs::system::{Query, Res, SystemParam};
 use glam::DVec3;
 use mcrs_minecraft_collision_table::BlockWorld;
 use mcrs_minecraft_dimension_key::dimension_keys::OVERWORLD;
+use mcrs_minecraft_engine_column_lifecycle::HotTicket;
+use mcrs_minecraft_engine_columns::ColumnStoreLink;
 use mcrs_minecraft_engine_dimension::{Dimension, DimensionLabel, DimensionTypeConfig, GameRules};
 use mcrs_minecraft_engine_dimension::{RunningDimension, RunningDimensions};
 use mcrs_minecraft_engine_entity::{Rotation, Transform};
@@ -67,6 +69,7 @@ pub(crate) struct SpawnSite<'w, 's> {
         With<Dimension>,
     >,
     world: WorldView<'w, 's>,
+    store: Option<Res<'w, ColumnStoreLink>>,
     columns: Query<
         'w,
         's,
@@ -116,7 +119,22 @@ impl SpawnSite<'_, '_> {
         })
     }
 
-    pub(crate) fn join_columns(&self) -> SpawnColumns {
+    pub(crate) fn join_hold(&self) -> HotTicket {
+        let center = ColumnPos::from(spawn_block(self.saved.as_deref()));
+        let SpawnColumns { low, high } = self.join_columns();
+        HotTicket::new(
+            center,
+            center
+                .chebyshev_distance(low)
+                .max(center.chebyshev_distance(high)),
+        )
+    }
+
+    pub(crate) fn spawn_centre(&self) -> DVec3 {
+        lower_face_centre(spawn_block(self.saved.as_deref()))
+    }
+
+    fn join_columns(&self) -> SpawnColumns {
         let spawn = spawn_block(self.saved.as_deref());
         let radius = i32::try_from(self.search_radius()).unwrap_or(0);
         SpawnColumns {
@@ -147,9 +165,14 @@ impl SpawnSite<'_, '_> {
             return false;
         };
         self.join_columns().columns().all(|column| {
-            index
-                .get(&column)
-                .is_some_and(|slot| self.columns.contains(slot.entity))
+            let refused = self
+                .store
+                .as_deref()
+                .is_some_and(|store| store.is_refused(column));
+            refused
+                || index
+                    .get(&column)
+                    .is_some_and(|slot| self.columns.contains(slot.entity))
         })
     }
 
