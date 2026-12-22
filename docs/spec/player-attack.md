@@ -291,7 +291,7 @@ ATK-E1, ATK-E2, ATK-E6; `tools/mcrs_minecraft_probe/traces/player_attack.json`.
 - the sprint state of the attacker is off.
 
 The fall distance and the ground flag come from the moves of the client (`entity-physics.md`,
-section 11.1).
+section 11.1). ATK-DEV-011 states how mcrs reads the water and the climbable block.
 
 Provenance: `source_suggested`. Kind: semantic. Confidence: medium.
 
@@ -732,7 +732,7 @@ Provenance: `documentation`. Kind: semantic. Confidence: low.
 | enchantments: the bonus of the amount, the bonus of the knockback, the post-attack effects and the action 2 of `animate` | a later document | ATK-DMG-002, ATK-KB-002, ATK-NET-002 |
 | the wear of the weapon | issue #118 | ATK-DMG-004 |
 | armour | issue #122 | `entity-damage.md`, DMG-RED-001 |
-| effects: `blindness`, `strength`, `weakness`, and the effects that act on a hit | issues #107 and #113 | ATK-DMG-003, ATK-DMG-002 |
+| effects: `strength`, `weakness`, and the effects that act on a hit | issues #107 and #113 | ATK-DMG-002 |
 | shields and the component `blocks_attacks` | issue #121 | `entity-damage.md`, DMG-HIT-005 |
 | projectiles, and the deflection of a projectile of `#minecraft:redirectable_projectile` by an attack | issue #111, `projectiles.md` | ATK-PKT-004 |
 | the reach check | `reach.md` | ATK-PKT-003 step 3, ATK-TGT-006 |
@@ -829,6 +829,64 @@ Provenance: `documentation`. Kind: semantic. Confidence: low.
 - **Test:** a differential test does not let another entity hit a player in a tick where the
   damage cooldown of the player is 11 before the decrease, unless the damage type has the tag
   `bypasses_cooldown`.
+
+### ATK-DEV-008: The knockback of a player starts from the velocity 0
+
+- **Rule:** ATK-KB-004; `entity-physics.md`, PHY-SRV-004, PHY-CMP-023.
+- **Reference:** the server computes the knockback of a player from its own copy of the velocity of
+  that player. A jump, a push and an impulse change that copy, and each tick decreases it.
+- **mcrs:** the server has no such copy. Each knockback of a player starts from the velocity 0. The
+  field `Motion` of the save is not that copy, because no tick changes it.
+- **Reason:** the changes of the copy need the server part of the player motion (issue #93).
+- **Visible to the client:** yes. After a jump or a push, the velocity of the knockback can differ.
+- **Bug reference:** none.
+- **Test:** a differential test compares the knockback only for a player at rest.
+
+### ATK-DEV-009: A sweep finds its targets at their positions of the previous tick
+
+- **Rule:** ATK-SWP-002 step 3.
+- **Reference:** the search reads the position of each entity at the time of the attack.
+- **mcrs:** the search reads an index of the living entities. The entity pass of the previous tick
+  made that index. The search grows its box by 4.0 on each axis, and then compares the current box
+  of each entity that it finds. Thus an entity that moved a small distance is in the correct set.
+  The sweep does not find an entity that moved more than 4.0 away from its position in the index.
+  It also does not find an entity that entered the dimension after the previous pass.
+- **Reason:** a search over all players and mobs costs more for each attack when more players are in
+  the dimension.
+- **Visible to the client:** yes, only for an entity that a teleport or a very fast move brings to
+  the target in the tick of the attack.
+- **Bug reference:** none.
+- **Test:** a differential test does not teleport an entity to the target in the tick of the attack.
+
+### ATK-DEV-010: An interaction or a drop resets the attack counter after the packets of the tick
+
+- **Rule:** ATK-STR-002, events 3 and 4.
+- **Reference:** the swing resets the attack counter when the server handles its packet. A later
+  attack packet of the same tick reads the counter 0.
+- **mcrs:** the reset occurs in the same tick, after the last packet and after the block writes of
+  the tick. An attack packet of the same tick reads the counter from before the reset.
+- **Reason:** the swing of a placement starts only after the server writes the block
+  (`block-placing.md`, DEV-11).
+- **Visible to the client:** yes, only when an attack packet follows the interaction or the drop in
+  one tick. That attack can have a larger amount.
+- **Bug reference:** none.
+- **Test:** a differential test does not send an attack packet in the tick of an interaction or a
+  drop.
+
+### ATK-DEV-011: The attack reads the blocks around the attacker itself
+
+- **Rule:** ATK-DMG-003, the conditions of the water, the climbable block and the passenger.
+- **Reference:** the water state comes from the entity tick, before the entity moves
+  (`entity-fluids.md`, FLD-DET-002). PHY-GRV-019 of `entity-physics.md` gives the climbable block.
+- **mcrs:** the attack reads the blocks at the position of the attacker when its packet arrives. The
+  climbable test reads only the tag `climbable`. It does not include the climbable trapdoor and the
+  elytra flight of PHY-GRV-019. A player has no vehicle, so the passenger condition is always true.
+- **Reason:** the server does no entity tick of a player, so it stores no water state. The movement
+  kernel has the one climbable test, and it has the same limit.
+- **Visible to the client:** yes, when the attacker enters or leaves the water in the tick of the
+  attack, or when the attacker is on an open trapdoor above a ladder.
+- **Bug reference:** none.
+- **Test:** a differential test does not attack in these two cases.
 
 ## 13. Experiments
 

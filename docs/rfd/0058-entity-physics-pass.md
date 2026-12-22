@@ -170,8 +170,8 @@ temporal fact. A command is truth with one source.
 | `Air` | same | the air step, with its feature | truth |
 | the timer work list | same | the apply of the hits, `apply_health_requests` and the insert hook of `HurtTimers` add; the count systems remove | materialized |
 | the immunity table by entity type | same | one system, when the registries change | materialized derived |
-| `Attributes` (holds `AttributeInstances`) | `mcrs_minecraft_engine_mob_attributes` | `apply_attribute_edits` | truth |
-| `TeleportSync`, `PlayerSprinting`, the `Transform` of a server player | `mcrs_minecraft_engine_player_state` | the packet observers; `process_movement`; `apply_player_requests`; `teleport` | truth |
+| `Attributes` (holds `AttributeInstances`) | `mcrs_minecraft_engine_mob_attributes` | `apply_attribute_edit` | truth |
+| `TeleportSync`, `PlayerSprinting`, the `Transform` of a server player | `mcrs_minecraft_engine_player_state` | the packet observers; `apply_player_requests`; `teleport` | truth |
 | `EntityUuid`, `EntityType` | the key crates | only the spawner | truth, fixed at the spawn |
 | `Steering` | `mcrs_minecraft_motion_state` | `decay_steering`, then the AI in `think_mobs<A>` | command |
 | `LocalInput` | `mcrs_minecraft_player_motion_state` | the tick system of the input plugin of the client, or of a bot | command |
@@ -199,7 +199,8 @@ These are temporal facts, which are messages: `Damaged`, `Died`, `AttributeChang
 `EntityDamaged` on the client, `MobSpawned`, `MobSwung`, and `StepFact` with its feature.
 
 These are requests: the hit lists `PendingHits` and `CommandHits`, `BodyRequest`, the player
-request, the health request, `AttributeEdit`, and the local request of the client.
+request, the health request, and the local request of the client. `AttributeEdit` is an event: its
+observer applies it at the trigger, so a later packet of the same tick reads the new value.
 
 ### Tick phases
 
@@ -243,7 +244,7 @@ A request to an entity goes to the owner of the component. Each kind of request 
 | player request | a placement, a sprint stop | the player motion plugin |
 | health request | a reset (respawn) or a set (client packets) | the damage plugin |
 | restore | the values of a save, through the persisted codec of the owner | the owner, at the load |
-| `AttributeEdit` | put or remove a modifier, set a base, replace an instance, clear the modifiers, reset to the bases | the attribute plugin |
+| `AttributeEdit` | put or remove a modifier, set a base, replace an instance, clear the modifiers, reset to the bases | the attribute plugin, at the trigger |
 | local request | a reset of the gait, the flight state, a sprint stop, a received pose | the motion plugin of the client |
 
 **Hits.**
@@ -322,8 +323,9 @@ parameter.
 - A command handler reads the world and puts its effects in the outbox of the command. An effect
   pushes a hit or sends a request. It writes no owned component.
 - After a command whose outbox had an effect, `settle` runs `CommandSettle` one time.
-- Each owner adds its call point system to `CommandSettle`: the hits, then the body, player and
-  attribute requests. So each kind of request keeps one apply function.
+- Each owner adds its call point system to `CommandSettle`: the hits, then the body and player
+  requests. So each kind of request keeps one apply function. An `AttributeEdit` needs no call
+  point, because it applies at the trigger.
 - The run applies only `CommandHits`, in the order of the pushes. The hits of an attack packet
   stay in `PendingHits` for the packet phase.
 - The run drains each request message, also one that another system sent after the last call
@@ -412,7 +414,7 @@ the instance at the read, with no cache (PHY-ATT-001).
   of the player kernel, and the prediction log holds them in `Change::Attributes`.
 - The active effects are the truth. `MotionEffects` is a value of the step. `speed`, `slowness` and
   the frozen ticks are modifiers of `movement_speed`, not effects of the kernel.
-- `apply_attribute_edits` sends one `AttributeChanged` for each instance that it changed. That
+- `apply_attribute_edit` sends one `AttributeChanged` for each instance that it changed. That
   message is the one signal of a change. No dirty mask exists.
 - `AttributeChanged` is a fact for each edit. Two edits of one instance in a tick send two
   messages. A reader that needs a set of instances sorts and removes the duplicates once.
@@ -455,7 +457,10 @@ this tick" on both sides.
 
 **Players on the server.** The pass does not step a player.
 
-- The rebuild writes a row for each player, so that a player pushes mobs.
+- The rebuild writes a row for each player, so that a player pushes mobs. A spectator and a dying
+  player push nothing (PHY-PSH-001, PLD-DTH-006). A player whose corpse is removed has no row.
+- `DimPlayerPlugin` adds `MotionPassPlugin`, which owns the rebuild. A dimension with players
+  therefore has their rows, with or without the physics of the other bodies.
 - The server does not push a player. Only its own client does (PHY-CMP-012).
 - The server stores no velocity of a player. The knockback of a player starts from zero and goes
   to the client as a packet.
@@ -478,7 +483,7 @@ the entities that it steps.
 - The pose of the local player has one place, `PlayerGait`. A received pose is a local request
   that applies before the step, and the step selection then replaces it (POSE-CLI-001).
 - `give_sprint_modifier` compares the sprint state of the gait with the modifier in the instance,
-  and sends an `AttributeEdit` on a difference. It keeps no state.
+  and triggers an `AttributeEdit` on a difference. It keeps no state.
 
 **One position.** The target is one position component for each entity, players included. Then
 the `Transform` of a player, the position in the visual `Motion`, `Dropped::pos` and
@@ -493,6 +498,10 @@ the `Transform` of a player, the position in the visual `Motion`, `Dropped::pos`
   allocates nothing, and memory has a bound.
 - The reach is the largest half width of this tick.
 - A body outside the grid, such as an item, has no own row and gets no push.
+- The row of a player has the flag `PLAYER`, and the flag `SPECTATOR` in spectator mode. It pushes
+  no body. A mob that touches a player gets the push and counts the player in its crowd.
+- A packet handler runs before the rebuild, so it reads the rows of the previous tick. It takes the
+  bounds from the components of the entity and grows its query by a margin.
 
 ### Blocks of a side
 
@@ -513,8 +522,8 @@ collision world and the physics tables, or `None` when the side has no blocks ye
 
 The owner crates depend in one direction.
 
-- `mcrs_minecraft_engine_mob_attributes` is the lowest. It names no consumer set: each consumer
-  puts its own set after `AttributeEdits`.
+- `mcrs_minecraft_engine_mob_attributes` is the lowest. It has no set: an edit
+  applies at its trigger.
 - `mcrs_minecraft_engine_damage` depends on the attribute crate. `mcrs_minecraft_engine_mob`
   depends on the damage crate.
 - The motion plugin reads the damage components and `Attributes`. Neither of those crates names a
@@ -559,7 +568,7 @@ A planned feature follows these rules:
   and the local step each send it for their bodies.
 - The fall distance of a server player is an owned component of the player motion plugin.
 - The last hit by a player is a field of `HitRecord`.
-- The equipment is a source of `AttributeEdit` in `AttributeSources`.
+- The equipment is a source of `AttributeEdit`.
 - A sound, a particle or an award goes through the one request message of its domain.
 
 ### Budget and checks

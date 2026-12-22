@@ -446,7 +446,7 @@ that the step moves.
 
 The author did not build this step. The rules above apply to it.
 
-- **The swing.** `swing.rs` reads only the state: `LoadedClientTickSet` and `PlayerFileState`.
+- **The swing.** `swing.rs` reads only the state: `PlayerFileState`.
   `PlayerSwingPlugin` already registers `apply_player_swings`. The replication of a swing
   belongs to the remainder: only `player_tracker.rs` names `publish_player_swings` and
   `has_pending_player_swings`. The two functions move to the new file
@@ -702,28 +702,29 @@ text, for the anti-cheat only.
 
 | Profile | It builds | It refuses |
 |---|---|---|
-| Anti-cheat | a server whose plugin reads the packets of a client, checks them, and writes the input messages itself | the stock decode crate of each packet that the plugin checks |
+| Anti-cheat | a server whose plugin reads the packets of a client, checks them, and queues the input commands itself | the stock decode crate of each packet that the plugin checks |
 
 The reasons are these.
 
 - RFD 2 names the anti-cheat as a user that takes the crates it needs and nothing else.
 - `AGENTS.md` says that what the server does with a packet goes through a public point that a
-  user can replace. `InventoryInput` is that point. A message has no cancel. Thus a plugin that
-  refuses a click must be the one writer of `InventoryInput`.
+  user can replace. The command `ApplyInventoryInput` is that point. A command has no cancel. Thus
+  a plugin that refuses a click must be the one source of `ApplyInventoryInput`. The message
+  `InventoryInput` is only a record of an applied input. A write of that message applies nothing.
 - The plugin of the decode is the point that the anti-cheat replaces: a server that adds the
-  stock plugin gets a second `InventoryInput` for each packet. The crate boundary gives the
+  stock plugin applies a second `InventoryInput` for each packet. The crate boundary gives the
   cost. The refused cost is the decode crate itself and the 132 crates that only it holds. The
   row of `vanilla_inventory_persistence` has the same kind of cost, and that cut is merged.
 - The work of the profile is complete without the decode. The anti-cheat compares the claims of
-  a click with `MenuSync`, writes `InventoryInput`, and puts a menu into `MenuQueue` when it
-  refuses a click. The input side applies the message, and the sync sends the menu again.
+  a click with `MenuSync`, queues `ApplyInventoryInput`, and puts a menu into `MenuQueue` when it
+  refuses a click. The command applies the input, and the sync sends the menu again.
 
 The other choices do not pass.
 
 - **Choice 1, the example `inventory_minigame`.** The policy of the example in
   `examples/dependencies.json` forbids `inventory_click` and `inventory_client_view`, and the
   input side holds both. The example presses a menu entry through `EntryPressed`. It has no
-  reason to write `InventoryInput`: the variant `Click` carries a container id and a state id,
+  reason to queue `ApplyInventoryInput`: the variant `Click` carries a container id and a state id,
   and only the sync makes them. A use of `InventoryInput` in the example would exist only for
   the witness.
 - **Choice 3, the profile "Second edge".** Determination 2 of RFD 26 refuses it, and no Bedrock
@@ -815,7 +816,7 @@ Each crate registers its own systems.
 
 | Plugin | Crate | It adds |
 |---|---|---|
-| `InventoryServerPlugin` | `inventory_server` | `MenuPlugin` and `MenuClickPlugin` when they are absent; the messages `InventoryInput` and `PlayerInventoryAction`; the resources `MenuQueue` and `BirthClock`; `apply_inventory_input` in `InventorySet::Input`; the observers `forget_rejected_swap` and `refuse_menu_of_dead` |
+| `InventoryServerPlugin` | `inventory_server` | `MenuPlugin` and `MenuClickPlugin` when they are absent; the messages `InventoryInput` and `PlayerInventoryAction`; the resources `MenuQueue` and `BirthClock`; the apply of each `InventoryInput` at its packet; the observers `forget_rejected_swap` and `refuse_menu_of_dead` |
 | `InventorySyncPlugin` | `inventory_server_sync` | the message `OutboundPlayerPacket`; the resources `FullSends` and `MenuQueue`; the set `InventoryServerSet::Sync` with its order; `send_full_state`, `sync_held_slot` and `sync_menus` in a chain; the observers `open_menu_sync` and `close_menu_sync` |
 | `InventoryDecodePlugin` | `inventory_server_decode` | the message `InventoryInput`; the five decode observers |
 
@@ -875,7 +876,7 @@ A cut makes a crate-private item public when a file of an upper crate uses it.
 
 | Crate | Items | Upper crate |
 |---|---|---|
-| `engine_player_state` | `ListedGameMode` and `GameModePlugin` of `game_mode.rs`; `LoadedClientTickSet`; `AcceptOutcome`, `landing`, `position_packet` and `teleport_to` of `teleport.rs`; `SavedTransform` with its two fields; `Ints` and `player_state_keys` of `player_state.rs`; the new items `PlayerSprintingPlugin`, `ShiftKeyPlugin` and `GameModeSendSet` | `engine_player` in step 8; the swing, the flow and the remainder after step 10 |
+| `engine_player_state` | `ListedGameMode` and `GameModePlugin` of `game_mode.rs`; `AcceptOutcome`, `landing`, `position_packet` and `teleport_to` of `teleport.rs`; `SavedTransform` with its two fields; `Ints` and `player_state_keys` of `player_state.rs`; the new items `PlayerSprintingPlugin`, `ShiftKeyPlugin` and `GameModeSendSet` | `engine_player` in step 8; the swing, the flow and the remainder after step 10 |
 | `engine_player_swing` | `PendingPlayerSwings` with its methods `is_empty` and `drain` | `engine_player` |
 | `engine_player_flow` | `CrossedAt` and its field; `AnnounceJoin`; `queue_player_save` of `persistence.rs`; `SwingOrder` with `SwingOrder::new`, because a user orders a swing through the public message `PlayerOrder::Swing`; the new items `PlayerFlowPlugin` and the moved `InboundPlayerDespawnSet` | `engine_player` |
 | `engine_columns` | `ColumnProduction::{want, has_dropped, release_dropped}`; `ColumnStoreLink::{take_viewed, is_refused}`; `ViewedColumn` with its three fields; `Delivery`; `ColumnSnapshots` and its method `take`; the new items `HeldColumns`, `NoHeldColumns` and `ColumnProductionSet` | `engine_column_streams` |

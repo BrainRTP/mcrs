@@ -8,6 +8,7 @@ paths:
   - "crates/rules/physics/**"
   - "crates/rules/mob/mcrs_minecraft_mob_ai/**"
   - "crates/vanilla/world/mcrs_minecraft_vanilla_mob_ai/**"
+  - "crates/vanilla/player/**"
   - "crates/rules/mob/mcrs_minecraft_goals/**"
   - "crates/rules/mob/mcrs_minecraft_mob_control/**"
   - "crates/rules/mob/mcrs_minecraft_mob_view/**"
@@ -44,6 +45,20 @@ detection set to error.
 - **`ChangeGameMode` changes the game mode of a player.** A direct write of `PlayerGameMode` sets a
   state, as a load does: the client gets the packets, but no observer of
   `GameModeChanged` runs.
+
+## Packets and hits
+
+- **A client packet takes effect in its observer.** Do not queue its state change for a later
+  system: a later packet of the same tick must see it. The hits are the exception: they go to
+  `PendingHits` (`docs/damage.md`). When you move one packet to its observer, move every packet
+  that reads or writes the same state of the player: the order holds only when all of them apply
+  at their arrival.
+- **The plugin that owns an entity fills the index of that entity.** `DimPlayerPlugin` adds the
+  rebuild of `BodyGrid`. A consumer of an index does not decide whether the index is filled.
+- **`PlayerFileState` is the save.** Before you read a field as live state, find the system that
+  updates it each tick.
+- **A hit that depends on another hit uses `PendingHits::push_follow_up`.** Do not add an apply
+  point.
 
 ## Ticks and budgets
 

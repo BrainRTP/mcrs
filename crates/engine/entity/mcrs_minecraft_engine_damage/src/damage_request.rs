@@ -11,9 +11,23 @@ use crate::crowd_count::CrowdCount;
 pub struct DamageRequest {
     pub target: HitTarget,
     pub hit: Hit,
-    pub writer: WriterKey,
-    pub sequence: u32,
+    pub key: HitKey,
+    pub follows: Option<HitKey>,
     pub(crate) crowd: Option<CrowdCount>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HitKey {
+    pub(crate) list: HitList,
+    pub writer: WriterKey,
+    pub sequence: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum HitList {
+    #[default]
+    Tick,
+    Command,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
