@@ -198,7 +198,7 @@
 918: { state: wip, title: "Run the server: config file, release build, restart on crash, world backup" }
 925: { state: wip, title: "Bulk block edits: one fast path for very large changes" }
 956: { state: wip, title: "perf(registry): load structure templates on demand, not with the registries" }
-966: { state: wip, title: "Show the weather and the advance of time that the server sends" }
+966: { state: partial, title: "Show the weather and the advance of time that the server sends" }
 968: { state: wip, title: "Stop a dedicated server on a held world folder before it binds" }
 981: { state: wip, title: "Keep the open menu of a player across a cell crossing" }
 995: { state: works }
@@ -221,6 +221,7 @@
 1034: { state: works }
 1035: { state: works }
 1036: { state: partial }
+1039: { state: works }
 1041: { state: works }
 1042: { state: works }
 1043: { state: partial }

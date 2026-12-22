@@ -39,6 +39,9 @@ sources:
   - crates/app/gui/mcrs_minecraft_gui_creative/src/creative_screen_plugin.rs
   - crates/app/gui/mcrs_minecraft_gui_creative/src/creative_tab_content.rs
   - crates/app/gui/mcrs_minecraft_gui_slots/src/slot_icon_plugin.rs
+  - crates/render/gui/mcrs_minecraft_gui_render/src/gui_render_plugin.rs
+  - crates/render/gui/mcrs_minecraft_item_icon/src/models_over_caps.rs
+  - crates/render/gui/mcrs_minecraft_item_icon/tests/it/caps.rs
   - crates/app/gui/mcrs_minecraft_gui_hud/src/game_mode_switcher.rs
   - crates/app/mcrs_minecraft_client/tests/it/menus/screen_clicks.rs
   - crates/app/mcrs_minecraft_client/tests/it/menus/creative_screen_clicks.rs
@@ -82,6 +85,7 @@ sources:
   - issue:1021
   - issue:1196
   - issue:966
+  - issue:1039
   - pr:1384
   - crates/app/gui/mcrs_minecraft_gui_hud/src/crosshair.rs
   - crates/app/gui/mcrs_minecraft_gui_debug/src/debug_overlay_plugin.rs
@@ -173,7 +177,7 @@ mcrs has its own client, written in Rust on Bevy and wgpu. You can explore world
 | Combat | The client ignores velocity packets for its own player, so received knockback is missing, as is camera tilt on a hit. Sweep attacks, critical hits, attack sounds and attack exhaustion remain follow-up work on the server[^1106] |
 | Creative inventory details | Saved hotbars have no content (<Status issue={1032} />) |
 | Creative session settings | The client assumes only the `minecraft:vanilla` feature flag (<Status issue={1031} />). The operator tab option has no button in Controls (<Status issue={1033} />); [Client variables](/docs/en/client/env-vars/) describes the file setting |
-| Item icons | Special models such as chests and shields draw no icon. Dynamic icons such as clocks and compasses do not refresh while their slot stays unchanged (<Status issue={1036} />) |
+| Item icons | Special models such as chests and shields draw no icon. An icon holds at most 4 layers and 4 tints in a layer; for an item model of a resource pack above either limit the client logs a warning with the model name, and the icon does not hold the model whole (<Status issue={1039} />). Dynamic icons such as clocks and compasses do not refresh while their slot stays unchanged (<Status issue={1036} />) |
 | Item tooltips | The advanced component count can be low (<Status issue={1023} />). Disabled-item warnings and map summaries are not filled in yet, and creative stew tooltips do not list effects |
 | A web build | <Status issue={344} />. Chrome draws the world over WebGPU and over WebGL2. On WebGL2 the browser draws no mobs, and the CPU and GPU times of the web build are not measured yet |
 
