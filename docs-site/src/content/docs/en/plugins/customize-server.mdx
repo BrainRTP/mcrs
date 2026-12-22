@@ -40,9 +40,9 @@ sources:
   - crates/engine/host/mcrs_minecraft_engine_login/src/configuration.rs
   - crates/vanilla/server/mcrs_minecraft_server/src/vanilla_blocks.rs
 verified:
-  snapshot: 26.4-snapshot-7
-  commit: 1cf84286c
-  date: 2026-11-30
+  snapshot: "26.4"
+  commit: c61b11c4a
+  date: 2026-12-22
 ---
 
 import Status from '~/components/Status.astro';
@@ -55,11 +55,11 @@ In Paper you start from a finished server and add plugins. In mcrs you start fro
 
 ## The server is a group of plugins
 
-`MinecraftServerPlugins` is a Bevy `PluginGroup`, which is a set of plugins that you add to the app as one value. Its four fields are the parts that take settings:
+`MinecraftServerPlugins` is a Bevy `PluginGroup`, which is a set of plugins that you add to the app as one value. Its five fields are the parts that take settings:
 
 <Example file="crates/vanilla/server/mcrs_minecraft_server/src/minecraft_server_plugins.rs" from="pub struct MinecraftServerPlugins {" title="The fields of the group" />
 
-`build()` adds the rest of the vanilla server. The members, in the order `build()` adds them, are the server core, world generation registries, the command engine, vanilla commands, world commands, dimension worlds, chat, entity physics, player pose, entity attributes and player vitals, respawn, death drops, death messages, the sprint attribute, creative reach, item entities, falling blocks, block drops and support, mob brains, item and inventory saving, block placement, arm swings, player attacks, world generation, lighting and the network.[^279]
+`build()` adds the rest of the vanilla server. The members, in the order `build()` adds them, are the server core, world generation registries, the command engine, vanilla commands, server state and its commands, the locate command, dimension worlds, chat, entity physics, player pose, entity attributes and player vitals, respawn, death drops, death messages, the sprint attribute, creative reach, item entities, falling blocks, block drops and support, mob AI, inventory saving, block placement, arm swings, player attacks, generation, world generation, flat world generation, the generator order, lighting and the network.[^279]
 
 <Example file="crates/vanilla/server/mcrs_minecraft_server/src/minecraft_server_plugins.rs" from="impl PluginGroup for MinecraftServerPlugins" title="The members of the group" />
 

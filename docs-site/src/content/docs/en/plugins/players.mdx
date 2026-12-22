@@ -22,6 +22,9 @@ sources:
   - crates/data/entity/mcrs_minecraft_entity_attribute/src/instance_edit.rs
   - crates/data/entity/mcrs_minecraft_entity_attribute/src/saved_modifier.rs
   - crates/engine/entity/mcrs_minecraft_engine_mob_attributes/src/mob_attributes_plugin.rs
+  - crates/engine/entity/mcrs_minecraft_engine_mob_attributes/src/attributes.rs
+  - crates/engine/entity/mcrs_minecraft_engine_mob_attributes/src/attribute_edit.rs
+  - crates/engine/entity/mcrs_minecraft_engine_mob_attributes/src/apply_attribute_edits.rs
   - crates/vanilla/player/mcrs_minecraft_vanilla_attributes/src/sprint_attribute_plugin.rs
   - crates/vanilla/player/mcrs_minecraft_vanilla_attributes/src/creative_range_plugin.rs
   - crates/engine/player/mcrs_minecraft_engine_player/src/send_own_attributes.rs
@@ -74,9 +77,9 @@ sources:
   - crates/engine/command/mcrs_minecraft_command_engine/src/executor.rs
   - crates/vanilla/command/mcrs_minecraft_vanilla_command/src/damage.rs
 verified:
-  snapshot: 26.4-snapshot-7
-  commit: 1cf84286c
-  date: 2026-11-30
+  snapshot: "26.4"
+  commit: c61b11c4a
+  date: 2026-12-22
 ---
 
 import Status from '~/components/Status.astro';
@@ -134,11 +137,11 @@ Inside the world of a player you can insert or edit its components. Do not chang
 
 ## Change an attribute
 
-Max health, movement speed and the two interaction ranges that set the reach are attributes of a player. With `VanillaEntityAttributesPlugin` in the server, every player entity has the component `AttributeInstances` from the crate `mcrs_minecraft_entity_attribute`, and it starts with the bases of the player type, because `PlayerAttributesPlugin` registers it as a required component of `Player`. A system in the world of the player changes an attribute with `apply`. It takes an `Attribute`, such as `Attribute::MaxHealth`, and an `InstanceEdit`: `SetBase` sets the base value, `Put` adds or replaces a modifier, and `Remove` takes a modifier away by its id. The sprint plugin puts its modifier on movement speed while a player sprints and removes it when the player stops:
+Max health, movement speed and the two interaction ranges that set the reach are attributes of a player. With `VanillaEntityAttributesPlugin` in the server, every player entity has the component `Attributes` from the crate `mcrs_minecraft_engine_mob_attributes`. It wraps the `AttributeInstances` of the crate `mcrs_minecraft_entity_attribute`, which you read with `instances()`, and it starts with the bases of the player type, because `MobAttributesPlugin` registers it as a required component of `Player`. A system does not write the component. It writes an `AttributeEdit` message, built with `AttributeEdit::instance(player, attribute, edit)`. The `Attribute` is, for example, `Attribute::MaxHealth`, and the `InstanceEdit` is one of `SetBase`, which sets the base value, `Put`, which adds or replaces a modifier, and `Remove`, which takes a modifier away by its id. The sprint plugin puts its modifier on movement speed while a player sprints and removes it when the player stops:
 
 <Example file="crates/vanilla/player/mcrs_minecraft_vanilla_attributes/src/sprint_attribute_plugin.rs" from="fn give_sprint_modifier(" to={"    }\n}"} title="The sprint modifier on movement speed" />
 
-`apply` returns an `InstanceChange`, and the system marks the component changed only when a value changed, so systems that wait for a change of `AttributeInstances` skip a player whose values stayed the same. Your plugin edits the component the same way. A repository test sets the base of `Attribute::MaxHealth` to 30 and reads it back after the player joins again.
+The server applies the messages in `FixedUpdate`, writes an `AttributeChanged` message for each attribute that changed, and marks `Attributes` changed only when a value changed. Systems that wait for a change of `Attributes` skip a player whose values stayed the same. Your plugin edits attributes the same way. A repository test sets the base of `Attribute::MaxHealth` to 30 with an `AttributeEdit` and reads it back after the player joins again.
 
 The server sends each changed attribute to the client of the player and to the other players whose clients show this player. Only attributes that their definition marks as synced go out. The player file keeps the bases and the modifiers of kind `ModifierKind::Permanent`. A transient modifier, such as the sprint modifier, is not saved, but it stays with the player through a change of dimension.
 
