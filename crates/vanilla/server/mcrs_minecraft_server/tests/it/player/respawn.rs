@@ -305,8 +305,12 @@ fn a_spawn_search_that_ends_at_the_arrival_position_starts_a_teleport_and_tells_
 #[test]
 fn a_respawn_in_the_tick_that_ends_a_spawn_search_gives_the_final_placement() {
     let mut server = overworld_and_end();
-    let (anchor, _) = respawn_from_the_end(&mut server);
     let overworld = server.dim;
+    server
+        .world_in(overworld)
+        .resource_mut::<ColumnStoreLink>()
+        .generate_through_world();
+    let (anchor, _) = respawn_from_the_end(&mut server);
     let session = server.session_of(anchor).unwrap();
     let player = server
         .player_in(overworld, anchor)

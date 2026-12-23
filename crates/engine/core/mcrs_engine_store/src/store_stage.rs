@@ -41,7 +41,6 @@ pub(crate) struct StoreStage<D: DiskStore> {
     inputs: VecDeque<StoreInput<D::Key, D::Chunk>>,
     dirty: FxHashMap<D::Key, Dirty<D::Chunk, D::Encoded>>,
     written: FxHashSet<D::Key>,
-    unreadable: FxHashSet<D::Key>,
     held: FxHashMap<D::Region, Vec<D::Key>>,
     spare_keys: Vec<Vec<D::Key>>,
     order: WriteOrder<D::Key>,
@@ -58,7 +57,6 @@ impl<D: DiskStore> StoreStage<D> {
             inputs: VecDeque::new(),
             dirty: FxHashMap::default(),
             written: FxHashSet::default(),
-            unreadable: FxHashSet::default(),
             held: FxHashMap::default(),
             spare_keys: Vec::new(),
             order: WriteOrder::new(),
@@ -71,12 +69,11 @@ impl<D: DiskStore> StoreStage<D> {
 
     fn put(&mut self, key: D::Key, chunk: VersionedChunk<D::Chunk>) {
         if chunk.version == ChunkVersion::default() {
-            if self.written.contains(&key) && !self.unreadable.contains(&key) {
+            if self.written.contains(&key) {
                 return;
             }
         } else {
             self.written.insert(key);
-            self.unreadable.remove(&key);
         }
         if let Some(keys) = self.held.remove(&D::region_of(key)) {
             self.requeue(keys);
@@ -109,6 +106,7 @@ impl<D: DiskStore> StoreStage<D> {
     }
 
     fn request_flush(&mut self) {
+        self.disk.begin_flush();
         let held = mem::take(&mut self.held);
         for (_, keys) in held {
             self.requeue(keys);
@@ -126,11 +124,7 @@ impl<D: DiskStore> StoreStage<D> {
                 chunk: dirty.chunk.clone(),
             };
         }
-        let read = self.disk.read(key);
-        if read.is_ok() {
-            self.unreadable.remove(&key);
-        }
-        match read {
+        match self.disk.read(key) {
             Ok(DiskRead::Found(chunk)) => StoreOutput::Found { key, chunk },
             Ok(DiskRead::Recovered(chunk)) => {
                 let place = self.order.push(key);
@@ -139,8 +133,7 @@ impl<D: DiskStore> StoreStage<D> {
             }
             Ok(DiskRead::Missing) => StoreOutput::Missing { key },
             Err(err) => {
-                error!(%err, "the disk store did not read a chunk");
-                self.unreadable.insert(key);
+                error!(?key, %err, "the disk store did not read a chunk");
                 StoreOutput::Unreadable { key }
             }
         }
@@ -989,7 +982,7 @@ mod tests {
                     Flush,
                 ],
                 vec![flushed.clone(), unreadable.clone(), flushed.clone()],
-                2,
+                1,
             ),
             (
                 "over a write that came after the failed read",

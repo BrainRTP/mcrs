@@ -24,7 +24,7 @@ use crate::heightmap::update_column_heightmaps;
 use crate::section_edits::SectionEdits;
 use crate::stored_columns_landing::{
     PendingColumnFacts, attach_column_facts, column_facts_pending, fetch_loading_columns,
-    land_stored_columns,
+    land_stored_columns, read_retry_due, retry_unreadable_columns,
 };
 
 pub struct ColumnStorePlugin<H> {
@@ -81,7 +81,11 @@ impl<H: HeldColumns> Plugin for ColumnStorePlugin<H> {
         app.add_systems(
             FixedUpdate,
             (
-                land_stored_columns
+                (
+                    land_stored_columns,
+                    retry_unreadable_columns.run_if(read_retry_due),
+                )
+                    .chain()
                     .in_set(TickSet::DomainInput)
                     .in_set(StoredColumnLandSet),
                 (

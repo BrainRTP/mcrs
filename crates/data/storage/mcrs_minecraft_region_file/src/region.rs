@@ -19,6 +19,7 @@ use crate::region_layout::BySector;
 use crate::region_layout::PlacedRecord;
 use crate::region_layout::Record;
 use crate::region_layout::Stored;
+use crate::region_layout::external_file_name;
 use crate::region_layout::{
     CHUNK_HEADER_BYTES, EXTERNAL_STREAM_FLAG, HEADER_BYTES, HEADER_SECTORS, SECTOR_BYTES,
 };
@@ -80,7 +81,8 @@ impl RegionFile {
             kind,
         };
         let pos = parse_region_name(path).ok_or_else(|| at(RegionErrorKind::FileName))?;
-        let mut file = File::open(path).map_err(|source| at(RegionErrorKind::Io(source)))?;
+        let mut file =
+            File::open(path).map_err(|source| at(RegionErrorKind::Io(absence_or(source, path))))?;
         let len = file
             .metadata()
             .map_err(|source| at(RegionErrorKind::Io(source)))?
@@ -126,6 +128,11 @@ impl RegionFile {
         &self.path
     }
 
+    #[must_use]
+    pub fn exists(&self) -> bool {
+        !is_absent(&self.path)
+    }
+
     pub fn pos(&self) -> RegionPos {
         self.pos
     }
@@ -135,23 +142,36 @@ impl RegionFile {
         self.bytes.len()
     }
 
-    pub fn has_damaged_slot(&self) -> bool {
-        self.present().any(|pos| self.record(pos).is_err())
+    pub fn damaged_slots(&self) -> impl Iterator<Item = (ColumnPos, RegionErrorKind)> + '_ {
+        let file_sectors = self.file_sectors();
+        self.present()
+            .filter(move |&pos| {
+                Record::from_entry(self.header_entry(slot_index(pos)) as u32)
+                    .is_damaged(file_sectors)
+            })
+            .filter_map(|pos| self.record(pos).err().map(|damage| (pos, damage)))
     }
 
-    pub fn external_columns(&self) -> Vec<ColumnPos> {
+    fn file_sectors(&self) -> u64 {
+        let sector_bytes = SECTOR_BYTES as u64;
+        self.len / sector_bytes + u64::from(!self.len.is_multiple_of(sector_bytes))
+    }
+
+    pub fn external_columns(&self) -> io::Result<Vec<ColumnPos>> {
+        let mut externals = Vec::new();
         let Some(file) = self.handle.file() else {
-            return Vec::new();
+            return Ok(externals);
         };
-        self.present()
-            .filter(|&pos| {
-                self.record(pos)
-                    .ok()
-                    .flatten()
-                    .and_then(|record| record.read_version(file))
-                    .is_some_and(|version| version & EXTERNAL_STREAM_FLAG != 0)
-            })
-            .collect()
+        for pos in self.present() {
+            let Ok(Some(record)) = self.record(pos) else {
+                continue;
+            };
+            let version = record.read_version(file)?;
+            if version.is_some_and(|version| version & EXTERNAL_STREAM_FLAG != 0) {
+                externals.push(pos);
+            }
+        }
+        Ok(externals)
     }
 
     pub fn present(&self) -> impl Iterator<Item = ColumnPos> + '_ {
@@ -225,8 +245,7 @@ impl RegionFile {
         if entry == 0 {
             return Ok(None);
         }
-        let sector = (entry as u32) >> 8;
-        let count = (entry as u32) & 0xff;
+        let Record { sector, count } = Record::from_entry(entry as u32);
         if sector < HEADER_SECTORS {
             return Err(RegionErrorKind::SectorInHeader { x, z, sector });
         }
@@ -234,10 +253,7 @@ impl RegionFile {
             return Err(RegionErrorKind::NoSectors { x, z, sector });
         }
         let end = sector + count;
-        let sector_bytes = SECTOR_BYTES as u64;
-        let file_sectors =
-            self.len / sector_bytes + u64::from(!self.len.is_multiple_of(sector_bytes));
-        let sectors = usize::try_from(file_sectors).unwrap_or(usize::MAX);
+        let sectors = usize::try_from(self.file_sectors()).unwrap_or(usize::MAX);
         if end as usize > sectors {
             return Err(RegionErrorKind::SectorOutOfBounds {
                 x,
@@ -298,12 +314,14 @@ impl RegionFile {
         };
 
         if version & EXTERNAL_STREAM_FLAG != 0 {
-            let name = format!("c.{x}.{z}.mcc");
+            let name = external_file_name(ColumnPos::new(x, z));
             let external = self.path.with_file_name(&name);
-            let bytes = std::fs::read(&external).map_err(|_| RegionErrorKind::MissingExternal {
-                x,
-                z,
-                name,
+            let bytes = fs::read(&external).map_err(|source| {
+                let source = absence_or(source, &external);
+                match source.kind() {
+                    io::ErrorKind::NotFound => RegionErrorKind::MissingExternal { x, z, name },
+                    _ => RegionErrorKind::Io(source),
+                }
             })?;
             return Ok(Some(StoredPayload {
                 method: version & !EXTERNAL_STREAM_FLAG,
@@ -515,7 +533,7 @@ impl RegionFile {
     }
 
     fn external_path(&self, pos: ColumnPos) -> PathBuf {
-        self.directory().join(format!("c.{}.{}.mcc", pos.x, pos.z))
+        self.directory().join(external_file_name(pos))
     }
 
     fn directory(&self) -> &Path {
@@ -591,26 +609,18 @@ impl RegionFile {
     }
 
     fn collect_used(&mut self) {
-        let sector_bytes = SECTOR_BYTES as u64;
-        let file_sectors =
-            self.len / sector_bytes + u64::from(!self.len.is_multiple_of(sector_bytes));
+        let file_sectors = self.file_sectors();
         let mut used = mem::take(&mut self.used);
         let mut damaged = mem::take(&mut self.damaged);
         used.clear();
         damaged.clear();
         let headed = (0..SLOTS).filter_map(|slot| {
             let entry = self.header_entry(slot) as u32;
-            let record = Record {
-                sector: entry >> 8,
-                count: entry & 0xff,
-            };
+            let record = Record::from_entry(entry);
             if entry == 0 {
                 return None;
             }
-            if record.sector < HEADER_SECTORS
-                || record.count == 0
-                || u64::from(record.sector) >= file_sectors
-            {
+            if record.is_damaged(file_sectors) {
                 damaged.push(slot);
                 return None;
             }
@@ -664,6 +674,18 @@ fn record_method(id: u8, x: i32, z: i32) -> Result<RecordMethod, RegionErrorKind
         (None, 127) => Err(RegionErrorKind::CustomCompression { x, z }),
         (None, id) => Err(RegionErrorKind::UnknownCompression { x, z, id }),
     }
+}
+
+fn absence_or(source: io::Error, path: &Path) -> io::Error {
+    if is_absent(path) {
+        io::ErrorKind::NotFound.into()
+    } else {
+        source
+    }
+}
+
+fn is_absent(path: &Path) -> bool {
+    matches!(path.try_exists(), Ok(false))
 }
 
 fn read_sectors(mut file: &File, record: Record) -> std::io::Result<Vec<u8>> {
@@ -735,7 +757,6 @@ fn write_record_bytes(
 #[derive(Debug)]
 pub struct HeldHeader {
     path: PathBuf,
-    pos: RegionPos,
     bytes: Vec<u8>,
     failed: Vec<PlacedRecord>,
     directory_entry: DirectoryEntry,
@@ -745,7 +766,6 @@ impl From<RegionFile> for HeldHeader {
     fn from(region: RegionFile) -> Self {
         Self {
             path: region.path,
-            pos: region.pos,
             bytes: region.bytes,
             failed: region.failed,
             directory_entry: region.directory_entry,
@@ -755,13 +775,8 @@ impl From<RegionFile> for HeldHeader {
 
 impl HeldHeader {
     pub fn reopen(&self) -> Result<RegionFile, RegionError> {
-        let mut region = if self.path.is_file() {
-            let mut region = RegionFile::open(&self.path)?;
-            region.directory_entry = self.directory_entry;
-            region
-        } else {
-            RegionFile::create(self.pos, &self.path)
-        };
+        let mut region = RegionFile::open(&self.path)?;
+        region.directory_entry = self.directory_entry;
         region.bytes.clone_from(&self.bytes);
         region.failed.clone_from(&self.failed);
         Ok(region)
