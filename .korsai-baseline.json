@@ -2768,11 +2768,6 @@
     },
     {
       "rule": "pub-without-workspace-user",
-      "key": "mcrs_minecraft_profile::profile_error::MAX_PROPERTIES",
-      "fingerprint": "b83f3dff0c1debee"
-    },
-    {
-      "rule": "pub-without-workspace-user",
       "key": "mcrs_minecraft_protocol::common::MAX_CLICK_PAYLOAD",
       "fingerprint": "7ab721b8117e1412"
     },
@@ -5688,11 +5683,6 @@
     },
     {
       "rule": "unwired-code",
-      "key": "mcrs_minecraft_engine_connection::network_plugin::WebTransportEndpoint::certificate_hash_hex",
-      "fingerprint": "ef619cbb23c94cdc"
-    },
-    {
-      "rule": "unwired-code",
       "key": "mcrs_minecraft_engine_damage::pending_hits::PendingHits::retain",
       "fingerprint": "977c4c1350f2a815"
     },
@@ -5715,11 +5705,6 @@
       "rule": "unwired-code",
       "key": "mcrs_minecraft_engine_generation::column_answers::ColumnAnswers::push",
       "fingerprint": "a66b9d8af8a58419"
-    },
-    {
-      "rule": "unwired-code",
-      "key": "mcrs_minecraft_engine_login::login::LoginPlugin::offline",
-      "fingerprint": "77f8c52ba40dc00f"
     },
     {
       "rule": "unwired-code",

@@ -52,7 +52,7 @@ Out of scope:
 
 - the send of a header by mcrs to another server;
 - the WebTransport listener and each UDP listener;
-- Velocity modern forwarding (`proxy-forwarding.md`);
+- proxy forwarding, in each mode (`proxy-forwarding.md`);
 - the meaning of the TLVs of PP 2.2.1 to PP 2.2.7, the SSL TLV included;
 - address ranges (CIDR) in the configuration.
 
@@ -302,7 +302,7 @@ bytes, and the upstream is trusted. Kind: wire. Confidence: high.
   The server uses it in each use of the client address. This includes the status and login
   intents, the address ban check of `bans.md`, BAN-JOIN-005, the address that the library gives
   for the connection, and the log lines.
-- **Behavior:** when Velocity forwarding is on, FWD-USE-002 of `proxy-forwarding.md` replaces
+- **Behavior:** when proxy forwarding is on, FWD-USE-002 of `proxy-forwarding.md` replaces
   the client address after a successful check.
 
 Provenance: `documentation` (PP 2.1, PP 2.2: the receiver uses the source address of the header;
@@ -310,10 +310,7 @@ it uses the real endpoints for UNKNOWN and LOCAL). Kind: semantic. Confidence: h
 
 ### PXP-USE-002: Per-IP accept limit
 
-This rule applies only when the per-IP accept limit is on. The limit and its bucket are as
-mcrs has them without this feature. The limit is off when Velocity forwarding is on (LIM-RATE-002
-of `connection-limits.md`). A header can then give the address of the Velocity proxy and not of the
-player, for example when a load balancer is between them. A charge would throttle all players.
+LIM-RATE-002 of `connection-limits.md` states the bucket. Proxy forwarding does not change this rule.
 
 - **Behavior:** a connection from an upstream gets no charge when the server accepts it. This also
   applies to an upstream that sends no header.
@@ -322,6 +319,15 @@ player, for example when a load balancer is between them. A charge would throttl
   connection before it reads the handshake.
 - **Behavior:** a connection whose client address stays the socket address of a trusted
   upstream gets no charge.
+- **Behavior:** a client address from a header gets no charge when an entry of PXP-CFG-001 has that
+  exact address.
+- **Behavior:** when no entry has that exact address, the entry for any address applies. The client
+  address gets no charge when that entry sends no header. It gets the charge when that entry sends a
+  header.
+- **Reason:** a load balancer can be between the server and a proxy that forwards. The header then gives
+  the address of the proxy and not of the player. An entry for any address without a header tells the
+  server that each address is a proxy. An entry for any address with a header names only the load
+  balancers, so the limit stays for each player behind them.
 - **Behavior:** a client address that is a loopback address gets no charge. This is the same
   rule as for a socket address.
 
@@ -341,8 +347,8 @@ health check marks the server as down. Kind: semantic. Confidence: high.
   - the loopback join (`loopback-operators.md`, LOOP-ADDR-001);
   - the login as the host of an embedded world, which needs a loopback address;
   - the field `ip` of the session request (`login.md`).
-- **Behavior:** after a successful Velocity check, the client address is known. It is the forwarded
-  address (FWD-USE-002 of `proxy-forwarding.md`).
+- **Behavior:** after a successful check of proxy forwarding, in each mode, the client address is
+  known. It is the forwarded address (FWD-USE-002 of `proxy-forwarding.md`).
 
 Provenance: `design`. The address of a proxy says nothing about the player. Kind: semantic.
 Confidence: high.

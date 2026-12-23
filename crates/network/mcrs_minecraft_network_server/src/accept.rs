@@ -57,11 +57,6 @@ impl TokenBucket {
     }
 }
 
-pub(crate) struct AcceptSettings {
-    pub(crate) per_ip_limit: bool,
-    pub(crate) upstreams: Vec<Upstream>,
-}
-
 pub(crate) struct AcceptGate {
     per_ip: HashMap<IpAddr, TokenBucket>,
     last_sweep: Instant,
@@ -82,6 +77,7 @@ impl AcceptGate {
     }
 
     pub(crate) fn admit(&mut self, ip: IpAddr) -> bool {
+        let ip = ip.to_canonical();
         if self.last_sweep.elapsed() >= BUCKET_REFILL_PERIOD {
             self.per_ip
                 .retain(|_, bucket| !bucket.is_full(ACCEPT_BUCKET_CAP, ACCEPT_REFILL_PER_SEC));
@@ -99,7 +95,9 @@ impl AcceptGate {
             .or_insert_with(|| TokenBucket::new(ACCEPT_BUCKET_CAP));
         let admitted = bucket.consume(ACCEPT_BUCKET_CAP, ACCEPT_REFILL_PER_SEC);
         if !admitted {
-            warn!("accept-rate limit exceeded for {ip}");
+            warn!(
+                "accept-rate limit exceeded for {ip}; if it is a proxy, list its address as an upstream"
+            );
         }
         admitted
     }
@@ -116,7 +114,7 @@ struct Arrival {
 type ProxyHeader = Result<Option<SocketAddr>, AcceptOutcome>;
 
 pub(crate) async fn start_accept_loop<X: TransformSelector>(
-    accept: AcceptSettings,
+    upstreams: Vec<Upstream>,
     intent: IntentSettings<X>,
     listener: TcpListener,
     outcomes: watch::Sender<AcceptOutcomes>,
@@ -132,7 +130,7 @@ pub(crate) async fn start_accept_loop<X: TransformSelector>(
 
     loop {
         let (arrival, client) = tokio::select! {
-            accepted = next_arrival(&gate, &listener, &accept.upstreams, accept_from) => match accepted {
+            accepted = next_arrival(&gate, &listener, &upstreams, accept_from) => match accepted {
                 Some(Ok(arrival)) => {
                     let address = arrival.address;
                     let client = match arrival.upstream {
@@ -141,7 +139,7 @@ pub(crate) async fn start_accept_loop<X: TransformSelector>(
                             continue;
                         }
                         Some(_) => Ok(Peer::BehindProxy(address)),
-                        None => known_client(&mut gate, address, accept.per_ip_limit),
+                        None => charged_client(&mut gate, address),
                     };
                     (arrival, client)
                 }
@@ -155,7 +153,7 @@ pub(crate) async fn start_accept_loop<X: TransformSelector>(
             },
             Some(read) = headers.join_next() => match read {
                 Ok((arrival, header)) => {
-                    let client = client_of(&mut gate, arrival.address, header, accept.per_ip_limit);
+                    let client = client_of(&mut gate, arrival.address, header, &upstreams);
                     (arrival, client)
                 }
                 Err(e) => {
@@ -217,20 +215,17 @@ fn client_of(
     gate: &mut AcceptGate,
     proxy: SocketAddr,
     header: ProxyHeader,
-    per_ip_limit: bool,
+    upstreams: &[Upstream],
 ) -> Result<Peer, AcceptOutcome> {
     match header? {
         None => Ok(Peer::BehindProxy(proxy)),
-        Some(client) => known_client(gate, client, per_ip_limit),
+        Some(client) if Upstream::is_proxy(client.ip(), upstreams) => Ok(Peer::Known(client)),
+        Some(client) => charged_client(gate, client),
     }
 }
 
-fn known_client(
-    gate: &mut AcceptGate,
-    client: SocketAddr,
-    per_ip_limit: bool,
-) -> Result<Peer, AcceptOutcome> {
-    if per_ip_limit && !gate.admit(client.ip()) {
+fn charged_client(gate: &mut AcceptGate, client: SocketAddr) -> Result<Peer, AcceptOutcome> {
+    if !gate.admit(client.ip()) {
         return Err(AcceptOutcome::RateLimited);
     }
     Ok(Peer::Known(client))
@@ -317,15 +312,16 @@ mod tests {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        let client = |header: &[u8], gate: &mut AcceptGate, per_ip_limit: bool| {
+        let client = |header: &[u8], gate: &mut AcceptGate, upstreams: &[Upstream]| {
             let upstream = "198.51.100.1:40000".parse().unwrap();
             let header = runtime
                 .block_on(read_proxy_header(&mut &header[..]))
                 .unwrap();
-            client_of(gate, upstream, Ok(header), per_ip_limit)
+            client_of(gate, upstream, Ok(header), upstreams)
         };
         let header =
             |source: &str| format!("PROXY TCP4 {source} 192.0.2.10 51234 25565\r\n").into_bytes();
+        let load_balancer = Upstream::any().with_proxy_header();
         let mut gate = AcceptGate::new();
         let drained: IpAddr = "203.0.113.7".parse().unwrap();
         gate.per_ip.insert(
@@ -337,24 +333,48 @@ mod tests {
         );
 
         assert_eq!(
-            client(&header("203.0.113.7"), &mut gate, true),
+            client(&header("203.0.113.7"), &mut gate, &[load_balancer]),
             Err(AcceptOutcome::RateLimited)
         );
         assert_eq!(
-            client(&header("203.0.113.7"), &mut gate, false),
+            client(
+                &header("203.0.113.7"),
+                &mut gate,
+                &[load_balancer, Upstream::new(drained)]
+            ),
+            Ok(Peer::Known("203.0.113.7:51234".parse().unwrap()))
+        );
+        let exact_balancer = Upstream::new([198, 51, 100, 1].into()).with_proxy_header();
+        assert_eq!(
+            client(
+                &header("203.0.113.7"),
+                &mut gate,
+                &[exact_balancer, Upstream::any()]
+            ),
             Ok(Peer::Known("203.0.113.7:51234".parse().unwrap()))
         );
         assert_eq!(
-            client(&header("203.0.113.8"), &mut gate, true),
+            client(&header("203.0.113.8"), &mut gate, &[load_balancer]),
             Ok(Peer::Known("203.0.113.8:51234".parse().unwrap()))
         );
         assert_eq!(
-            client(b"\r\n\r\n\0\r\nQUIT\n\x20\x00\x00\x00", &mut gate, true),
+            client(
+                b"\r\n\r\n\0\r\nQUIT\n\x20\x00\x00\x00",
+                &mut gate,
+                &[load_balancer]
+            ),
             Ok(Peer::BehindProxy("198.51.100.1:40000".parse().unwrap()))
         );
         let mut charged: Vec<_> = gate.per_ip.keys().copied().collect();
         charged.sort();
         assert_eq!(charged, [drained, "203.0.113.8".parse::<IpAddr>().unwrap()]);
+    }
+
+    #[test]
+    fn pxp_use_002_a_mapped_loopback_address_is_not_charged() {
+        let mut gate = AcceptGate::new();
+        assert!(gate.admit(Ipv4Addr::LOCALHOST.to_ipv6_mapped().into()));
+        assert!(gate.per_ip.is_empty());
     }
 
     #[test]

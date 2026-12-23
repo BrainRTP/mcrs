@@ -1,6 +1,6 @@
 use crate::status_publisher::{insert_status, refresh_status, status_due};
-use crate::{BridgeTelemetry, InboundRateLimit, ServerSideConnection, TickWake, run_event_loop};
-use crate::{NetworkSet, PreGamePass, add_pre_game_pass};
+use crate::{BridgeTelemetry, InboundRateLimit, LoginMode, ServerSideConnection, run_event_loop};
+use crate::{NetworkSet, PreGamePass, TickWake, add_pre_game_pass};
 use bevy_app::{App, AppExit, Plugin, PostStartup, Update};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::IntoScheduleConfigs;
@@ -8,9 +8,10 @@ use bevy_ecs::system::Res;
 use bevy_ecs::world::{Mut, World};
 use mcrs_minecraft_engine_packet_events::PacketDispatcher;
 use mcrs_minecraft_nbt::NbtBudget;
-use mcrs_minecraft_network::{KeepAliveSource, RawConnection, certificate_hash_to_hex};
+use mcrs_minecraft_network::KeepAliveSource;
 use mcrs_minecraft_network_server::{
-    AcceptOutcomes, DisconnectTexts, ListenError, ListenSettings, Upstream, default_favicon, listen,
+    AcceptOutcomes, AcceptedConnection, DisconnectTexts, ListenError, ListenSettings, Upstream,
+    default_favicon, listen,
 };
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol_translation::{Selector, Transform};
@@ -30,7 +31,7 @@ pub struct NetworkPlugin {
     pub enable_status: bool,
     pub rate_limit: InboundRateLimit,
     pub nbt_budget: NbtBudget,
-    pub per_ip_accept_limit: bool,
+    pub login_mode: LoginMode,
     pub upstreams: Vec<Upstream>,
     pub disconnect: DisconnectTexts,
     pub selector: Selector,
@@ -49,7 +50,7 @@ impl Default for NetworkPlugin {
             enable_status: true,
             rate_limit: InboundRateLimit::default(),
             nbt_budget: NbtBudget::default(),
-            per_ip_accept_limit: true,
+            login_mode: LoginMode::default(),
             upstreams: Vec::new(),
             disconnect: DisconnectTexts::default(),
             selector: Selector::default(),
@@ -59,12 +60,6 @@ impl Default for NetworkPlugin {
 
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct BoundAddress(pub SocketAddr);
-
-#[derive(Resource, Clone, Copy, Debug)]
-pub struct WebTransportEndpoint {
-    pub address: SocketAddr,
-    pub certificate_hash: [u8; 32],
-}
 
 #[derive(Resource)]
 pub struct Accepting(watch::Receiver<AcceptOutcomes>);
@@ -83,12 +78,6 @@ impl NetworkRuntime {
     #[must_use]
     pub fn handle(&self) -> &Handle {
         self.0.handle()
-    }
-}
-
-impl WebTransportEndpoint {
-    pub fn certificate_hash_hex(&self) -> String {
-        certificate_hash_to_hex(&self.certificate_hash)
     }
 }
 
@@ -119,7 +108,7 @@ fn build_plugin(app: &mut App, plugin: &NetworkPlugin) -> Result<(), ListenError
             accepts_transfers: plugin.accepts_transfers,
             hide_online_players: plugin.hide_online_players,
             enable_status: plugin.enable_status,
-            per_ip_accept_limit: plugin.per_ip_accept_limit,
+            bungeecord: plugin.login_mode.bungeecord().cloned(),
             upstreams: plugin.upstreams.clone(),
             disconnect: plugin.disconnect.clone(),
             keep_alive: KeepAliveSource::Connection,
@@ -133,6 +122,7 @@ fn build_plugin(app: &mut App, plugin: &NetworkPlugin) -> Result<(), ListenError
     app.insert_resource(BoundAddress(listening.address));
     app.insert_resource(Accepting(listening.outcomes));
     app.insert_resource(plugin.rate_limit);
+    app.insert_resource(plugin.login_mode.clone());
     insert_status(app, listening.status);
     app.add_systems(
         Update,
@@ -140,10 +130,9 @@ fn build_plugin(app: &mut App, plugin: &NetworkPlugin) -> Result<(), ListenError
             .run_if(status_due)
             .in_set(NetworkSet::RefreshStatus),
     );
-    app.insert_resource(WebTransportEndpoint {
-        address: listening.webtransport_address,
-        certificate_hash: listening.certificate_hash,
-    });
+    if let Some(webtransport) = listening.webtransport {
+        app.insert_resource(webtransport);
+    }
 
     let mut pending = Some(listening.accept);
     let start_accept_loop = move || {
@@ -163,11 +152,11 @@ fn build_plugin(app: &mut App, plugin: &NetworkPlugin) -> Result<(), ListenError
 }
 
 #[derive(Resource)]
-struct NewConnections(Receiver<Box<RawConnection<Transform>>>);
+struct NewConnections(Receiver<AcceptedConnection<Transform>>);
 
 fn add_connection_spawner(
     app: &mut App,
-    new_sessions_recv: Receiver<Box<RawConnection<Transform>>>,
+    new_sessions_recv: Receiver<AcceptedConnection<Transform>>,
 ) {
     app.insert_resource(NewConnections(new_sessions_recv));
     app.add_systems(
@@ -193,28 +182,15 @@ fn spawn_new_raw_connections(world: &mut World) {
     world.try_resource_scope(|world, mut new: Mut<NewConnections>| {
         for _ in 0..new.0.len() {
             match new.0.try_recv() {
-                Ok(session) => world.spawn((
-                    ServerSideConnection { raw: session },
-                    ConnectionState::Login,
-                )),
+                Ok(AcceptedConnection { raw, identity }) => {
+                    let mut connection =
+                        world.spawn((ServerSideConnection { raw }, ConnectionState::Login));
+                    if let Some(identity) = identity {
+                        connection.insert(identity);
+                    }
+                }
                 Err(_) => break,
-            };
+            }
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use mcrs_minecraft_network::certificate_hash_from_hex;
-
-    #[test]
-    fn a_published_certificate_hash_round_trips_through_its_hex() {
-        let endpoint = WebTransportEndpoint {
-            address: "127.0.0.1:25565".parse().unwrap(),
-            certificate_hash: std::array::from_fn(|i| (i * 7 + 3) as u8),
-        };
-        let parsed = certificate_hash_from_hex(&endpoint.certificate_hash_hex()).unwrap();
-        assert_eq!(parsed, endpoint.certificate_hash);
-    }
 }

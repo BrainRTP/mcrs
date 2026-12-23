@@ -2,6 +2,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Mutex;
 
 use mcrs_minecraft_core::VERSION;
+use mcrs_minecraft_engine_connection::LoginMode;
 use mcrs_minecraft_engine_login::HasJoinedCall;
 use mcrs_minecraft_engine_login::login::{LoginSettings, NetworkCompressionThreshold};
 use mcrs_minecraft_engine_server::{DimensionWorldsPlugin, ServerNetworkPlugin};
@@ -75,6 +76,7 @@ fn fake_has_joined(_session: &SessionCall, request: &HasJoinedRequest<'_>) -> Ha
 fn online_server() -> ServerNetworkPlugin {
     ServerNetworkPlugin {
         compression_threshold: NetworkCompressionThreshold(0),
+        login_mode: LoginMode::Online,
         login: LoginSettings {
             prevent_proxy_connections: true,
             has_joined_call: fake_has_joined,
@@ -260,26 +262,27 @@ fn not_verified_or_unavailable(
 #[test]
 fn login_cfg_002_a_peer_behind_a_proxy_is_the_owner_only_from_a_loopback_client_address() {
     let owner_id = offline_player_uuid(NAME);
-    let owner_server = |online_mode: bool, has_joined_call: HasJoinedCall| ServerNetworkPlugin {
-        upstreams: vec![Upstream::new(Ipv4Addr::LOCALHOST.into()).with_proxy_header()],
-        login: LoginSettings {
-            online_mode,
-            has_joined_call,
-            ..online_server().login
-        },
-        ..online_server()
-    };
+    let owner_server =
+        |login_mode: LoginMode, has_joined_call: HasJoinedCall| ServerNetworkPlugin {
+            upstreams: vec![Upstream::new(Ipv4Addr::LOCALHOST.into()).with_proxy_header()],
+            login_mode,
+            login: LoginSettings {
+                has_joined_call,
+                ..online_server().login
+            },
+            ..online_server()
+        };
     let offline: &[(&str, Ipv4Addr, bool)] = &[("offline", NOT_VERIFIED_PEER, false)];
     let online: &[(&str, Ipv4Addr, bool)] = &[
         ("not verified", NOT_VERIFIED_PEER, false),
         ("unavailable", Ipv4Addr::new(203, 0, 113, 8), false),
         ("loopback client", Ipv4Addr::LOCALHOST, true),
     ];
-    let servers: [(bool, HasJoinedCall, _); 2] = [
-        (false, fake_has_joined, offline),
-        (true, not_verified_or_unavailable, online),
+    let servers: [(LoginMode, HasJoinedCall, _); 2] = [
+        (LoginMode::Offline, fake_has_joined, offline),
+        (LoginMode::Online, not_verified_or_unavailable, online),
     ];
-    for (online_mode, has_joined_call, peers) in servers {
+    for (login_mode, has_joined_call, peers) in servers {
         with_worlds(
             DimensionWorldsPlugin {
                 host: Some(WorldHost {
@@ -288,7 +291,7 @@ fn login_cfg_002_a_peer_behind_a_proxy_is_the_owner_only_from_a_loopback_client_
                 }),
                 ..Default::default()
             },
-            owner_server(online_mode, has_joined_call),
+            owner_server(login_mode, has_joined_call),
             async |address| {
                 for &(case, source, owner) in peers {
                     let mut stream = TcpStream::connect(address).await.unwrap();
