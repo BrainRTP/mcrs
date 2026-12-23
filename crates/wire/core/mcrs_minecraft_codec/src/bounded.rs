@@ -89,31 +89,31 @@ pub type NonNegativeInt = Bounded<0, { i32::MAX }>;
 pub type Int = Bounded<{ i32::MIN }, { i32::MAX }>;
 pub type PositiveInt = Bounded<1, { i32::MAX }>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "f32")]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct PositiveFloat(pub f32);
 
-impl TryFrom<f32> for PositiveFloat {
-    type Error = String;
-
-    fn try_from(value: f32) -> Result<Self, String> {
+impl<'de> Deserialize<'de> for PositiveFloat {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = f32::deserialize(deserializer)?;
         if !(value > 0.0 && value <= f32::MAX) {
-            return Err(format!("Value must be positive: {value}"));
+            return Err(D::Error::custom(format_args!(
+                "Value must be positive: {value}"
+            )));
         }
         Ok(PositiveFloat(value))
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "f32")]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct NonNegativeFloat(pub f32);
 
-impl TryFrom<f32> for NonNegativeFloat {
-    type Error = String;
-
-    fn try_from(value: f32) -> Result<Self, String> {
+impl<'de> Deserialize<'de> for NonNegativeFloat {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = f32::deserialize(deserializer)?;
         if !(value.is_sign_positive() && value <= f32::MAX) {
-            return Err(format!("Value must be non-negative: {value}"));
+            return Err(D::Error::custom(format_args!(
+                "Value must be non-negative: {value}"
+            )));
         }
         Ok(NonNegativeFloat(value))
     }
