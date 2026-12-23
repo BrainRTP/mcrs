@@ -7,6 +7,7 @@ use mcrs_minecraft_entity_key::EntityId;
 use mcrs_minecraft_game_mode::GameMode;
 use mcrs_minecraft_protocol::Result;
 use mcrs_minecraft_protocol_clientbound::player_list::PlayerListEntry;
+use mcrs_minecraft_replication::Listing;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::mem;
@@ -33,6 +34,7 @@ pub struct Member<'a> {
     pub profile: Profile<'a>,
     pub game_mode: GameMode,
     pub latency: i32,
+    pub listing: Listing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,12 +42,6 @@ pub struct Member<'a> {
 pub struct Dispatch {
     pub viewer: EntityId,
     pub packet: Bytes,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Listing {
-    Listed,
-    Unlisted,
 }
 
 #[derive(Debug)]
@@ -480,7 +476,10 @@ fn nearest<'s>(
         chosen,
     } = selection;
     farthest_kept.clear();
-    for member in roster.iter().filter(|member| member.player != viewer) {
+    let candidates = roster
+        .iter()
+        .filter(|member| member.player != viewer && member.listing == Listing::Listed);
+    for member in candidates {
         let candidate = Ranked {
             distance: member.position.distance_squared(position),
             player: member.player,
@@ -517,6 +516,7 @@ mod tests {
             },
             game_mode: GameMode::default(),
             latency: 0,
+            listing: Listing::Listed,
         }
     }
 

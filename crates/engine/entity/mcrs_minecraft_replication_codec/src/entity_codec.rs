@@ -25,8 +25,8 @@ use mcrs_minecraft_protocol_clientbound::clientbound::{
 use mcrs_minecraft_protocol_field::LpVec3;
 use mcrs_minecraft_protocol_field::entity::Metadata;
 use mcrs_minecraft_replication::{
-    MobReport, MobSignal, PlayerData, PlayerEntries, PlayerSpawn, Recipients, ReplicationData,
-    record, wire_id,
+    Listing, MobReport, MobSignal, PlayerData, PlayerEntries, PlayerSpawn, Recipients,
+    ReplicationData, record, wire_id,
 };
 use std::collections::BTreeMap;
 use std::mem;
@@ -87,6 +87,7 @@ struct Subject {
     attributes: SubjectAttributes,
     entries: PlayerEntries,
     sent_entries: PlayerEntries,
+    listing: Listing,
 }
 
 impl Subject {
@@ -130,6 +131,7 @@ impl EntityCodec {
                 ),
                 entries: spawn.entries,
                 sent_entries: spawn.entries,
+                listing: spawn.listing,
             },
         );
     }
@@ -240,8 +242,18 @@ impl EntityCodec {
                 self.signal(subject, swing, *recipients);
             }
             PlayerData::Signal(signal) => self.signal(subject, *signal, signal.recipients()),
+            PlayerData::Listing(listing) => self.set_listing(subject, *listing),
         }
         Ok(())
+    }
+
+    fn set_listing(&mut self, subject: EntityId, listing: Listing) {
+        if let Some(state) = self.subjects.get_mut(&subject)
+            && state.listing != listing
+        {
+            state.listing = listing;
+            self.generation = self.generation.wrapping_add(1);
+        }
     }
 
     fn apply_mob(&mut self, subject: EntityId, report: &MobReport) {
@@ -488,6 +500,7 @@ impl EntityCodec {
                     profile: state.profile(),
                     game_mode: state.game_mode,
                     latency: self.latency.get(&state.viewer).copied().unwrap_or(0),
+                    listing: state.listing,
                 }
             }));
         }
@@ -784,6 +797,7 @@ mod tests {
                 look: Look::default(),
             },
             game_mode: GameMode::Survival,
+            listing: Listing::Listed,
             attributes: Vec::new(),
             entries: PlayerEntries::default(),
         };
