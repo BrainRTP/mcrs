@@ -20,11 +20,9 @@ pub enum PlayerData {
         hand: Hand,
         animation: SwingAnimationKind,
         duration: i32,
-        recipients: SwingRecipients,
+        recipients: Recipients,
     },
     Signal(MobSignal),
-    Hide,
-    Show,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,7 +38,7 @@ pub struct PlayerSpawn {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SwingRecipients {
+pub enum Recipients {
     #[default]
     Observers,
     SelfAndObservers,

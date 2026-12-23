@@ -157,7 +157,7 @@ A cell does not build packets. At the end of a tick, a cell publishes one batch 
 ```rust
 pub struct TileDeltas { pub tick: Tick, pub tiles: Vec<TileDelta> }                      // by TileKey
 pub struct TileDelta { pub tile: TileKey, pub count: u32, pub events: Vec<EntityEvent> } // by EntityId
-pub enum EntityEvent { Spawn(..), Move(..), Data(..), Enter { from: TileKey }, Leave { to: TileKey }, Despawn, Effect(..) }
+pub enum EntityEvent { Spawn(..), Move(..), Data(..), Enter { from: TileKey }, Leave { to: TileKey }, Hide, Show, Respawn, Despawn, Effect(..) }
 ```
 
 - The cell publishes only subjects that changed: a new transform, a spawn, a despawn, a move to
@@ -166,8 +166,23 @@ pub enum EntityEvent { Spawn(..), Move(..), Data(..), Enter { from: TileKey }, L
   entity, so it has no row move and no separate mob path. The publisher derives the tile
   crossing of each entity from its position (`Assigned`, `PublishedTile` and `Departures` of
   `mcrs_minecraft_engine_entity_motion_replication`).
-- `count` is the number of subjects in the tile. The Muxer uses it for the cap and the track
+- `Hide` removes a subject from the ranks of its tile, and `Show` puts it back. The cell decides
+  which subjects are hidden: for a player, the component `HiddenPlayer` is the truth. The Muxer
+  applies the decision, and the codec does not know it. A hidden subject has no rank and does not
+  count for the cap. The Muxer ignores `Hide` and `Show` for a subject that did not spawn.
+  The cell still publishes its moves and its tile crossings, because a hidden player is also a
+  viewer.
+- `Respawn` starts a new body with the same id. The subject keeps its rank. Each holder gets the
+  removal and then the spawn bundle in the same tick. A signal or a swing before the
+  `Respawn` belongs to the old body, and one after it belongs to the new body. Each goes only to the
+  holders of its body. `HiddenPlayer` means that a player has no body.
+- `count` is the number of subjects in the tile that are not hidden. The Muxer uses it for the cap and the track
   radius, and does not read the events for that.
+- One batch holds a maximum of one life of an id. An id does not despawn and spawn again in the
+  same batch.
+- The Muxer decides which viewer holds a subject. A `Despawn` does not change the holders in the
+  codec. Each holder gets the loss from the Muxer, with the last signals of the subject before
+  the removal.
 - All other entity packets become events of the tile: equipment, animation, sound, passengers,
   damage. An entity packet outside the tile delta brings back the encode for each viewer.
 - The tracker leaves the tick. `sync_entities`, `update_tracked_by` and their components go
