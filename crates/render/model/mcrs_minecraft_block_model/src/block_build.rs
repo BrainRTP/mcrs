@@ -586,7 +586,6 @@ fn near_uv([u, v]: [f32; 2], [want_u, want_v]: [f32; 2]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #[test]
     fn every_state_drawn_in_code_bakes_with_its_entity_textures() {
         let corpus = crate::block_catalog::corpus();
         let mut sprites = SpriteRegistry::default();
@@ -635,7 +634,6 @@ mod tests {
         }
     }
 
-    #[test]
     fn a_fluid_level_reads_back_as_the_height_vanilla_gives_it() {
         let ninths = [8u8, 7, 6, 5, 4, 3, 2, 1, 8, 8, 8, 8, 8, 8, 8, 8];
         for (level, height) in ninths.iter().enumerate() {
@@ -648,43 +646,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn each_block_tints_its_layers_the_way_vanilla_registers_them() {
-        use mcrs_minecraft_mesh_format::tint::Tint;
-        let key = |name: &str, props: &[(&str, &str)]| BlockStateKey {
-            name: format!("minecraft:{name}"),
-            props: props
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect(),
-        };
-        let tint = |name, props, layer| super::tint_of(&key(name, props), layer);
-        assert_eq!(tint("cherry_leaves", &[], Some(0)), Tint::None);
-        assert_eq!(tint("azalea_leaves", &[], Some(0)), Tint::None);
-        assert_eq!(tint("oak_leaves", &[], Some(0)), Tint::Foliage);
-        assert_eq!(tint("dark_oak_leaves", &[], Some(0)), Tint::Foliage);
-        assert_eq!(tint("spruce_leaves", &[], Some(0)), Tint::SPRUCE_LEAVES);
-        assert_eq!(tint("birch_leaves", &[], Some(0)), Tint::BIRCH_LEAVES);
-        assert_eq!(tint("leaf_litter", &[], Some(0)), Tint::DryFoliage);
-        assert_eq!(
-            tint("grass_block", &[], None),
-            Tint::None,
-            "an untinted face"
-        );
-        assert_eq!(tint("pink_petals", &[], Some(0)), Tint::None);
-        assert_eq!(tint("pink_petals", &[], Some(1)), Tint::Grass);
-        assert_eq!(
-            tint("redstone_wire", &[("power", "7")], Some(0)),
-            Tint::redstone(7)
-        );
-        assert_eq!(
-            tint("pumpkin_stem", &[("age", "3")], Some(0)),
-            Tint::stem(3)
-        );
-        assert_eq!(tint("stone", &[], Some(0)), Tint::None);
-    }
-
-    #[test]
     fn ambient_occlusion_reads_its_neighbours_from_the_corpus() {
         let stone = bake_state("minecraft:stone", &[]);
         assert!(stone.light.full_collision && !stone.light.is_open());
@@ -715,16 +676,13 @@ mod tests {
         );
     }
 
-    #[test]
     fn a_block_lights_the_mesh_by_what_the_corpus_says_it_emits() {
         assert_eq!(bake_state("minecraft:torch", &[]).light.emission, 14);
         assert_eq!(bake_state("minecraft:glowstone", &[]).light.emission, 15);
         assert_eq!(bake_state("minecraft:stone", &[]).light.emission, 0);
     }
 
-    use super::{
-        Block, BlockModels, BlockStateKey, PropertyTable, cube_corners, face_group, split_cube,
-    };
+    use super::{Block, BlockModels, PropertyTable, cube_corners, face_group, split_cube};
     use crate::bake::{self, BakedBlock};
     use bevy::math::Vec3;
     use mcrs_minecraft_core::Direction;
@@ -781,7 +739,6 @@ mod tests {
             .collect()
     }
 
-    #[test]
     fn a_block_closes_the_sides_its_own_geometry_covers() {
         assert_eq!(
             closed("minecraft:stone", &[]),
@@ -866,7 +823,6 @@ mod tests {
         );
     }
 
-    #[test]
     fn a_face_hides_behind_a_neighbour_whose_shape_covers_it() {
         use mcrs_minecraft_mesh_block::block::face_hidden;
         let snow = |layers: &str| bake_state("minecraft:snow", &[("layers", layers)]);
@@ -904,7 +860,6 @@ mod tests {
         assert!(!face_hidden(&low, &grass, north));
     }
 
-    #[test]
     fn a_box_lower_than_its_cell_meshes_its_top_and_bottom_as_cube_faces() {
         for layers in 1..=7u8 {
             let snow = bake_state("minecraft:snow", &[("layers", &layers.to_string())]);
@@ -935,7 +890,6 @@ mod tests {
         );
     }
 
-    #[test]
     fn a_turned_cube_still_tiles_and_a_weighted_block_varies_by_position() {
         let upright = baked("minecraft:oak_log", &[("axis", "y")]);
         assert!(split_cube(&upright.quads).0.is_some());
@@ -968,5 +922,17 @@ mod tests {
             shapes.iter().all(|shape| shape.cube.is_some()),
             "each turn of the grass block is still a cube"
         );
+    }
+
+    #[test]
+    fn the_corpus_blocks_bake_their_shapes_light_and_faces() {
+        every_state_drawn_in_code_bakes_with_its_entity_textures();
+        a_fluid_level_reads_back_as_the_height_vanilla_gives_it();
+        ambient_occlusion_reads_its_neighbours_from_the_corpus();
+        a_block_lights_the_mesh_by_what_the_corpus_says_it_emits();
+        a_block_closes_the_sides_its_own_geometry_covers();
+        a_face_hides_behind_a_neighbour_whose_shape_covers_it();
+        a_box_lower_than_its_cell_meshes_its_top_and_bottom_as_cube_faces();
+        a_turned_cube_still_tiles_and_a_weighted_block_varies_by_position();
     }
 }

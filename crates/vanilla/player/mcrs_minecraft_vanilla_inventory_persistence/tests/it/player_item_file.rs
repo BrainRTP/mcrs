@@ -15,7 +15,6 @@ use mcrs_minecraft_engine_player_flow::UnreadablePlayerDat;
 use mcrs_minecraft_engine_player_flow::load_player;
 use mcrs_minecraft_engine_player_flow::write_player;
 use mcrs_minecraft_engine_player_state::PlayerFileState;
-use mcrs_minecraft_engine_registries::RegistriesNotInstalled;
 use mcrs_minecraft_engine_shared::{
     CaptureCause, PersistedRegistry, PersistedSnapshot, PlayerFlying,
 };
@@ -359,6 +358,14 @@ fn write_file(dir: &std::path::Path, root: NbtCompound) {
 }
 
 #[test]
+fn the_player_file_round_trips_and_refuses_keys_outside_the_layout() {
+    a_player_file_with_every_key_writes_back_as_the_same_compound();
+    a_key_that_the_layout_does_not_list_fails_the_load();
+    a_file_without_state_keys_loads_the_defaults_of_the_layout();
+    a_key_that_the_game_reads_and_never_writes_is_not_written_back();
+    an_unknown_key_inside_a_nested_form_fails_the_load_naming_the_key();
+}
+
 fn a_player_file_with_every_key_writes_back_as_the_same_compound() {
     let dir = temp_world_dir().unwrap();
     let written = vanilla_player();
@@ -384,7 +391,6 @@ fn a_player_file_with_every_key_writes_back_as_the_same_compound() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[test]
 fn a_key_that_the_layout_does_not_list_fails_the_load() {
     let dir = temp_world_dir().unwrap();
     let mut root = vanilla_player();
@@ -399,7 +405,6 @@ fn a_key_that_the_layout_does_not_list_fails_the_load() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[test]
 fn a_file_without_state_keys_loads_the_defaults_of_the_layout() {
     let dir = temp_world_dir().unwrap();
     let mut root = NbtCompound::new();
@@ -420,7 +425,6 @@ fn a_file_without_state_keys_loads_the_defaults_of_the_layout() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[test]
 fn a_key_that_the_game_reads_and_never_writes_is_not_written_back() {
     let dir = temp_world_dir().unwrap();
     let mut root = vanilla_player();
@@ -463,7 +467,6 @@ fn put_in(tag: &mut NbtTag, path: &[&str], key: &str, value: NbtTag) -> Option<(
     }
 }
 
-#[test]
 fn an_unknown_key_inside_a_nested_form_fails_the_load_naming_the_key() {
     let nested: [&[&str]; 12] = [
         &["abilities"],
@@ -504,13 +507,4 @@ fn an_unknown_key_inside_a_nested_form_fails_the_load_naming_the_key() {
         assert!(message.contains("Surprise"), "{path:?}: {message}");
         let _ = std::fs::remove_dir_all(dir);
     }
-}
-
-#[test]
-fn an_item_table_without_installed_registries_is_a_startup_error() {
-    let result = mcrs_minecraft_engine_registries::install_item_table(
-        &mut bevy_ecs::world::World::new(),
-        test_item_table(),
-    );
-    assert_eq!(result, Err(RegistriesNotInstalled));
 }

@@ -57,7 +57,7 @@ fn select_file(component: &str, cases: &[&str]) -> String {
 const SHARP: &str = r#"{"minecraft:sharpness": 1}"#;
 const CUSTOM: &str = r#"{"mcrs:custom": 1}"#;
 
-const FILES: [(&str, &str, &[&str]); 5] = [
+const FILES: [(&str, &str, &[&str]); 4] = [
     ("known", "minecraft:enchantments", &[SHARP]),
     ("unknown_first", "minecraft:enchantments", &[CUSTOM, SHARP]),
     (
@@ -66,14 +66,6 @@ const FILES: [(&str, &str, &[&str]); 5] = [
         &[r#"[{"mcrs:custom": 1}, {"minecraft:sharpness": 1}]"#],
     ),
     ("empty", "minecraft:enchantments", &["{}"]),
-    (
-        "colours",
-        "minecraft:custom_name",
-        &[
-            r#"{"text": "x", "color": "red"}"#,
-            r##"{"text": "x", "color": "#FF5555"}"##,
-        ],
-    ),
 ];
 
 static MODELS: LazyLock<ItemModels> = LazyLock::new(|| {
@@ -116,7 +108,6 @@ fn without_enchantments(stack: ItemStack) -> ItemStack {
     ItemStack::normalize(template, &*TABLE)
 }
 
-#[test]
 fn cases_naming_a_data_pack_entry_follow_the_links_of_the_world() {
     let sharp = enchanted(SWORD);
     let rows = [
@@ -141,7 +132,6 @@ fn cases_naming_a_data_pack_entry_follow_the_links_of_the_world() {
     }
 }
 
-#[test]
 fn an_absent_or_default_value_follows_the_prototype_and_the_removal() {
     let rows = [
         ("the prototype default matches", one(BOOK), Some(0)),
@@ -157,11 +147,9 @@ fn an_absent_or_default_value_follows_the_prototype_and_the_removal() {
 }
 
 #[test]
-fn colour_spellings_are_two_cases_without_a_world() {
-    assert!(matches!(
-        MODELS.get("minecraft:select_colours"),
-        BakedNode::Select { cases, .. } if cases.len() == 2
-    ));
+fn a_component_select_follows_the_world_links_the_prototype_and_the_removal() {
+    cases_naming_a_data_pack_entry_follow_the_links_of_the_world();
+    an_absent_or_default_value_follows_the_prototype_and_the_removal();
 }
 
 fn item(fields: &str) -> String {

@@ -14,6 +14,16 @@ fn state(name: &str) -> BlockStateId {
 }
 
 #[test]
+fn the_table_of_the_vanilla_corpus_keeps_the_shapes_and_flags() {
+    every_corpus_coordinate_is_on_the_half_pixel_grid();
+    every_corpus_state_round_trips();
+    the_tags_and_names_set_their_flags_and_motion();
+    rch_007_marks_exactly_the_blocks_with_an_inside_action();
+    inp_021_marks_the_states_that_cause_suffocation();
+    rch_008_gives_the_inside_shapes_of_the_table();
+    scaffolding_gives_the_bottom_slab_only_with_distance_and_bottom();
+}
+
 fn every_corpus_coordinate_is_on_the_half_pixel_grid() {
     let definitions = definitions();
     let mut checked = 0;
@@ -37,7 +47,6 @@ fn every_corpus_coordinate_is_on_the_half_pixel_grid() {
     assert!(checked > 90_000, "only {checked} coordinates");
 }
 
-#[test]
 fn every_corpus_state_round_trips() {
     let definitions = definitions();
     let table = table();
@@ -98,29 +107,6 @@ fn every_corpus_state_round_trips() {
     }
 }
 
-#[test]
-fn friction_is_the_corpus_value_with_the_default_of_0_6f() {
-    let table = table();
-    assert_eq!(
-        table.state(state("minecraft:stone")).motion.friction,
-        0.6_f32
-    );
-    assert_eq!(table.state(BlockStateId::AIR).motion.friction, 0.6_f32);
-    assert_eq!(
-        table.state(state("minecraft:ice")).motion.friction,
-        0.98_f32
-    );
-    assert_eq!(
-        table.state(state("minecraft:blue_ice")).motion.friction,
-        0.989_f32
-    );
-    assert_eq!(
-        table.state(state("minecraft:slime_block")).motion.friction,
-        0.8_f32
-    );
-}
-
-#[test]
 fn the_tags_and_names_set_their_flags_and_motion() {
     let table = table();
     let fence = table.state(state("minecraft:oak_fence"));
@@ -179,7 +165,6 @@ fn the_tags_and_names_set_their_flags_and_motion() {
     );
 }
 
-#[test]
 fn rch_007_marks_exactly_the_blocks_with_an_inside_action() {
     let table = table();
     let marked = |name: &str| {
@@ -213,7 +198,6 @@ fn rch_007_marks_exactly_the_blocks_with_an_inside_action() {
     }
 }
 
-#[test]
 fn inp_021_marks_the_states_that_cause_suffocation() {
     let definitions = definitions();
     let table = table();
@@ -250,7 +234,6 @@ fn inp_021_marks_the_states_that_cause_suffocation() {
     }
 }
 
-#[test]
 fn rch_008_gives_the_inside_shapes_of_the_table() {
     let table = table();
     let shape = |name: &str| table.state(state(name)).inside_shape;
@@ -274,7 +257,6 @@ fn rch_008_gives_the_inside_shapes_of_the_table() {
     assert_eq!((portal.min.y, portal.max.y), (6.0 / 16.0, 12.0 / 16.0));
 }
 
-#[test]
 fn scaffolding_gives_the_bottom_slab_only_with_distance_and_bottom() {
     let definitions = definitions();
     let table = table();

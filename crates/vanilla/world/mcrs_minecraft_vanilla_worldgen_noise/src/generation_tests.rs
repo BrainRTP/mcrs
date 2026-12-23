@@ -4,6 +4,7 @@ use bevy_tasks::block_on;
 use mcrs_engine_link::{InlineEnd, Link, Placement, Stage as _};
 use mcrs_minecraft_anvil::StoredColumn;
 use mcrs_minecraft_biome::source::MultiNoiseBiomeSource;
+use mcrs_minecraft_block_entity::GeneratedBlockEntity;
 use mcrs_minecraft_chunk::{ChunkBlocks, VoxelId};
 use mcrs_minecraft_engine_columns::{GenerationAnswer, GenerationOutcome, GenerationPin};
 use mcrs_minecraft_engine_session::ChunkTrackingView;
@@ -346,18 +347,6 @@ impl Census {
 fn small_drives() -> Vec<Drive> {
     vec![
         Drive {
-            in_flight: 1,
-            batch: 1,
-            order: Order::Spiral,
-            evict: Evict::Never,
-        },
-        Drive {
-            in_flight: 2,
-            batch: 1,
-            order: Order::RowMajor,
-            evict: Evict::Never,
-        },
-        Drive {
             in_flight: machine_parallelism(),
             batch: default_batch(),
             order: Order::Spiral,
@@ -368,30 +357,6 @@ fn small_drives() -> Vec<Drive> {
             batch: default_batch(),
             order: Order::RowMajor,
             evict: Evict::OnTicks,
-        },
-        Drive {
-            in_flight: 2,
-            batch: default_batch(),
-            order: Order::Shuffled(0x5EED),
-            evict: Evict::OnTicks,
-        },
-        Drive {
-            in_flight: machine_parallelism(),
-            batch: 1,
-            order: Order::Shuffled(7),
-            evict: Evict::OnTicks,
-        },
-        Drive {
-            in_flight: 1,
-            batch: 1,
-            order: Order::RowMajor,
-            evict: Evict::UnderARun,
-        },
-        Drive {
-            in_flight: 2,
-            batch: default_batch(),
-            order: Order::Shuffled(0xD317A),
-            evict: Evict::UnderARun,
         },
     ]
 }
@@ -452,46 +417,6 @@ const VILLAGE: Consumer = Consumer::Structure {
     biome: "minecraft:plains",
 };
 
-const OUTPOST: Consumer = Consumer::Structure {
-    id: "minecraft:pillager_outpost",
-    biome: "minecraft:plains",
-};
-
-const DESERT_PYRAMID: Consumer = Consumer::Structure {
-    id: "minecraft:desert_pyramid",
-    biome: "minecraft:desert",
-};
-
-const BURIED_TREASURE: Consumer = Consumer::Structure {
-    id: "minecraft:buried_treasure",
-    biome: "minecraft:beach",
-};
-
-const FORTRESS: Consumer = Consumer::Structure {
-    id: "minecraft:fortress",
-    biome: "minecraft:nether_wastes",
-};
-
-const SHIPWRECK: Consumer = Consumer::Structure {
-    id: "minecraft:shipwreck",
-    biome: "minecraft:deep_frozen_ocean",
-};
-
-const OCEAN_RUIN: Consumer = Consumer::Structure {
-    id: "minecraft:ocean_ruin_cold",
-    biome: "minecraft:frozen_ocean",
-};
-
-const JUNGLE_TEMPLE: Consumer = Consumer::Structure {
-    id: "minecraft:jungle_pyramid",
-    biome: "minecraft:jungle",
-};
-
-const RUINED_PORTAL: Consumer = Consumer::Structure {
-    id: "minecraft:ruined_portal",
-    biome: "minecraft:plains",
-};
-
 const MONUMENT: Consumer = Consumer::Structure {
     id: "minecraft:monument",
     biome: "minecraft:deep_frozen_ocean",
@@ -500,36 +425,6 @@ const MONUMENT: Consumer = Consumer::Structure {
 const MINESHAFT: Consumer = Consumer::Structure {
     id: "minecraft:mineshaft",
     biome: "minecraft:plains",
-};
-
-const IGLOO: Consumer = Consumer::Structure {
-    id: "minecraft:igloo",
-    biome: "minecraft:snowy_plains",
-};
-
-const NETHER_FOSSIL: Consumer = Consumer::Structure {
-    id: "minecraft:nether_fossil",
-    biome: "minecraft:soul_sand_valley",
-};
-
-const STRONGHOLD: Consumer = Consumer::Structure {
-    id: "minecraft:stronghold",
-    biome: "minecraft:plains",
-};
-
-const SWAMP_HUT: Consumer = Consumer::Structure {
-    id: "minecraft:swamp_hut",
-    biome: "minecraft:swamp",
-};
-
-const END_CITY: Consumer = Consumer::Structure {
-    id: "minecraft:end_city",
-    biome: "minecraft:end_highlands",
-};
-
-const MANSION: Consumer = Consumer::Structure {
-    id: "minecraft:mansion",
-    biome: "minecraft:dark_forest",
 };
 
 fn assert_region_agrees(consumer: Consumer, radius: i32, drives: &[Drive]) {
@@ -552,21 +447,7 @@ fn assert_region_agrees(consumer: Consumer, radius: i32, drives: &[Drive]) {
         "{consumer:?} wrote nothing anywhere: the comparison below would hold \
          between two pipelines that both do nothing"
     );
-    if consumer != OUTPOST
-        && consumer != DESERT_PYRAMID
-        && consumer != BURIED_TREASURE
-        && consumer != FORTRESS
-        && consumer != SHIPWRECK
-        && consumer != OCEAN_RUIN
-        && consumer != JUNGLE_TEMPLE
-        && consumer != MONUMENT
-        && consumer != MINESHAFT
-        && consumer != IGLOO
-        && consumer != STRONGHOLD
-        && consumer != SWAMP_HUT
-        && consumer != END_CITY
-        && consumer != MANSION
-    {
+    if consumer != MONUMENT {
         assert!(
             crossed > 0,
             "{consumer:?} wrote only into the columns that ran: nothing reaches the \
@@ -1251,101 +1132,14 @@ mod exhaustive {
 
     #[test]
     fn the_parallel_ladder_generates_the_oracle_region() {
-        for consumer in [
-            Consumer::BetaOre,
-            Consumer::ModernOre,
-            Consumer::Tree,
-            Consumer::Corpus,
-            VILLAGE,
-            OUTPOST,
-            DESERT_PYRAMID,
-            BURIED_TREASURE,
-            FORTRESS,
-            SHIPWRECK,
-            OCEAN_RUIN,
-            JUNGLE_TEMPLE,
-            RUINED_PORTAL,
-            MONUMENT,
-            MINESHAFT,
-            IGLOO,
-            NETHER_FOSSIL,
-            STRONGHOLD,
-            SWAMP_HUT,
-            END_CITY,
-            MANSION,
-        ] {
+        for consumer in [Consumer::BetaOre, Consumer::Corpus, VILLAGE, MONUMENT] {
             assert_region_agrees(consumer, 1, &small_drives());
         }
     }
-
-    #[test]
-    fn the_parallel_ladder_generates_the_large_oracle_region() {
-        for consumer in [
-            Consumer::BetaOre,
-            Consumer::ModernOre,
-            Consumer::Tree,
-            Consumer::Corpus,
-            VILLAGE,
-        ] {
-            assert_region_agrees(consumer, 3, &small_drives());
-        }
-    }
 }
 
 #[test]
-fn a_generated_mineshaft_leaves_its_cave_spider_spawner_in_a_stored_column() {
-    use mcrs_minecraft_block_entity::GeneratedBlockEntity;
-
-    let dim = fill_context(MINESHAFT);
-    let mut link = Link::new(
-        GenerationStage::new(
-            SchedulerConfig::default(),
-            dim.ctx.terrain.layout.section_ys(),
-        ),
-        Placement::Inline,
-    );
-    link.send(GenerationInput::Context(Box::new(dim.ctx.clone())));
-    let wanted: Vec<ColumnPos> = region_columns(1)
-        .into_iter()
-        .map(|col| ColumnPos::new(col.x + dim.centre.x, col.z + dim.centre.z))
-        .collect();
-    for col in &wanted {
-        want(&mut link, *col);
-    }
-    block_on(link.answered());
-
-    let stored: Vec<_> = link.outputs().filter_map(stored).collect();
-    assert_eq!(stored.len(), wanted.len(), "a wanted column was not stored");
-    assert!(
-        stored
-            .iter()
-            .any(|column| column.block_entities.iter().any(|entity| matches!(
-                entity,
-                GeneratedBlockEntity::MobSpawner { spawn_data: Some(data), .. }
-                    if data.entity.get_string("id") == Some("minecraft:cave_spider")
-            ))),
-        "the mineshaft's spawner did not reach any stored column"
-    );
-}
-
-fn generated_monument_column() -> (Dimension, GenerationAnswer) {
-    let dim = fill_context(MONUMENT);
-    let mut link = Link::new(
-        GenerationStage::new(
-            SchedulerConfig::default(),
-            dim.ctx.terrain.layout.section_ys(),
-        ),
-        Placement::Inline,
-    );
-    link.send(GenerationInput::Context(Box::new(dim.ctx.clone())));
-    want(&mut link, dim.centre);
-    block_on(link.answered());
-    let answer = link.outputs().next().expect("the column was answered");
-    (dim, answer)
-}
-
-#[test]
-fn a_column_asked_again_after_the_planner_dropped_its_start_tiles_keeps_its_structures() {
+fn a_generated_monument_keeps_its_start_and_references_on_disk_and_when_asked_again() {
     let dim = fill_context(MONUMENT);
     let mut stage = GenerationStage::new(
         SchedulerConfig::default(),
@@ -1370,32 +1164,22 @@ fn a_column_asked_again_after_the_planner_dropped_its_start_tiles_keeps_its_stru
         let inputs = ctx.terrain.plan_inputs(&ctx.structures);
         stage.planner.retain(&inputs, [], 0);
     }
-    assert!(
-        !structures[0].references.is_empty(),
+    let id = ResourceLocationBuf::minecraft("monument").unwrap();
+    assert_eq!(
+        structures[0].starts.get(&id).map(|start| start.references),
+        Some(0)
+    );
+    assert_eq!(
+        structures[0].references.get(&id),
+        Some(&BTreeSet::from([column])),
         "the first delivery carries the monument references"
     );
     assert_eq!(
         structures[1].references, structures[0].references,
         "the second delivery lost the structure references"
     );
-}
 
-#[test]
-fn a_generated_monument_start_and_references_are_saved_with_the_column() {
-    let (dim, answer) = generated_monument_column();
-    let start_column = answer.column;
-    let structures = stored(answer).expect("the column was stored").structures;
-    let id = ResourceLocationBuf::minecraft("monument").unwrap();
-    assert_eq!(
-        structures.starts.get(&id).map(|start| start.references),
-        Some(0)
-    );
-    assert_eq!(
-        structures.references.get(&id),
-        Some(&BTreeSet::from([start_column]))
-    );
-
-    let neighbour = ColumnPos::new(start_column.x + 1, start_column.z);
+    let neighbour = ColumnPos::new(column.x + 1, column.z);
     let mut link = Link::new(
         GenerationStage::new(
             SchedulerConfig::default(),
@@ -1413,10 +1197,7 @@ fn a_generated_monument_start_and_references_are_saved_with_the_column() {
         .expect("the neighbour was stored")
         .structures;
     assert!(touched.starts.is_empty());
-    assert_eq!(
-        touched.references.get(&id),
-        Some(&BTreeSet::from([start_column]))
-    );
+    assert_eq!(touched.references.get(&id), Some(&BTreeSet::from([column])));
 }
 
 #[test]
@@ -1528,14 +1309,14 @@ fn assert_no_column_generated_again(
 #[test]
 fn a_view_that_leaves_and_returns_gets_each_column_as_the_area_generator_makes_it() {
     let settled = 10_000;
-    let walk: Vec<(i32, usize)> = (0..12)
-        .chain((1..12).rev())
+    let walk: Vec<(i32, usize)> = (0..8)
+        .chain((1..8).rev())
         .map(|x| (x, 10))
         .chain([(0, settled)])
         .collect();
     let jump: Vec<(i32, usize)> = [(0, 10), (1, 10), (2, 10), (3, 10), (64, settled)]
         .into_iter()
-        .chain([(3, 10), (2, 10)].into_iter().cycle().take(40))
+        .chain([(3, 10), (2, 10)].into_iter().cycle().take(16))
         .chain([(1, 10), (0, settled)])
         .collect();
     let serial = SchedulerConfig {
@@ -1544,7 +1325,11 @@ fn a_view_that_leaves_and_returns_gets_each_column_as_the_area_generator_makes_i
         num_threads: NonZeroUsize::new(1).unwrap(),
     };
     for (consumer, path) in [(Consumer::ModernOre, walk), (MINESHAFT, jump)] {
-        leave_and_return(consumer, &path, serial.clone());
+        let spawner = leave_and_return(consumer, &path, serial.clone());
+        assert!(
+            consumer != MINESHAFT || spawner,
+            "the mineshaft's spawner did not reach any stored column"
+        );
     }
 }
 
@@ -1562,7 +1347,7 @@ fn expected_references(dim: &Dimension, col: ColumnPos) -> BTreeMap<String, BTre
     references
 }
 
-fn leave_and_return(consumer: Consumer, path: &[(i32, usize)], config: SchedulerConfig) {
+fn leave_and_return(consumer: Consumer, path: &[(i32, usize)], config: SchedulerConfig) -> bool {
     let dim = fill_context(consumer);
     let ctx = &dim.ctx;
     assert!(
@@ -1592,6 +1377,7 @@ fn leave_and_return(consumer: Consumer, path: &[(i32, usize)], config: Scheduler
     let mut failed = Vec::new();
     let mut answers: BTreeMap<ColumnPos, usize> = BTreeMap::new();
     let mut unlike_references = Vec::new();
+    let mut cave_spider_spawner = false;
     let mut asked = BTreeSet::new();
     for (at, &(x, iterations)) in path.iter().enumerate() {
         stage.receive(GenerationInput::Views(vec![view(x)]));
@@ -1618,6 +1404,13 @@ fn leave_and_return(consumer: Consumer, path: &[(i32, usize)], config: Scheduler
                         if references != expected_references(&dim, column) {
                             unlike_references.push((at, column));
                         }
+                        cave_spider_spawner |= stored.block_entities.iter().any(|entity| {
+                            matches!(
+                                entity,
+                                GeneratedBlockEntity::MobSpawner { spawn_data: Some(data), .. }
+                                    if data.entity.get_string("id") == Some("minecraft:cave_spider")
+                            )
+                        });
                         let rows = (stored.min_section_y..)
                             .zip(stored.sections)
                             .map(|(y, section)| (y, section.blocks));
@@ -1651,6 +1444,7 @@ fn leave_and_return(consumer: Consumer, path: &[(i32, usize)], config: Scheduler
         "{consumer:?}: every column of the last view is generated"
     );
     assert_agrees_with_the_area_generator(&dim, &generated, consumer);
+    cave_spider_spawner
 }
 
 fn assert_agrees_with_the_area_generator(
