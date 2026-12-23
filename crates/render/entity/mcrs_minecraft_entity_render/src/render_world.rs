@@ -139,7 +139,7 @@ fn merge(pending: &mut SlotUpload, next: SlotUpload) {
         reason = "the GPU objects are built only when the entity library loads or the figure targets change"
     )
 )]
-#[cfg_attr(mcrs_lint, mcrs::alloc_sites(81))]
+#[cfg_attr(mcrs_lint, mcrs::alloc_sites(70))]
 pub(crate) fn prepare_entities(
     mut state: ResMut<EntityRenderState>,
     lightmap: Option<Res<Lightmap>>,
@@ -199,7 +199,7 @@ pub(crate) fn prepare_entities(
     let state = &mut *state;
     for skin in state.pending_skins.drain(..) {
         if let Some(gpu) = &state.gpu {
-            gpu.write_texels(&queue, skin.variant, skin.image.rgba());
+            gpu.write_skin(&queue, skin.variant, skin.image.rgba());
         }
     }
     if let (Some(surface), Some(gpu)) = (figure_surface, state.gpu.as_mut()) {
@@ -261,7 +261,7 @@ pub(crate) fn draw_entities(
         warn!("{error}");
     }
     if let Some(counts) = taken.counts {
-        threshold.update(counts.wanted_full_rigs(), gpu.capacities().full_rigs);
+        threshold.update(counts.largest_demand(gpu.capacities()));
     }
     let encoder = ctx.command_encoder();
     gpu.upload(

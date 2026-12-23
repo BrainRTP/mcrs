@@ -118,15 +118,15 @@ fn pose(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= count) {
         return;
     }
-    let index = DEFINITION * frame.visible_capacity + id.x;
+    let index = atomicLoad(&counters[COUNTER_VISIBLE_BASE + DEFINITION]) + id.x;
     let entry = visible[index];
     let slot = entry.x;
     let state = states[slot];
-    let current = ticks[current_tick(slot)];
-    let interpolates = tick_of_record[slot] == u32(i32(frame.tick) - state.clock_offset);
+    let current = slot_ticks[slot].current;
+    let interpolates = slot_ticks[slot].tick == u32(i32(frame.tick) - state.clock_offset);
     var previous = current;
     if (interpolates) {
-        previous = ticks[previous_tick(slot)];
+        previous = slot_ticks[slot].previous;
     }
     let pt = select(frame.partial_tick, 1.0, (state.flags & STATE_STOPPED) != 0u);
 
@@ -194,5 +194,6 @@ fn pose(@builtin(global_invocation_id) id: vec3<u32>) {
     instance.row2 = vec4<f32>(linear[0].z, linear[1].z, linear[2].z, translation.z);
     instance.overlay = entity_overlay(state, whole_age, death_time > 0.0);
     instance.light = entity_light(state);
+    instance.entry = entry;
     instances[index] = instance;
 }
