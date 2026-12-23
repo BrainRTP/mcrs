@@ -1267,18 +1267,20 @@ impl<T: FrameTransform> RawConnection<T> {
         Ok(())
     }
 
-    pub fn reader_closed(&self) -> bool {
-        self.recv.is_closed()
+    pub fn reader_end(&mut self) -> Option<EndReason> {
+        self.recv.is_closed().then(|| self.end_of_reader())
     }
 
-    pub fn try_recv(&mut self) -> Result<Option<ReceivedPacket>, TryRecvError> {
+    fn end_of_reader(&mut self) -> EndReason {
+        self.observe_reader();
+        self.end().unwrap_or(EndReason::Internal)
+    }
+
+    pub fn try_recv(&mut self) -> Result<Option<ReceivedPacket>, EndReason> {
         match self.recv.try_recv() {
             Ok(packet) => Ok(Some(packet)),
             Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => {
-                self.observe_reader();
-                Err(TryRecvError::Disconnected)
-            }
+            Err(TryRecvError::Disconnected) => Err(self.end_of_reader()),
         }
     }
 

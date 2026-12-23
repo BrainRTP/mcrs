@@ -13,8 +13,6 @@ use mcrs_minecraft_engine_cells::{TickDimensions, TickDimensionsSet};
 use mcrs_minecraft_engine_channel::{DimClosed, DimOpened, RoutedInput, ToDim};
 use mcrs_minecraft_engine_shared::InboundPlayerPacket;
 
-pub const TO_DIM_CAPACITY: usize = 4096;
-
 #[derive(Resource, Default)]
 pub struct DimInputs(FxHashMap<Entity, RoutedInput>);
 
@@ -28,10 +26,6 @@ impl DimInputs {
     }
 
     #[must_use]
-    pub fn contains(&self, dim: Entity) -> bool {
-        self.0.contains_key(&dim)
-    }
-
     pub fn send_control(&mut self, dim: Entity, message: ToDim) -> bool {
         let Some(pending) = self.0.get_mut(&dim) else {
             return false;
@@ -40,17 +34,9 @@ impl DimInputs {
         true
     }
 
-    pub fn try_send_serverbound(
-        &mut self,
-        dim: Entity,
-        packet: InboundPlayerPacket,
-    ) -> Result<(), InboundPlayerPacket> {
-        match self.0.get_mut(&dim) {
-            Some(pending) if pending.serverbound.len() < TO_DIM_CAPACITY => {
-                pending.serverbound.push(packet);
-                Ok(())
-            }
-            _ => Err(packet),
+    pub fn send_serverbound(&mut self, dim: Entity, packet: InboundPlayerPacket) {
+        if let Some(pending) = self.0.get_mut(&dim) {
+            pending.serverbound.push(packet);
         }
     }
 
@@ -58,12 +44,10 @@ impl DimInputs {
         &mut self,
         dim: Entity,
         requests: impl IntoIterator<Item = ColumnRequest>,
-    ) -> bool {
-        let Some(pending) = self.0.get_mut(&dim) else {
-            return false;
-        };
-        pending.column_requests.extend(requests);
-        true
+    ) {
+        if let Some(pending) = self.0.get_mut(&dim) {
+            pending.column_requests.extend(requests);
+        }
     }
 
     pub fn control(&self, dim: Entity) -> &[ToDim] {

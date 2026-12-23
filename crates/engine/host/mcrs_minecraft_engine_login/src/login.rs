@@ -8,6 +8,7 @@ use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::schedule::common_conditions::any_with_component;
 use bevy_ecs::schedule::common_conditions::resource_exists;
 use bevy_ecs::system::{Commands, Res, ResMut};
+use bevy_ecs::world::EntityWorldMut;
 use mcrs_minecraft_engine_connection::{ConnectionBuffers, ServerSideConnection};
 use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_network_server::{ForwardingRefusal, ForwardingSecret, forwarding_query};
@@ -20,7 +21,7 @@ use mcrs_minecraft_session::SessionCall;
 use mcrs_minecraft_text::Text;
 use std::net::SocketAddr;
 
-use crate::admission::{ChatSessionId, JoinBuckets, LoginReplies, refuse_login};
+use crate::admission::{ChatSessionId, JoinBuckets, LoginReplies};
 pub use crate::admission::{JoinLimits, JoinRate, NetworkCompressionThreshold};
 use crate::admission_request::request_auth;
 use crate::login_clock::{LoginStarted, start_login_clock};
@@ -141,19 +142,14 @@ pub(crate) fn handle_hello_packet(
     };
     if !is_valid_player_name(&pkt.username) {
         tracing::info!(name = ?pkt.username.0, "login refused: invalid characters in username");
-        refuse_login(
-            commands,
-            event.entity,
-            &mut con,
-            invalid_player_name_reason(),
-        );
+        con.kick(commands.entity(event.entity), invalid_player_name_reason());
         return;
     }
     if forwarding.is_some() {
         con.raw
             .writer(&mut ConnectionBuffers::default())
             .write_packet(&forwarding_query());
-        commands.entity(event.entity).insert(AwaitingForwarding);
+        commands.entity(event.entity).try_insert(AwaitingForwarding);
         return;
     }
     let host = host.as_deref();
@@ -161,15 +157,15 @@ pub(crate) fn handle_hello_packet(
     if online.required(host, &pkt.username, peer) {
         match online.begin(&mut con, &pkt.username) {
             Ok(started) => {
-                commands.entity(event.entity).insert(started);
+                commands.entity(event.entity).try_insert(started);
             }
-            Err(reason) => refuse_login(commands, event.entity, &mut con, reason),
+            Err(reason) => con.kick(commands.entity(event.entity), reason),
         }
         return;
     }
     match hello_profile(&pkt.username, host, peer) {
         Ok(profile) => request_auth(commands, event.entity, profile),
-        Err(reason) => refuse_login(commands, event.entity, &mut con, reason),
+        Err(reason) => con.kick(commands.entity(event.entity), reason),
     }
 }
 
@@ -191,7 +187,7 @@ pub(crate) fn handle_custom_query_answer(
         Ok(player) => player,
         Err(refusal) => {
             tracing::info!(?refusal, "login refused: forwarding answer");
-            refuse_login(commands, connection, &mut con, refusal.reason());
+            con.kick(commands.entity(connection), refusal.reason());
             return;
         }
     };
@@ -200,7 +196,9 @@ pub(crate) fn handle_custom_query_answer(
     if con.raw.remote_addr != forwarded {
         con.raw.remote_addr = forwarded;
     }
-    commands.entity(connection).remove::<AwaitingForwarding>();
+    commands
+        .entity(connection)
+        .try_remove::<AwaitingForwarding>();
     let profile = GameProfile {
         id: player.id,
         username: player.name,
@@ -239,8 +237,7 @@ fn end_slow_logins(
             continue;
         }
         tracing::info!(name = ?profile.map(|profile| &profile.username), "login timed out");
-        con.kick(slow_login_reason());
-        commands.entity(connection).remove::<ServerSideConnection>();
+        con.kick(commands.entity(connection), slow_login_reason());
         let (Some(LoginState::AwaitingDeparture), Some(profile)) = (login, profile) else {
             continue;
         };
@@ -272,7 +269,7 @@ fn finish_awaiting_logins(
         if *state == LoginState::AwaitingDeparture && !sessions.in_world(profile.id, None, in_play)
         {
             replies.finish(&mut con, profile);
-            commands.entity(connection).insert(LoginState::Accepted);
+            commands.entity(connection).try_insert(LoginState::Accepted);
         }
     }
 }
@@ -293,17 +290,17 @@ pub(crate) fn handle_login_acknowledged(
         return;
     }
     if login != Some(&LoginState::Accepted) {
-        con.kick(premature_acknowledgement_reason());
-        commands
-            .entity(event.entity)
-            .remove::<ServerSideConnection>();
+        con.kick(
+            commands.entity(event.entity),
+            premature_acknowledgement_reason(),
+        );
         return;
     }
     con.raw.login_acknowledged();
     commands
         .entity(event.entity)
-        .remove::<LoginStarted>()
-        .insert(ConnectionState::Configuration);
+        .try_remove::<LoginStarted>()
+        .try_insert(ConnectionState::Configuration);
 }
 
 fn premature_acknowledgement_reason() -> Text {
@@ -329,12 +326,18 @@ pub(crate) fn on_login_accepted(
         return;
     }
 
-    let host_anchor = commands
-        .spawn((profile.clone(), SessionBundle::new(session_counter.next())))
-        .id();
+    let session = (profile.clone(), SessionBundle::new(session_counter.next()));
     commands
         .entity(connection_entity)
-        .insert(HostAnchorRef(host_anchor));
+        .queue_silenced(move |mut connection: EntityWorldMut| {
+            let host_anchor = connection.world_scope(|world| world.spawn_empty().id());
+            connection.insert(HostAnchorRef(host_anchor));
+            connection.world_scope(|world| {
+                if let Ok(mut anchor) = world.get_entity_mut(host_anchor) {
+                    anchor.insert(session);
+                }
+            });
+        });
 }
 
 #[cfg(test)]

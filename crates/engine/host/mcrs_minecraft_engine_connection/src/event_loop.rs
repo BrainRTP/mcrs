@@ -4,9 +4,7 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::Commands;
 use bevy_ecs::system::{Populated, Res};
 use mcrs_minecraft_engine_packet_events::PacketDispatcher;
-use mcrs_minecraft_network::EndReason;
 use mcrs_minecraft_protocol::ConnectionState;
-use tracing::warn;
 
 pub const PRE_GAME_FRAMES_PER_PASS: usize = 16;
 
@@ -40,36 +38,26 @@ pub fn run_event_loop(
             continue;
         }
         for _ in 0..PRE_GAME_FRAMES_PER_PASS {
-            match conn.raw.try_recv() {
-                Ok(Some(pkt)) => {
-                    if !rate.count(pkt.timestamp, rate_limit) {
-                        conn.kick(InboundRateLimit::reason());
-                        commands.entity(entity).remove::<ServerSideConnection>();
-                        telemetry.kick_flood_total += 1;
-                        break;
-                    }
-                    match dispatcher.dispatch_for(conn.raw.profile(), state, pkt.id, &pkt.payload) {
-                        Ok(Some(trigger)) => {
-                            trigger.raise(commands.reborrow(), entity, pkt.payload);
-                        }
-                        Ok(None) => {}
-                        Err(malformed) => {
-                            conn.reject(&malformed);
-                            commands.entity(entity).remove::<ServerSideConnection>();
-                            break;
-                        }
-                    }
-                    if dispatcher.ends_state(state, pkt.id) {
-                        break;
-                    }
+            let Some(pkt) = conn.receive(
+                commands.entity(entity),
+                &mut rate,
+                rate_limit,
+                &mut telemetry,
+            ) else {
+                break;
+            };
+            match dispatcher.dispatch_for(conn.raw.profile(), state, pkt.id, &pkt.payload) {
+                Ok(Some(trigger)) => {
+                    trigger.raise(commands.reborrow(), entity, pkt.payload);
                 }
-                Ok(None) => break,
-                Err(_) => {
-                    let end = conn.raw.end().unwrap_or(EndReason::Internal);
-                    warn!(conn = ?entity, peer = %conn.remote_addr(), "disconnecting client: {end}");
-                    commands.entity(entity).despawn();
+                Ok(None) => {}
+                Err(malformed) => {
+                    conn.reject(commands.entity(entity), &malformed);
                     break;
                 }
+            }
+            if dispatcher.ends_state(state, pkt.id) {
+                break;
             }
         }
     }

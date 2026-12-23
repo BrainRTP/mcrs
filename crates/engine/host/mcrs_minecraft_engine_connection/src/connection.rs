@@ -1,7 +1,8 @@
-use crate::InboundPacketRate;
+use crate::{BridgeTelemetry, InboundPacketRate, InboundRateLimit};
 use bevy_ecs::prelude::Component;
+use bevy_ecs::system::EntityCommands;
 use mcrs_minecraft_engine_packet_events::Malformed;
-use mcrs_minecraft_network::{FrameBuffers, RawConnection};
+use mcrs_minecraft_network::{EndReason, FrameBuffers, RawConnection, ReceivedPacket};
 use mcrs_minecraft_protocol::Bounded;
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::login::ClientboundLoginDisconnect;
@@ -24,7 +25,50 @@ impl ServerSideConnection {
         self.raw.remote_addr
     }
 
-    pub fn kick(&mut self, reason: Text) {
+    pub fn kick(&mut self, mut connection: EntityCommands, reason: Text) {
+        self.write_disconnect(reason);
+        connection.try_despawn();
+    }
+
+    pub fn receive(
+        &mut self,
+        connection: EntityCommands,
+        rate: &mut InboundPacketRate,
+        limit: InboundRateLimit,
+        telemetry: &mut BridgeTelemetry,
+    ) -> Option<ReceivedPacket> {
+        match self.raw.try_recv() {
+            Ok(Some(packet)) if rate.count(packet.timestamp, limit) => Some(packet),
+            Ok(Some(_)) => {
+                self.kick(connection, InboundRateLimit::reason());
+                telemetry.kick_flood_total += 1;
+                None
+            }
+            Ok(None) => None,
+            Err(end) => {
+                self.close(connection, end, telemetry);
+                None
+            }
+        }
+    }
+
+    pub fn close(
+        &self,
+        mut connection: EntityCommands,
+        end: EndReason,
+        telemetry: &mut BridgeTelemetry,
+    ) {
+        warn!(conn = ?connection.id(), peer = %self.remote_addr(), "disconnecting client: {end}");
+        let ended = if end.socket_lost() {
+            &mut telemetry.socket_lost_total
+        } else {
+            &mut telemetry.session_ended_total
+        };
+        *ended = ended.saturating_add(1);
+        connection.try_despawn();
+    }
+
+    fn write_disconnect(&mut self, reason: Text) {
         let Some(state) = self.raw.client_state() else {
             return;
         };
@@ -61,10 +105,10 @@ impl ServerSideConnection {
         }
     }
 
-    pub fn reject(&mut self, malformed: &Malformed) {
+    pub fn reject(&mut self, connection: EntityCommands, malformed: &Malformed) {
         if let Some(line) = &malformed.log {
             warn!("{line}");
         }
-        self.kick(malformed.reason());
+        self.kick(connection, malformed.reason());
     }
 }

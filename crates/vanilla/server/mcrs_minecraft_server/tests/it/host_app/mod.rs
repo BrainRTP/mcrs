@@ -100,7 +100,6 @@ pub fn make_host_app() -> App {
     app.init_state::<AppState>();
 
     app.add_message::<OutboundPlayerPacket>();
-    app.add_message::<InboundPlayerPacket>();
     app.add_message::<InboundPlayerDespawn>();
     app.init_resource::<SessionAnchors>();
     app.add_schedule(Schedule::new(OutboundFlush));
@@ -347,14 +346,13 @@ impl PlayServer {
         let trigger = PacketDispatcher::serverbound()
             .with_play(mcrs_minecraft_engine_edge::GAME_SERVERBOUND)
             .dispatch(ConnectionState::Game, P::ID, &data)
-            .unwrap();
+            .unwrap()
+            .expect("the packet has a structure");
         let world = self.app.world_mut();
-        if let (Some(trigger), Some(connection)) = (
-            trigger,
-            world
-                .get::<SessionConnection>(anchor)
-                .map(SessionConnection::entity),
-        ) {
+        if let Some(connection) = world
+            .get::<SessionConnection>(anchor)
+            .map(SessionConnection::entity)
+        {
             trigger.raise(world.commands(), connection, data.clone());
             world.flush();
         }
@@ -363,11 +361,10 @@ impl PlayServer {
             .and_then(|placement| placement.place().dim())
             .unwrap_or(self.dim);
         let session = self.session_of(anchor).expect("the anchor has a session");
-        let sent = self
-            .app
+        self.app
             .world_mut()
             .resource_mut::<DimInputs>()
-            .try_send_serverbound(
+            .send_serverbound(
                 dim,
                 InboundPlayerPacket {
                     session,
@@ -378,7 +375,6 @@ impl PlayServer {
                     arrival,
                 },
             );
-        assert!(sent.is_ok(), "the dimension takes the packet");
     }
 
     pub fn send<P: Packet + Encode>(&mut self, anchor: Entity, packet: &P) -> Vec<PacketPayload> {

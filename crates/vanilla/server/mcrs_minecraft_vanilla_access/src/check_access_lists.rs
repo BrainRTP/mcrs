@@ -31,8 +31,7 @@ pub(crate) fn kick_where(
             continue;
         }
         tracing::info!(name = %profile.username, "disconnected: {cause}");
-        con.kick(reason.clone());
-        commands.entity(connection).remove::<ServerSideConnection>();
+        con.kick(commands.entity(connection), reason.clone());
     }
 }
 

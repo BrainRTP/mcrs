@@ -54,7 +54,7 @@ use mcrs_minecraft_engine_connection::{ConnectionBuffers, NetworkRuntime, Server
 use mcrs_minecraft_engine_connection::{InboundPacketRate, InboundRateLimit};
 use mcrs_minecraft_engine_packet_events::{Malformed, PacketDispatcher};
 use mcrs_minecraft_network::{
-    EndReason, Instant, RawConnection, SendError, SharedAppend, SharedFrames, WriterWakes,
+    Instant, RawConnection, SendError, SharedAppend, SharedFrames, WriterWakes,
 };
 use mcrs_minecraft_network_server::{PingLimits, PlayPings};
 use mcrs_minecraft_protocol::ConnectionState;
@@ -79,13 +79,13 @@ use crate::bridge_queue::{
 use crate::dim_inputs::DimInputs;
 use crate::player_chat_index::{IndexedPlayerChat, encode_body};
 use crate::probes::Probes;
-use crate::session::{HostAnchorRef, PendingInbound, SessionConnection};
+use crate::session::{HostAnchorRef, SessionConnection};
 use mcrs_minecraft_engine_bus::{OutboundPlayerPacket, PacketPayload, PacketTarget};
 use mcrs_minecraft_engine_session::{Place, Session, SessionAnchors, SessionPlacement};
 use mcrs_minecraft_engine_shared::InboundPlayerPacket;
 use mcrs_minecraft_move_validate::{Action, Report, Verdict};
 
-pub const MAX_HELD_SERVERBOUND: usize = 256;
+const PACKETS_PER_PASS: usize = 256;
 
 pub fn attach_outbound_queue(
     add: On<Add<ServerSideConnection>>,
@@ -97,17 +97,13 @@ pub fn attach_outbound_queue(
     ));
     commands
         .entity(add.entity)
-        .insert((OutboundQueue::default(), probes));
+        .try_insert((OutboundQueue::default(), probes));
 }
 
 #[derive(Default)]
 pub struct OutboundScratch {
     recipients: Vec<Entity>,
     buffer: PacketBuffer,
-}
-
-pub(crate) fn inbound_held(sessions: Query<&PendingInbound>) -> bool {
-    sessions.iter().any(|pending| !pending.0.is_empty())
 }
 
 fn in_play(placement: &SessionPlacement, state: Option<&ConnectionState>) -> bool {
@@ -449,8 +445,7 @@ fn dispatch_listed(
             && layer_one.probes.overdue()
         {
             let reason = Text::translate("disconnect.timeout", []);
-            conn.kick(reason);
-            commands.entity(entity).remove::<ServerSideConnection>();
+            conn.kick(commands.entity(entity), reason);
             continue;
         }
         write_queue(
@@ -487,15 +482,7 @@ fn ready_to_write(
     wakes: &mut WriterWakes,
 ) -> bool {
     if let Some(end) = conn.raw.end() {
-        let peer = conn.remote_addr();
-        if end.socket_lost() {
-            warn!(conn = ?entity, %peer, "the connection lost the socket: {end}");
-            telemetry.socket_lost_total = telemetry.socket_lost_total.saturating_add(1);
-        } else {
-            warn!(conn = ?entity, %peer, "the connection ended the session: {end}");
-            telemetry.session_ended_total = telemetry.session_ended_total.saturating_add(1);
-        }
-        commands.entity(entity).remove::<ServerSideConnection>();
+        conn.close(commands.entity(entity), end, telemetry);
         return false;
     }
 
@@ -508,7 +495,7 @@ fn ready_to_write(
             "kick: the unsent bytes are over the limit"
         );
         conn.raw.discard_unsent();
-        commands.entity(entity).remove::<ServerSideConnection>();
+        commands.entity(entity).try_despawn();
         telemetry.kick_overflow_total += 1;
         return false;
     }
@@ -781,86 +768,6 @@ where
     }
 }
 
-pub fn bridge_inbound_to_channel(
-    mut msgs: ResMut<Messages<InboundPlayerPacket>>,
-    anchors: Res<SessionAnchors>,
-    mut sessions: Query<(
-        &SessionPlacement,
-        &mut PendingInbound,
-        Option<&SessionConnection>,
-    )>,
-    mut dim_inputs: ResMut<DimInputs>,
-    mut commands: Commands,
-) {
-    for msg in msgs.drain() {
-        let Some(anchor) = anchors.get(msg.session) else {
-            continue;
-        };
-        let Ok((placement, mut pending, connection)) = sessions.get_mut(anchor) else {
-            continue;
-        };
-        if let (Some(trigger), Some(connection)) = (msg.trigger, connection) {
-            trigger.raise(commands.reborrow(), connection.entity(), msg.data.clone());
-        }
-        if !route_serverbound(placement, &mut pending, &mut dim_inputs, msg)
-            && let Some(connection) = connection
-        {
-            commands
-                .entity(connection.entity())
-                .remove::<mcrs_minecraft_engine_connection::ServerSideConnection>();
-        }
-    }
-}
-
-fn route_serverbound(
-    placement: &SessionPlacement,
-    pending: &mut PendingInbound,
-    dim_inputs: &mut DimInputs,
-    packet: InboundPlayerPacket,
-) -> bool {
-    let Some(dim) = placement.place().attached() else {
-        pending.0.push(packet);
-        return true;
-    };
-    if !pending.0.is_empty() {
-        pending.0.push(packet);
-        return pending.0.len() <= MAX_HELD_SERVERBOUND;
-    }
-    if !dim_inputs.contains(dim) {
-        return true;
-    }
-    if let Err(packet) = dim_inputs.try_send_serverbound(dim, packet) {
-        pending.0.push(packet);
-    }
-    true
-}
-
-pub fn forward_pending_inbound(
-    mut sessions: Query<(&SessionPlacement, &mut PendingInbound)>,
-    mut dim_inputs: ResMut<DimInputs>,
-) {
-    for (placement, mut pending) in &mut sessions {
-        if pending.0.is_empty() {
-            continue;
-        }
-        let Some(dim) = placement
-            .place()
-            .attached()
-            .filter(|&dim| dim_inputs.contains(dim))
-        else {
-            continue;
-        };
-        let mut held = mem::take(&mut pending.0).into_iter();
-        while let Some(packet) = held.next() {
-            if let Err(packet) = dim_inputs.try_send_serverbound(dim, packet) {
-                pending.0.push(packet);
-                pending.0.extend(held);
-                break;
-            }
-        }
-    }
-}
-
 #[cfg_attr(
     mcrs_lint,
     expect(
@@ -880,7 +787,7 @@ pub fn bridge_inbound(
     )>,
     rate_limit: Option<Res<InboundRateLimit>>,
     mut commands: Commands,
-    mut sessions: Query<(&Session, &SessionPlacement, &mut PendingInbound)>,
+    sessions: Query<(&Session, &SessionPlacement)>,
     mut dim_inputs: ResMut<DimInputs>,
     mut telemetry: ResMut<BridgeTelemetry>,
     mut dispatcher: ResMut<PacketDispatcher>,
@@ -891,89 +798,80 @@ pub fn bridge_inbound(
         if *state != ConnectionState::Game {
             continue;
         }
+        let placed = anchor_ref
+            .and_then(|&HostAnchorRef(anchor)| sessions.get(anchor).ok())
+            .map(|(&Session(session), placement)| (session, placement.place()));
+        if let Some((_, Place::Joining(_))) = placed {
+            if let Some(end) = conn.raw.reader_end() {
+                conn.close(commands.entity(entity), end, &mut telemetry);
+            }
+            continue;
+        }
 
-        loop {
-            match conn.raw.try_recv() {
-                Ok(Some(pkt)) => {
-                    if !rate.count(pkt.timestamp, rate_limit) {
-                        conn.kick(InboundRateLimit::reason());
-                        commands.entity(entity).remove::<ServerSideConnection>();
-                        telemetry.kick_flood_total += 1;
-                        break;
-                    }
+        for _ in 0..PACKETS_PER_PASS {
+            let Some(pkt) = conn.receive(
+                commands.entity(entity),
+                &mut rate,
+                rate_limit,
+                &mut telemetry,
+            ) else {
+                break;
+            };
 
-                    let trigger =
-                        match dispatcher.dispatch(ConnectionState::Game, pkt.id, &pkt.payload) {
-                            Ok(trigger) => trigger,
-                            Err(malformed) => {
-                                conn.reject(&malformed);
-                                commands.entity(entity).remove::<ServerSideConnection>();
-                                break;
-                            }
-                        };
-                    let action = check_play(
-                        pkt.verdict,
-                        probes.as_deref_mut(),
-                        pkt.timestamp,
-                        &mut reports,
-                    );
-                    for report in reports.drain(..) {
-                        trace!(conn = ?entity, ?report, "a movement check reports");
-                    }
-                    if action == Action::Drop {
-                        continue;
-                    }
-                    if let Action::Disconnect(refused) = action {
-                        match refused.translation_key() {
-                            Some(key) => {
-                                conn.kick(Text::translate(key, []));
-                            }
-                            None => conn.reject(&Malformed {
-                                cause: refused.to_string(),
-                                log: None,
-                            }),
-                        }
-                        commands.entity(entity).remove::<ServerSideConnection>();
-                        break;
-                    }
-                    if let Some(trigger) = trigger {
-                        trigger.raise(commands.reborrow(), entity, pkt.payload.clone());
-                    }
-                    let ends_state = dispatcher.ends_state(ConnectionState::Game, pkt.id);
-
-                    if trigger.is_some()
-                        && let Some(&HostAnchorRef(anchor)) = anchor_ref
-                        && let Ok((&Session(session), placement, mut pending)) =
-                            sessions.get_mut(anchor)
-                        && !route_serverbound(
-                            placement,
-                            &mut pending,
-                            &mut dim_inputs,
-                            InboundPlayerPacket {
-                                session,
-                                id: pkt.id,
-                                data: pkt.payload,
-                                trigger,
-                                acknowledged_tick: probes
-                                    .as_deref()
-                                    .map_or(0, Probes::acknowledged_tick),
-                                arrival: pkt.timestamp,
-                            },
-                        )
-                    {
-                        commands.entity(entity).remove::<ServerSideConnection>();
-                    }
-                    if ends_state {
-                        break;
-                    }
-                }
-                Ok(None) => break,
-                Err(_) => {
-                    let end = conn.raw.end().unwrap_or(EndReason::Internal);
-                    warn!(conn = ?entity, peer = %conn.remote_addr(), "disconnecting client: {end}");
-                    commands.entity(entity).remove::<ServerSideConnection>();
+            let trigger = match dispatcher.dispatch(ConnectionState::Game, pkt.id, &pkt.payload) {
+                Ok(trigger) => trigger,
+                Err(malformed) => {
+                    conn.reject(commands.entity(entity), &malformed);
                     break;
                 }
+            };
+            let action = check_play(
+                pkt.verdict,
+                probes.as_deref_mut(),
+                pkt.timestamp,
+                &mut reports,
+            );
+            for report in reports.drain(..) {
+                trace!(conn = ?entity, ?report, "a movement check reports");
+            }
+            if action == Action::Drop {
+                continue;
+            }
+            if let Action::Disconnect(refused) = action {
+                match refused.translation_key() {
+                    Some(key) => {
+                        conn.kick(commands.entity(entity), Text::translate(key, []));
+                    }
+                    None => conn.reject(
+                        commands.entity(entity),
+                        &Malformed {
+                            cause: refused.to_string(),
+                            log: None,
+                        },
+                    ),
+                }
+                break;
+            }
+            if let Some(trigger) = trigger {
+                trigger.raise(commands.reborrow(), entity, pkt.payload.clone());
+                if let Some((session, Place::InDim(dim))) = placed {
+                    dim_inputs.send_serverbound(
+                        dim,
+                        InboundPlayerPacket {
+                            session,
+                            id: pkt.id,
+                            data: pkt.payload,
+                            trigger,
+                            acknowledged_tick: probes
+                                .as_deref()
+                                .map_or(0, Probes::acknowledged_tick),
+                            arrival: pkt.timestamp,
+                        },
+                    );
+                }
+            }
+            if dispatcher.ends_state(ConnectionState::Game, pkt.id) {
+                break;
             }
         }
     }
@@ -1002,88 +900,17 @@ mod tests {
 
     use crate::session::SessionBundle;
     use mcrs_minecraft_engine_bus::to_target;
-    use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundSetTime;
-
-    use bytes::Bytes;
     use mcrs_minecraft_engine_session::PlayerSession;
-
-    fn spawn_dim(world: &mut World) -> Entity {
-        let dim = world.spawn_empty().id();
-        world.resource_mut::<DimInputs>().insert(dim);
-        dim
-    }
-
-    fn run<M>(world: &mut World, system: impl IntoSystem<(), (), M>) {
-        let mut sys = IntoSystem::into_system(system);
-        sys.initialize(world);
-        let _ = sys.run((), world);
-        sys.apply_deferred(world);
-    }
-
-    fn world() -> World {
-        let mut world = World::new();
-        MessageRegistry::register_message::<InboundPlayerPacket>(&mut world);
-        world.init_resource::<DimInputs>();
-        world.init_resource::<SessionAnchors>();
-        world
-    }
-
-    fn packet(session: PlayerSession, id: i32) -> InboundPlayerPacket {
-        InboundPlayerPacket {
-            session,
-            id,
-            data: Bytes::new(),
-            trigger: None,
-            acknowledged_tick: 0,
-            arrival: Instant::now(),
-        }
-    }
-
-    fn ids(world: &World, dim: Entity) -> Vec<i32> {
-        world
-            .resource::<DimInputs>()
-            .serverbound(dim)
-            .iter()
-            .map(|packet| packet.id)
-            .collect()
-    }
-
-    #[test]
-    fn a_packet_arriving_behind_held_ones_waits_for_them() {
-        let mut world = world();
-        let dim = spawn_dim(&mut world);
-        let host_anchor = world
-            .spawn(SessionBundle::placed(
-                PlayerSession(4),
-                SessionPlacement::new(Place::InDim(dim), 0),
-            ))
-            .id();
-        world
-            .get_mut::<PendingInbound>(host_anchor)
-            .unwrap()
-            .0
-            .push(packet(PlayerSession(4), 0));
-
-        world
-            .resource_mut::<Messages<InboundPlayerPacket>>()
-            .write(packet(PlayerSession(4), 1));
-        run(&mut world, bridge_inbound_to_channel);
-        assert!(
-            ids(&world, dim).is_empty(),
-            "nothing overtakes a held packet"
-        );
-
-        run(&mut world, forward_pending_inbound);
-        assert_eq!(ids(&world, dim), vec![0, 1]);
-    }
+    use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundSetTime;
 
     #[test]
     fn a_broadcast_reaches_only_connections_in_play() {
-        let mut world = world();
+        let mut world = World::new();
+        world.init_resource::<SessionAnchors>();
         MessageRegistry::register_message::<OutboundPlayerPacket>(&mut world);
         world.init_resource::<BridgeTelemetry>();
         world.init_resource::<PendingConnections>();
-        let dim = spawn_dim(&mut world);
+        let dim = world.spawn_empty().id();
         let states = [
             ConnectionState::Login,
             ConnectionState::Configuration,
@@ -1121,7 +948,10 @@ mod tests {
                     }),
                 ));
         }
-        run(&mut world, bridge_outbound);
+        let mut system = IntoSystem::into_system(bridge_outbound);
+        system.initialize(&mut world);
+        let _ = system.run((), &mut world);
+        system.apply_deferred(&mut world);
 
         let delivered: Vec<(ConnectionState, usize)> = states
             .iter()
