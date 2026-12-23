@@ -4,7 +4,7 @@ use crate::listen_error::ListenError;
 use crate::status::{StatusFrames, StatusPlayers, StatusSettings};
 use crate::{lan, webtransport};
 use bytes::Bytes;
-use mcrs_minecraft_network::RawConnection;
+use mcrs_minecraft_network::{ConnectionPackets, KeepAliveSource, RawConnection};
 use mcrs_minecraft_protocol::frame::TransformSelector;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::{IpAddr, SocketAddr};
@@ -28,6 +28,7 @@ pub struct ListenSettings<S: TransformSelector> {
     pub per_ip_accept_limit: bool,
     pub proxy_upstreams: Vec<IpAddr>,
     pub disconnect: DisconnectTexts,
+    pub keep_alive: KeepAliveSource,
     pub selector: S,
 }
 
@@ -130,7 +131,10 @@ pub fn listen<S: TransformSelector>(
         accepts_transfers: settings.accepts_transfers,
         status: status_recv,
         connections: connections_send.clone(),
-        disconnect: settings.disconnect.bodies()?,
+        own: ConnectionPackets {
+            disconnect: settings.disconnect.bodies()?,
+            keep_alive: settings.keep_alive,
+        },
         selector: settings.selector,
     };
     let accept = AcceptSettings {

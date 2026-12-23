@@ -3,16 +3,17 @@ use std::{iter, mem};
 
 use bytes::{Bytes, BytesMut};
 use mcrs_minecraft_cipher::{StreamEncryptor, StreamKey};
+use mcrs_minecraft_protocol::common::KeepAlive;
 use mcrs_minecraft_protocol::frame::{
     Budget, CloseClass, FrameTransform, Identity, TransformFault, Translated,
 };
 use mcrs_minecraft_protocol::{
     CompressionThreshold, ConnectionState, Decode, Encode, EndpointProfile, Packet, PacketEncoder,
-    RECORD_LENGTH_BYTES, SwitchMode, VarInt, login, login_26_3, write_record,
+    RECORD_LENGTH_BYTES, SwitchMode, VarInt, configuration, game, login, login_26_3, write_record,
 };
 use tracing::warn;
 
-use crate::session_end::{DisconnectBodies, EndReason, WriterReport};
+use crate::session_end::{DisconnectBodies, EndReason};
 
 pub const MAX_QUEUED_BYTES_PER_SOCKET: usize = 4 * 1024 * 1024;
 
@@ -253,6 +254,16 @@ impl<T> WriterQueue<T> {
         (!batch.parts.is_empty()).then_some(batch)
     }
 
+    pub(crate) fn discard(&mut self) {
+        self.closed.clear();
+        self.deferred.clear();
+        self.deferred_bytes = 0;
+    }
+
+    pub(crate) fn take_rest(&mut self) -> VecDeque<OutboundBatch> {
+        iter::from_fn(|| self.pop()).collect()
+    }
+
     pub(crate) fn push_front(&mut self, batch: OutboundBatch) {
         self.closed.push_front(batch);
     }
@@ -307,6 +318,7 @@ pub(crate) enum WirePhase {
     Login,
     Acknowledgement,
     Configuration,
+    Entry,
     Game,
 }
 
@@ -324,8 +336,9 @@ impl WirePhase {
                 Self::Acknowledgement
             }
             (Self::Acknowledgement, _) => Self::Configuration,
-            (Self::Configuration, _) if id == ids.finish_configuration => Self::Game,
-            (Self::Game, _) if id == ids.start_configuration => Self::Configuration,
+            (Self::Configuration, _) if id == ids.finish_configuration => Self::Entry,
+            (Self::Entry | Self::Game, _) if id == ids.start_configuration => Self::Configuration,
+            (Self::Entry, _) => Self::Game,
             (phase, _) => phase,
         }
     }
@@ -335,7 +348,7 @@ impl WirePhase {
             Self::Login => Some(ConnectionState::Login),
             Self::Acknowledgement => None,
             Self::Configuration => Some(ConnectionState::Configuration),
-            Self::Game => Some(ConnectionState::Game),
+            Self::Entry | Self::Game => Some(ConnectionState::Game),
         }
     }
 }
@@ -383,7 +396,6 @@ pub(crate) struct FrameWriter<T = Identity> {
     transform: T,
     scratch: BytesMut,
     closer: Option<Closer>,
-    report: WriterReport,
 }
 
 impl<T: FrameTransform> FrameWriter<T> {
@@ -399,7 +411,6 @@ impl<T: FrameTransform> FrameWriter<T> {
             transform,
             scratch: BytesMut::new(),
             closer: None,
-            report: WriterReport::default(),
         }
     }
 
@@ -421,11 +432,8 @@ impl<T: FrameTransform> FrameWriter<T> {
         self
     }
 
-    pub(crate) fn report(&self, held: usize) -> WriterReport {
-        WriterReport {
-            held,
-            ..self.report
-        }
+    pub(crate) fn phase(&self) -> Option<WirePhase> {
+        self.closer.as_ref().map(|closer| closer.phase)
     }
 
     pub(crate) fn frame_into(
@@ -442,7 +450,6 @@ impl<T: FrameTransform> FrameWriter<T> {
                 OutboundPart::Framed { frame, packet } => {
                     self.take_into(chunks);
                     self.push_chunk(frame, chunks);
-                    self.report.unchanged = self.report.unchanged.saturating_add(1);
                     self.observe(&packet);
                     None
                 }
@@ -479,15 +486,42 @@ impl<T: FrameTransform> FrameWriter<T> {
         None
     }
 
+    pub(crate) fn challenge(&mut self, payload: i64, chunks: &mut Vec<Bytes>) -> Option<Stop> {
+        let state = self.phase()?.state()?;
+        let keep_alive = KeepAlive { payload };
+        self.scratch.clear();
+        let encoded = match state {
+            ConnectionState::Configuration => write_record(
+                &mut self.scratch,
+                &configuration::ClientboundKeepAlive(keep_alive),
+            ),
+            ConnectionState::Game => {
+                write_record(&mut self.scratch, &game::ClientboundKeepAlive(keep_alive))
+            }
+            _ => return None,
+        };
+        if let Err(error) = encoded {
+            warn!("the keep-alive could not be encoded: {error:#}");
+            return None;
+        }
+        let native = self.scratch.get(RECORD_LENGTH_BYTES..).unwrap_or_default();
+        let packet = self.transform.connection_packet(state, native);
+        let stop = match self.encoder.append_encoded(packet, self.compression) {
+            Ok(()) => None,
+            Err(error) => Some(self.end(
+                EndReason::Budget(Budget::Output(error)),
+                CloseClass::Internal,
+            )),
+        };
+        self.take_into(chunks);
+        stop
+    }
+
     fn append(&mut self, packet: &[u8]) -> Option<Stop> {
         self.scratch.clear();
         match self.transform.frame(packet, &mut self.scratch) {
-            Ok(Translated::Unchanged) => {
-                self.report.unchanged = self.report.unchanged.saturating_add(1);
-                self.encode(packet, CloseClass::Protocol)
-            }
+            Ok(Translated::Unchanged) => self.encode(packet, CloseClass::Protocol),
             Ok(Translated::Written) => {
-                self.report.translated = self.report.translated.saturating_add(1);
                 let written = mem::take(&mut self.scratch);
                 let stop =
                     packets(&written).find_map(|packet| self.encode(packet, CloseClass::Internal));
@@ -509,11 +543,9 @@ impl<T: FrameTransform> FrameWriter<T> {
     }
 
     fn observe(&mut self, packet: &[u8]) {
-        let Some(id) = packet_id(packet) else {
-            return;
-        };
-        self.report.last_out = Some(id);
-        if let Some(closer) = &mut self.closer {
+        if let Some(closer) = &mut self.closer
+            && let Some(id) = packet_id(packet)
+        {
             closer.phase = closer.phase.after(id, closer.ids);
         }
     }
@@ -522,6 +554,12 @@ impl<T: FrameTransform> FrameWriter<T> {
         warn!("the writer ends the session: {reason}");
         self.disconnect(class);
         Stop::Ended(reason)
+    }
+
+    pub(crate) fn time_out(&mut self, chunks: &mut Vec<Bytes>) -> Stop {
+        let stop = self.end(EndReason::Timeout, CloseClass::Timeout);
+        self.take_into(chunks);
+        stop
     }
 
     fn disconnect(&mut self, class: CloseClass) {
@@ -534,7 +572,7 @@ impl<T: FrameTransform> FrameWriter<T> {
         let Some(native) = closer.bodies.body(state, class) else {
             return;
         };
-        let body = self.transform.disconnect(state, class, native);
+        let body = self.transform.connection_packet(state, native);
         if let Err(error) = self.encoder.append_encoded(body, self.compression) {
             warn!("the disconnect could not be framed: {error:#}");
         }
@@ -572,14 +610,14 @@ pub struct OutboundReceiver {
     batches: tokio::sync::mpsc::Receiver<OutboundBatch>,
     frames: FrameWriter,
     chunks: Vec<Bytes>,
-    _report: tokio::sync::watch::Sender<WriterReport>,
+    _end: tokio::sync::watch::Sender<Option<EndReason>>,
 }
 
 #[cfg(not(target_family = "wasm"))]
 impl OutboundReceiver {
     pub(crate) fn new(
         batches: tokio::sync::mpsc::Receiver<OutboundBatch>,
-        report: tokio::sync::watch::Sender<WriterReport>,
+        end: tokio::sync::watch::Sender<Option<EndReason>>,
     ) -> Self {
         Self {
             batches,
@@ -589,7 +627,7 @@ impl OutboundReceiver {
                 Identity,
             ),
             chunks: Vec::new(),
-            _report: report,
+            _end: end,
         }
     }
 
@@ -656,10 +694,9 @@ mod tests {
             Self::double(packet, records)
         }
 
-        fn disconnect<'a>(
+        fn connection_packet<'a>(
             &'a mut self,
             _state: ConnectionState,
-            _class: CloseClass,
             native: &'a [u8],
         ) -> &'a [u8] {
             native
@@ -853,8 +890,6 @@ mod tests {
             }
         }
         assert_eq!(wire, &expected.take()[..]);
-        let report = writer.report(0);
-        assert_eq!((report.unchanged, report.translated), (0, 10));
     }
 
     #[test]

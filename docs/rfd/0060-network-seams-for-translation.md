@@ -65,10 +65,10 @@ The frame module of `mcrs_minecraft_protocol` holds two traits.
 
 - `FrameTransform` converts the frames of one connection. `inbound` converts one source frame into
   zero or more native frames. `outbound` converts one native packet into records at the append
-  (stage 1). `frame` converts a packet in the writer task (stage 2). `disconnect` gives the body of
-  a close for a phase and a close class. The translating transform renumbers only the packet id of
-  the native body and does not use the close class. `frames_unchanged` tells the writer queue
-  that the transform changes no frame.
+  (stage 1). `frame` converts a packet in the writer task (stage 2). `connection_packet` converts a
+  packet that the connection writes on its own, a close or a keep-alive, for a phase. The
+  translating transform renumbers only the packet id of the native body. `frames_unchanged` tells
+  the writer queue that the transform changes no frame.
 - `TransformSelector` gives the transform for an endpoint profile, or none. `oldest` gives the
   oldest profile that it admits. The refusal text uses it to name the supported range.
 
@@ -90,12 +90,13 @@ The frame module of `mcrs_minecraft_protocol` holds two traits.
 ### End of a connection
 
 - The reader task, stage 1 at the append and the writer task each report an end as an
-  `EndReason`: the peer closed, an I/O error, a malformed frame, a budget, a transform fault, or an
-  internal end. The first reason wins.
+  `EndReason`: the peer closed, an I/O error, a malformed frame, a budget, a transform fault, a
+  timeout, an unexpected keep-alive, a stalled socket, or an internal end. The first reason wins.
 - The bridge ends a connection on its end reason, and counts it as a lost socket or an ended
   session. A send after the end returns `SendError::Ended` with the reason.
-- `DisconnectTexts` of `mcrs_minecraft_network_server` holds the text of a protocol close and of an
-  internal close. A close after the acknowledgement of the login sends the text of the
+- `DisconnectTexts` of `mcrs_minecraft_network_server` holds the text of a protocol close, of an
+  internal close and of a timeout. An unexpected keep-alive gets the text of a timeout. A stalled
+  socket gets no text, because it takes no bytes. A close after the acknowledgement of the login sends the text of the
   configuration phase.
 - The bridge sends a broadcast only to connections in play.
 

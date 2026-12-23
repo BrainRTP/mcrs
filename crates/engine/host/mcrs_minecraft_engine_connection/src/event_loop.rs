@@ -4,6 +4,7 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::Commands;
 use bevy_ecs::system::{Populated, Res};
 use mcrs_minecraft_engine_packet_events::PacketDispatcher;
+use mcrs_minecraft_network::EndReason;
 use mcrs_minecraft_protocol::ConnectionState;
 use tracing::warn;
 
@@ -12,13 +13,6 @@ pub const PRE_GAME_FRAMES_PER_PASS: usize = 16;
 #[cfg_attr(
     feature = "telemetry-tracy",
     tracing::instrument(name = "network::process_received_packet", skip_all)
-)]
-#[cfg_attr(
-    mcrs_lint,
-    expect(
-        mcrs::blocking_in_system,
-        reason = "the hand-off stamp measures wall-clock time for the stalled-writer check, which must not depend on the game clock"
-    )
 )]
 #[cfg_attr(
     mcrs_lint,
@@ -55,12 +49,9 @@ pub fn run_event_loop(
                         break;
                     }
                     match dispatcher.dispatch_for(conn.raw.profile(), state, pkt.id, &pkt.payload) {
-                        Ok(Some(trigger)) => trigger.raise_arrived(
-                            commands.reborrow(),
-                            entity,
-                            pkt.payload,
-                            pkt.timestamp,
-                        ),
+                        Ok(Some(trigger)) => {
+                            trigger.raise(commands.reborrow(), entity, pkt.payload);
+                        }
                         Ok(None) => {}
                         Err(malformed) => {
                             conn.reject(&malformed);
@@ -73,8 +64,9 @@ pub fn run_event_loop(
                     }
                 }
                 Ok(None) => break,
-                Err(e) => {
-                    warn!("disconnecting client: {e}");
+                Err(_) => {
+                    let end = conn.raw.end().unwrap_or(EndReason::Internal);
+                    warn!(conn = ?entity, peer = %conn.remote_addr(), "disconnecting client: {end}");
                     commands.entity(entity).despawn();
                     break;
                 }

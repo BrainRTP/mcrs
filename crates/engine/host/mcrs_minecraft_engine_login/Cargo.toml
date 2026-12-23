@@ -1,6 +1,6 @@
 [package]
 name = "mcrs_minecraft_engine_login"
-description = "The phases of a server session before play and at its end: status, login, configuration, keep-alive, the loopback operators and the shutdown"
+description = "The phases of a server session before play and at its end: status, login, configuration, the loopback operators and the shutdown"
 version.workspace = true
 edition.workspace = true
 
@@ -44,7 +44,6 @@ bevy_ecs.workspace = true
 bevy_math.workspace = true
 bevy_tasks.workspace = true
 bevy_state.workspace = true
-bevy_time.workspace = true
 rand.workspace = true
 tokio = { version = "1.48.0", default-features = false, features = ["sync"] }
 tracing.workspace = true

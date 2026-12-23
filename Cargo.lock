@@ -7035,7 +7035,6 @@ dependencies = [
  "bevy_math",
  "bevy_state",
  "bevy_tasks",
- "bevy_time",
  "bytes",
  "mcrs_engine_link",
  "mcrs_minecraft_assets",
@@ -7195,7 +7194,6 @@ dependencies = [
  "mcrs_minecraft_protocol",
  "mcrs_minecraft_text",
  "tracing",
- "web-time",
 ]
 
 [[package]]

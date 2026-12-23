@@ -14,7 +14,20 @@ pub enum EndReason {
     Frame(FrameError),
     Budget(Budget),
     Transform(TransformFault),
+    Timeout,
+    UnexpectedKeepAlive,
+    Stalled,
     Internal,
+}
+
+impl EndReason {
+    #[must_use]
+    pub fn socket_lost(self) -> bool {
+        matches!(
+            self,
+            Self::PeerClosed | Self::Io(_) | Self::Stalled | Self::Internal
+        )
+    }
 }
 
 impl fmt::Display for EndReason {
@@ -25,6 +38,11 @@ impl fmt::Display for EndReason {
             Self::Frame(error) => write!(f, "a malformed frame: {error}"),
             Self::Budget(budget) => write!(f, "over a budget: {budget}"),
             Self::Transform(fault) => write!(f, "{fault}"),
+            Self::Timeout => f.write_str("the peer did not answer in time"),
+            Self::UnexpectedKeepAlive => {
+                f.write_str("the peer answered a keep-alive that the connection did not send")
+            }
+            Self::Stalled => f.write_str("the socket took no bytes in time"),
             Self::Internal => f.write_str("a connection task ended with no reason"),
         }
     }
@@ -53,13 +71,17 @@ impl From<mcrs_minecraft_protocol::Error> for SendError {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct ConnectionPackets {
+    pub disconnect: DisconnectBodies,
+    pub keep_alive: KeepAliveSource,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WriterReport {
-    pub unchanged: u64,
-    pub translated: u64,
-    pub held: usize,
-    pub last_out: Option<i32>,
-    pub end: Option<EndReason>,
+pub enum KeepAliveSource {
+    Connection,
+    #[default]
+    Application,
 }
 
 #[derive(Clone, Debug, Default)]
