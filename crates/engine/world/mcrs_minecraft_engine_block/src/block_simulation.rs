@@ -24,7 +24,7 @@ use mcrs_minecraft_engine_block_update::{
 use mcrs_minecraft_engine_column_lifecycle::SectionSimulation;
 use mcrs_minecraft_engine_dimension::{Dimension, GameRules};
 use mcrs_minecraft_engine_section::{
-    RandomListing, RandomTickIndex, SectionIndex, WorldView, WorldViewMut,
+    BlockEntities, RandomListing, RandomTickIndex, SectionIndex, WorldView, WorldViewMut,
 };
 use mcrs_minecraft_engine_tick::{GamePause, TickSet, TickState};
 use mcrs_minecraft_item_stack::ItemStack;
@@ -50,12 +50,12 @@ use mcrs_minecraft_volume::BlockVolume;
 use mcrs_minecraft_volume_paletted::PalettedSection;
 use mcrs_voxel::{BlockPos, ColumnPos, SectionPos};
 
-use crate::block_update::{BroadcastMarks, remove_replaced_block_entities};
+use crate::block_update::{BroadcastMarks, StepBlockEntities, remove_replaced_block_entities};
 use crate::cell_volume::CellVolume;
 use crate::pending_writes::PendingWritesPlugin;
 use crate::random_tick_speed::RandomTickSpeed;
 use mcrs_minecraft_body_grid::BodyGrid;
-use mcrs_minecraft_engine_bus::{ColumnChange, GameTime, PacketPayload};
+use mcrs_minecraft_engine_bus::{ColumnAudience, ColumnChange, GameTime, PacketPayload};
 use mcrs_minecraft_engine_column_streams::ColumnStreams;
 use mcrs_minecraft_engine_columns::{ColumnSaveSet, ScheduledTicks, StoredColumnLandSet};
 use mcrs_minecraft_engine_damage::DamageSet;
@@ -221,6 +221,7 @@ struct StepScratch {
     random_seed: Option<StreamSeed>,
     random_listing: RandomListing,
     drops: Vec<ItemStack>,
+    unheard: BroadcastMarks,
 }
 
 #[derive(SystemParam)]
@@ -321,10 +322,10 @@ impl DropOutlet<'_> {
     mcrs_lint,
     expect(
         mcrs::alloc_in_tick,
-        reason = "the broadcast marks allocate only for a section whose blocks change in this tick: the block update entries, and the simulation shard steps that grow their scheduling queues in the simulation crate, and the update entries move into the outbound packet"
+        reason = "the broadcast marks allocate only for a section whose blocks change in this tick: the block update entries, and the simulation shard steps that grow their scheduling queues in the simulation crate, and the update entries and the data of a changed block entity move into the outbound packets"
     )
 )]
-#[cfg_attr(mcrs_lint, mcrs::alloc_sites(3))]
+#[cfg_attr(mcrs_lint, mcrs::alloc_sites(5))]
 fn run_block_simulation<B, D>(
     mut requests: MessageReader<BlockSetRequest>,
     mut place_requests: MessageReader<BlockPlaceRequest>,
@@ -339,6 +340,7 @@ fn run_block_simulation<B, D>(
         ),
         With<Dimension>,
     >,
+    block_entities: BlockEntities,
     mut kernel: Kernel<B>,
     drop_rules: Option<Res<BlockDropRules<D>>>,
     loot: Option<Res<D::Loot>>,
@@ -506,13 +508,23 @@ fn run_block_simulation<B, D>(
                     spread: &spread,
                 },
             );
-            mark_client_writes(&mut outlets.marks, &out.writes);
             if !paused {
-                outlets
-                    .marks
-                    .broadcast(&volume.view, streams, &mut outlets.changes);
+                mark_client_writes(&mut outlets.marks, &out.writes);
+                let entities = StepBlockEntities {
+                    view: &volume.view,
+                    block_entities: &block_entities,
+                    blocks: definitions,
+                    writes: &out.writes,
+                };
+                outlets.marks.broadcast(
+                    &volume.view,
+                    streams,
+                    ColumnAudience::Everyone,
+                    |pos, state| entities.update(pos, state),
+                    &mut outlets.changes,
+                );
+                broadcast_cut = out.writes.len();
             }
-            broadcast_cut = out.writes.len();
             if !runs_normally {
                 continue;
             }
@@ -546,9 +558,27 @@ fn run_block_simulation<B, D>(
             "neighbor update chain limit reached; further updates dropped",
         );
     }
-    mark_client_writes(
-        &mut outlets.marks,
-        out.writes.get(broadcast_cut..).unwrap_or_default(),
+    let (broadcast, unsent) = out
+        .writes
+        .split_at_checked(broadcast_cut)
+        .unwrap_or((&[], &out.writes));
+    mark_client_writes(&mut outlets.marks, unsent);
+    let silent = broadcast.iter().filter(|write| !reaches_clients(write));
+    for write in silent.chain(unsent) {
+        scratch.unheard.mark(write.pos);
+    }
+    let entities = StepBlockEntities {
+        view: &volume.view,
+        block_entities: &block_entities,
+        blocks: definitions,
+        writes: &out.writes,
+    };
+    scratch.unheard.broadcast(
+        &volume.view,
+        streams,
+        ColumnAudience::Newcomers,
+        |pos, state| entities.update(pos, state),
+        &mut outlets.changes,
     );
 
     for write in out.writes.drain(..) {
@@ -792,11 +822,13 @@ impl Spread for PoolSpread<'_> {
     }
 }
 
+fn reaches_clients(write: &BlockWrite) -> bool {
+    write.flags.contains(BlockUpdateFlags::CLIENTS)
+}
+
 fn mark_client_writes(marks: &mut BroadcastMarks, writes: &[BlockWrite]) {
-    for write in writes {
-        if write.flags.contains(BlockUpdateFlags::CLIENTS) {
-            marks.mark(write.pos);
-        }
+    for write in writes.iter().filter(|write| reaches_clients(write)) {
+        marks.mark(write.pos);
     }
 }
 
@@ -818,7 +850,10 @@ fn publish_block_events(
                 param: event.b as u8,
                 block: VarInt(i32::from(event.block.number())),
             }),
-            except: None,
+            audience: ColumnAudience::Holders {
+                except: None,
+                near: Some(event.pos),
+            },
         });
     }
 }

@@ -12,6 +12,8 @@ use bevy_ecs::world::World;
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OutboundFlush;
 
+pub type BridgeFrames = SharedFrames<Transform>;
+
 #[derive(Resource, Default)]
 pub struct PendingConnections {
     connections: Vec<Entity>,
@@ -53,14 +55,13 @@ use mcrs_minecraft_engine_connection::{BridgeTelemetry, PacketKind};
 use mcrs_minecraft_engine_connection::{ConnectionBuffers, NetworkRuntime, ServerSideConnection};
 use mcrs_minecraft_engine_connection::{InboundPacketRate, InboundRateLimit};
 use mcrs_minecraft_engine_packet_events::{Malformed, PacketDispatcher};
-use mcrs_minecraft_network::{
-    Instant, RawConnection, SendError, SharedAppend, SharedFrames, WriterWakes,
-};
+use mcrs_minecraft_network::{Instant, RawConnection, SharedAppend, SharedFrames, WriterWakes};
 use mcrs_minecraft_network_server::{PingLimits, PlayPings};
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::common::{
     ClientboundPayload, ClientboundRawPayload, MAX_CLIENTBOUND_PAYLOAD,
 };
+use mcrs_minecraft_protocol::frame::PacketLife;
 use mcrs_minecraft_protocol::game::ClientboundDisconnect;
 use mcrs_minecraft_protocol::{Bounded, Encode, ErrorKind, Packet, RawBytes, WritePacket};
 use mcrs_minecraft_protocol_clientbound::clientbound::{
@@ -259,6 +260,7 @@ fn encode_once(
     Ok(QueuedPacket::Encoded(EncodedPacket {
         kind,
         changes_prediction,
+        life: PacketLife::Dispatch,
         packet: Bytes::copy_from_slice(&buffer.0),
     }))
 }
@@ -330,7 +332,7 @@ const MAX_UNSENT_BYTES: usize = 256 * 1024 * 1024;
     mcrs_lint,
     expect(
         mcrs::alloc_in_tick,
-        reason = "allocates for the disconnect text of a timed out connection, for a frame that several connections share, and for a batch above the size of a reused block"
+        reason = "allocates for the disconnect text of a timed out connection, for a frame that the packet keeps for its connections, and for a batch above the size of a reused block"
     )
 )]
 #[cfg_attr(mcrs_lint, mcrs::alloc_sites(4))]
@@ -341,7 +343,7 @@ pub fn dispatch_encode(
     mut telemetry: ResMut<BridgeTelemetry>,
     mut pending: ResMut<PendingConnections>,
     mut every: Local<Vec<Entity>>,
-    mut frames: Local<SharedFrames>,
+    mut frames: ResMut<BridgeFrames>,
     mut buffers: Local<ConnectionBuffers>,
     mut wakes: Local<Option<WriterWakes>>,
     runtime: Option<Res<NetworkRuntime>>,
@@ -363,13 +365,17 @@ pub fn dispatch_encode(
     every.clear();
 }
 
+pub fn release_frames(mut frames: ResMut<BridgeFrames>) {
+    *frames = BridgeFrames::default();
+}
+
 pub fn dispatch_pending(
     mut players: Writers,
     placements: Query<&SessionPlacement>,
     mut commands: Commands,
     mut telemetry: ResMut<BridgeTelemetry>,
     mut pending: ResMut<PendingConnections>,
-    mut frames: Local<SharedFrames>,
+    mut frames: ResMut<BridgeFrames>,
     mut buffers: Local<ConnectionBuffers>,
     mut wakes: Local<Option<WriterWakes>>,
     runtime: Option<Res<NetworkRuntime>>,
@@ -410,7 +416,7 @@ fn dispatch_listed(
     left_behind: &mut Vec<Entity>,
     mut commands: Commands<'_, '_>,
     telemetry: &mut BridgeTelemetry,
-    frames: &mut SharedFrames,
+    frames: &mut BridgeFrames,
     buffers: &mut ConnectionBuffers,
     wakes: &mut WriterWakes,
     flush: Flush,
@@ -421,7 +427,7 @@ fn dispatch_listed(
         };
         let writable = ready_to_write(entity, &mut conn, commands.reborrow(), telemetry, wakes);
         if writable {
-            count_recipients(&queue, frames);
+            count_recipients(&queue, &conn.raw, frames);
         }
         writable
     });
@@ -463,13 +469,17 @@ fn dispatch_listed(
         }
     }
     wakes.wake_all();
-    frames.clear();
+    frames.end_dispatch();
 }
 
-fn count_recipients(queue: &OutboundQueue, frames: &mut SharedFrames) {
+fn count_recipients(
+    queue: &OutboundQueue,
+    raw: &RawConnection<Transform>,
+    frames: &mut BridgeFrames,
+) {
     for queued in queue.iter() {
         if let QueuedPacket::Encoded(encoded) = queued {
-            frames.add_recipient(&encoded.packet);
+            raw.add_shared_recipient(&encoded.packet, encoded.life, frames);
         }
     }
 }
@@ -515,7 +525,7 @@ fn write_queue(
     queue: &mut OutboundQueue,
     raw: &mut RawConnection<Transform>,
     telemetry: &mut BridgeTelemetry,
-    frames: &mut SharedFrames,
+    frames: &mut BridgeFrames,
     buffers: &mut ConnectionBuffers,
     mut layer_one: Option<LayerOne<'_>>,
 ) {
@@ -644,21 +654,12 @@ fn append_encoded(
     raw: &mut RawConnection<Transform>,
     packet: Bytes,
     telemetry: &mut BridgeTelemetry,
-    frames: &mut SharedFrames,
+    frames: &mut BridgeFrames,
     buffers: &mut ConnectionBuffers,
 ) {
     let bytes = packet.len() as u64;
-    let append = match raw.append_shared(packet.clone(), frames, buffers) {
+    let append = match raw.append_shared(packet, frames, buffers) {
         Ok(append) => append,
-        Err(SendError::Encode(_)) => {
-            telemetry.shared_frame_failures_total =
-                telemetry.shared_frame_failures_total.saturating_add(1);
-            if let Err(error) = raw.append_unframed(packet) {
-                warn!(conn = ?entity, "a shared packet could not be queued: {error}");
-                return;
-            }
-            SharedAppend::Unframed
-        }
         Err(error) => {
             warn!(conn = ?entity, "a shared packet could not be queued: {error}");
             return;
@@ -668,6 +669,10 @@ fn append_encoded(
     telemetry.shared_bytes_total = telemetry.shared_bytes_total.saturating_add(bytes);
     match append {
         SharedAppend::Unframed => {}
+        SharedAppend::FrameFailed => {
+            telemetry.shared_frame_failures_total =
+                telemetry.shared_frame_failures_total.saturating_add(1);
+        }
         SharedAppend::FrameMade => {
             telemetry.shared_frames_total = telemetry.shared_frames_total.saturating_add(1);
             telemetry.framed_appends_total = telemetry.framed_appends_total.saturating_add(1);
@@ -686,6 +691,7 @@ where
         PacketPayload::LightUpdate(p) => sink.write_packet_fallible(&p),
         PacketPayload::BlockUpdate(p) => sink.write_packet_fallible(&p),
         PacketPayload::SectionBlocksUpdate(p) => sink.write_packet_fallible(&p),
+        PacketPayload::BlockEntityData(p) => sink.write_packet_fallible(&p),
         PacketPayload::BlockEvent(p) => sink.write_packet_fallible(&p),
         PacketPayload::LevelEvent(p) => sink.write_packet_fallible(&p),
         PacketPayload::BlockChangedAck(p) => sink.write_packet_fallible(&p),
@@ -699,7 +705,7 @@ where
         PacketPayload::PlayerLookAt(p) => sink.write_packet_fallible(&p),
         PacketPayload::PlayerAbilities(p) => sink.write_packet_fallible(&p),
         PacketPayload::ChunkLoad { .. }
-        | PacketPayload::Commands(_)
+        | PacketPayload::Commands { .. }
         | PacketPayload::Replication(_)
         | PacketPayload::OwnEntityState(_) => Err(mcrs_minecraft_protocol::Error::invalid(
             "a serialized packet reached the encoder",

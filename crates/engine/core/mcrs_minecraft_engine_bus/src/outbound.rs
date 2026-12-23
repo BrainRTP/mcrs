@@ -7,21 +7,22 @@ use bytes::{BufMut, Bytes, BytesMut};
 use mcrs_minecraft_engine_session::PlayerSession;
 use mcrs_minecraft_game_mode::GameMode;
 use mcrs_minecraft_profile::Property;
+use mcrs_minecraft_protocol::frame::PacketLife;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{Encode, Packet};
 use mcrs_minecraft_protocol_clientbound::clientbound::{
-    ClientboundBlockChangedAck, ClientboundBlockDestruction, ClientboundBlockEvent,
-    ClientboundBlockUpdate, ClientboundChangeDifficulty, ClientboundChunkBatchFinished,
-    ClientboundChunkBatchStart, ClientboundChunkCacheRadius, ClientboundCommandSuggestions,
-    ClientboundContainerClose, ClientboundContainerSetContent, ClientboundContainerSetSlot,
-    ClientboundDisguisedChat, ClientboundEntityEvent, ClientboundEntityPositionSync,
-    ClientboundForgetLevelChunk, ClientboundGameEvent, ClientboundHurtAnimation,
-    ClientboundLevelEvent, ClientboundLightUpdate, ClientboundLogin, ClientboundOpenScreen,
-    ClientboundPlayerAbilities, ClientboundPlayerCombatKill, ClientboundPlayerLookAt,
-    ClientboundPlayerPosition, ClientboundRespawn, ClientboundSectionBlocksUpdate,
-    ClientboundSetChunkCacheCenter, ClientboundSetCursorItem, ClientboundSetHealth,
-    ClientboundSetHeldSlot, ClientboundSetTime, ClientboundSystemChatPacket, ClientboundTabList,
-    ClientboundTickingState, ClientboundTickingStep,
+    ClientboundBlockChangedAck, ClientboundBlockDestruction, ClientboundBlockEntityData,
+    ClientboundBlockEvent, ClientboundBlockUpdate, ClientboundChangeDifficulty,
+    ClientboundChunkBatchFinished, ClientboundChunkBatchStart, ClientboundChunkCacheRadius,
+    ClientboundCommandSuggestions, ClientboundContainerClose, ClientboundContainerSetContent,
+    ClientboundContainerSetSlot, ClientboundDisguisedChat, ClientboundEntityEvent,
+    ClientboundEntityPositionSync, ClientboundForgetLevelChunk, ClientboundGameEvent,
+    ClientboundHurtAnimation, ClientboundLevelEvent, ClientboundLightUpdate, ClientboundLogin,
+    ClientboundOpenScreen, ClientboundPlayerAbilities, ClientboundPlayerCombatKill,
+    ClientboundPlayerLookAt, ClientboundPlayerPosition, ClientboundRespawn,
+    ClientboundSectionBlocksUpdate, ClientboundSetChunkCacheCenter, ClientboundSetCursorItem,
+    ClientboundSetHealth, ClientboundSetHeldSlot, ClientboundSetTime, ClientboundSystemChatPacket,
+    ClientboundTabList, ClientboundTickingState, ClientboundTickingStep,
 };
 use mcrs_minecraft_resource::ResourceLocationBuf;
 use mcrs_minecraft_text::Text;
@@ -101,6 +102,7 @@ pub enum PacketPayload {
     LightUpdate(ClientboundLightUpdate<'static>),
     BlockUpdate(ClientboundBlockUpdate),
     SectionBlocksUpdate(ClientboundSectionBlocksUpdate<'static>),
+    BlockEntityData(ClientboundBlockEntityData),
     BlockEvent(ClientboundBlockEvent),
     LevelEvent(ClientboundLevelEvent),
     BlockChangedAck(ClientboundBlockChangedAck),
@@ -109,6 +111,7 @@ pub enum PacketPayload {
     ChunkLoad {
         column: ColumnPos,
         packet: Bytes,
+        life: PacketLife,
     },
     ChunkUnload(ClientboundForgetLevelChunk),
     ChunkBatchStart(ClientboundChunkBatchStart),
@@ -132,7 +135,10 @@ pub enum PacketPayload {
     PlayerChat(UnsignedPlayerChat),
     DisguisedChat(ClientboundDisguisedChat<'static>),
     GameEvent(ClientboundGameEvent),
-    Commands(Bytes),
+    Commands {
+        packet: Bytes,
+        life: PacketLife,
+    },
     CommandSuggestions(ClientboundCommandSuggestions<'static>),
     SetTime(ClientboundSetTime),
     ChangeDifficulty(ClientboundChangeDifficulty),

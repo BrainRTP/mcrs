@@ -6,11 +6,11 @@ use crate::keep_alive::{Answer, AnswerCheck, Beat, Heartbeat, heartbeat};
 use crate::outbound::OutboundReceiver;
 use crate::outbound::{
     AppendError, FrameBuffers, FrameWriter, KEPT_WHILE_IDLE, OutboundBatch, PhaseIds, Stop,
-    WirePhase, WriterQueue,
+    WirePhase, WriterQueue, only_record,
 };
 use crate::packet_io_error::PacketIoError;
 use crate::session_end::{ConnectionPackets, EndReason, KeepAliveSource, SendError};
-use crate::shared_frames::{SharedAppend, SharedFrames};
+use crate::shared_frames::{FrameTarget, SharedAppend, SharedFrame, SharedFrames, SharedOutput};
 #[cfg(not(target_family = "wasm"))]
 use crate::writer_wakes::WriterWakes;
 use crate::{Instant, ReceivedPacket};
@@ -20,8 +20,8 @@ use mcrs_minecraft_key_exchange::StreamKeyPair;
 use mcrs_minecraft_move_validate::{Verdict, check_serverbound};
 use mcrs_minecraft_protocol::configuration::ServerboundFinishConfiguration;
 use mcrs_minecraft_protocol::frame::{
-    Budget, CloseClass, FrameTransform, Identity, MAX_SOURCES_WITHOUT_OUTPUT, TransformFault,
-    Translated,
+    Budget, CloseClass, FrameTransform, Identity, MAX_SOURCES_WITHOUT_OUTPUT, PacketLife,
+    TransformFault, Translated,
 };
 use mcrs_minecraft_protocol::game::ServerboundConfigurationAcknowledged;
 use mcrs_minecraft_protocol::login::GameProfile;
@@ -1240,39 +1240,76 @@ impl<T: FrameTransform> RawConnection<T> {
         self.queue.fence();
     }
 
+    fn frame_target(&self, packet: &[u8]) -> Option<FrameTarget<T::SharedForm>> {
+        Some(FrameTarget {
+            form: self.queue.shared_form(packet)?,
+            compression: self.queue.compression(),
+        })
+    }
+
+    pub fn add_shared_recipient(
+        &self,
+        packet: &Bytes,
+        life: PacketLife,
+        frames: &mut SharedFrames<T>,
+    ) {
+        if let Some(target) = self.frame_target(packet) {
+            frames.add_recipient(packet, life, target);
+        }
+    }
+
     pub fn append_shared(
         &mut self,
         packet: Bytes,
-        frames: &mut SharedFrames,
+        frames: &mut SharedFrames<T>,
         buffers: &mut FrameBuffers<T>,
     ) -> Result<SharedAppend, SendError> {
         self.open()?;
-        let translated = self.queue.append_translation(&packet, buffers);
+        let mut wanted = None;
+        if let Some(target) = self.frame_target(&packet) {
+            match frames.find(&packet, &target) {
+                Some(SharedFrame::Made(found)) => {
+                    self.queue.add_tally(&found.change);
+                    self.forward_inbound_fact();
+                    self.queue.append_framed(found.frame, found.id);
+                    return Ok(SharedAppend::FrameReused);
+                }
+                Some(SharedFrame::Wanted) => wanted = Some(target),
+                None => {}
+            }
+        }
+        let before = self.queue.tally();
+        let translation = self.queue.translate_shared(&packet, buffers);
         self.forward_inbound_fact();
-        match translated {
-            Ok(Translated::Unchanged) => {}
-            Ok(Translated::Written) => return Ok(SharedAppend::Unframed),
-            Err(fault) => return Err(self.end_by_transform(fault)),
-        }
-        if !self.queue.frames_unchanged() {
-            self.queue.append_shared(packet);
-            return Ok(SharedAppend::Unframed);
-        }
-        let found = frames
-            .frame(&packet, self.queue.compression())
-            .map_err(|error| SendError::Encode(error.into()))?;
-        let Some(found) = found else {
-            self.queue.append_shared(packet);
-            return Ok(SharedAppend::Unframed);
+        let (translated, output) = translation.map_err(|fault| self.end_by_transform(fault))?;
+        let only = match translated {
+            Translated::Unchanged => Some(output),
+            Translated::Written => only_record(output),
         };
-        self.queue.append_framed(found.frame, packet);
-        Ok(found.append)
-    }
-
-    pub fn append_unframed(&mut self, packet: Bytes) -> Result<(), SendError> {
-        self.open()?;
-        self.queue.append_shared(packet);
-        Ok(())
+        let made = match wanted.zip(only) {
+            Some((target, only)) => frames.make(
+                &packet,
+                &target,
+                SharedOutput {
+                    packet: only,
+                    translated,
+                    change: self.queue.tally_since(&before),
+                },
+            ),
+            None => Ok(None),
+        };
+        if let Ok(Some(found)) = made {
+            self.queue.append_framed(found.frame, found.id);
+            return Ok(SharedAppend::FrameMade);
+        }
+        match translated {
+            Translated::Unchanged => self.queue.append_shared(packet),
+            Translated::Written => self.queue.append_translated(output),
+        }
+        Ok(match made {
+            Ok(_) => SharedAppend::Unframed,
+            Err(_) => SharedAppend::FrameFailed,
+        })
     }
 
     pub fn reader_end(&mut self) -> Option<EndReason> {
@@ -1358,6 +1395,8 @@ mod tests {
 
     impl FrameTransform for FrameStage {
         type Buffers = ();
+        type SharedForm = ();
+        type Tally = ();
 
         fn capacity((): &()) -> usize {
             0
@@ -1403,9 +1442,9 @@ mod tests {
     fn shared_append<T: FrameTransform + Default>() -> SharedAppend {
         let (mut raw, _outbound, _inbound) = RawConnection::<T>::new_for_test_full(8);
         let packet = Bytes::from_static(&[0x05, 1, 2, 3]);
-        let mut frames = SharedFrames::default();
-        frames.add_recipient(&packet);
-        frames.add_recipient(&packet);
+        let mut frames = SharedFrames::<T>::default();
+        raw.add_shared_recipient(&packet, PacketLife::Dispatch, &mut frames);
+        raw.add_shared_recipient(&packet, PacketLife::Dispatch, &mut frames);
         raw.append_shared(packet, &mut frames, &mut FrameBuffers::default())
             .unwrap()
     }

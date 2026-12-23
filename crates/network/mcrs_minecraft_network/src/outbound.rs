@@ -25,7 +25,7 @@ pub const MAX_QUEUED_BYTES_PER_SOCKET: usize = 4 * 1024 * 1024;
 enum OutboundPart {
     Packets(Bytes),
     Shared(Bytes),
-    Framed { frame: Bytes, packet: Bytes },
+    Framed { frame: Bytes, id: i32 },
     Compression(CompressionThreshold),
     Cipher(StreamKey),
     LoginAcknowledged,
@@ -165,24 +165,43 @@ impl<T: FrameTransform> WriterQueue<T> {
         }
     }
 
-    pub(crate) fn append_translation(
+    pub(crate) fn translate_shared<'a>(
         &mut self,
-        packet: &[u8],
-        buffers: &mut FrameBuffers<T>,
-    ) -> Result<Translated, TransformFault> {
-        let start = self.records.len();
-        let translated =
-            self.transform
-                .outbound(packet, &mut self.records, &mut buffers.translation);
-        if translated != Ok(Translated::Written) {
-            self.records.truncate(start);
-        }
-        self.bound_records();
-        translated
+        packet: &'a [u8],
+        buffers: &'a mut FrameBuffers<T>,
+    ) -> Result<(Translated, &'a [u8]), TransformFault> {
+        let FrameBuffers {
+            translated,
+            translation,
+        } = buffers;
+        translated.clear();
+        Ok(
+            match self.transform.outbound(packet, translated, translation)? {
+                Translated::Unchanged => (Translated::Unchanged, packet),
+                Translated::Written => (Translated::Written, translated),
+            },
+        )
     }
 
-    pub(crate) fn frames_unchanged(&self) -> bool {
-        self.transform.frames_unchanged()
+    pub(crate) fn append_translated(&mut self, records: &[u8]) {
+        self.records.extend_from_slice(records);
+        self.bound_records();
+    }
+
+    pub(crate) fn shared_form(&self, packet: &[u8]) -> Option<T::SharedForm> {
+        self.transform.shared_form(packet)
+    }
+
+    pub(crate) fn tally(&self) -> T::Tally {
+        self.transform.tally()
+    }
+
+    pub(crate) fn tally_since(&self, before: &T::Tally) -> T::Tally {
+        self.transform.tally_since(before)
+    }
+
+    pub(crate) fn add_tally(&mut self, change: &T::Tally) {
+        self.transform.add_tally(change);
     }
 
     pub(crate) fn append_shared(&mut self, packet: Bytes) {
@@ -219,9 +238,9 @@ impl<T: FrameTransform> WriterQueue<T> {
         Ok(())
     }
 
-    pub(crate) fn append_framed(&mut self, frame: Bytes, packet: Bytes) {
+    pub(crate) fn append_framed(&mut self, frame: Bytes, id: i32) {
         self.close_records();
-        self.push(OutboundPart::Framed { frame, packet });
+        self.push(OutboundPart::Framed { frame, id });
     }
 
     pub(crate) fn append_deferred(
@@ -357,7 +376,13 @@ impl<T> WriterQueue<T> {
     }
 }
 
-fn packet_id(packet: &[u8]) -> Option<i32> {
+pub(crate) fn only_record(records: &[u8]) -> Option<&[u8]> {
+    let mut packets = record_packets(records);
+    let packet = packets.next()?.ok()?;
+    packets.next().is_none().then_some(packet)
+}
+
+pub(crate) fn packet_id(packet: &[u8]) -> Option<i32> {
     let mut r = packet;
     VarInt::decode(&mut r).ok().map(|id| id.0)
 }
@@ -606,9 +631,9 @@ impl<T: FrameTransform> FrameWriter<T> {
                     })
                 }
                 OutboundPart::Shared(packet) => self.append(&packet),
-                OutboundPart::Framed { frame, packet } => {
+                OutboundPart::Framed { frame, id } => {
                     self.push_shared(frame);
-                    self.observe(&packet);
+                    self.observe(id);
                     None
                 }
                 OutboundPart::Compression(threshold) => {
@@ -702,17 +727,17 @@ impl<T: FrameTransform> FrameWriter<T> {
     fn encode(&mut self, packet: &[u8], class: CloseClass) -> Option<Stop> {
         match self.encoder.append_encoded(packet, self.compression) {
             Ok(()) => {
-                self.observe(packet);
+                if let Some(id) = packet_id(packet) {
+                    self.observe(id);
+                }
                 None
             }
             Err(error) => Some(self.end(EndReason::Budget(Budget::Output(error)), class)),
         }
     }
 
-    fn observe(&mut self, packet: &[u8]) {
-        if let Some(closer) = &mut self.closer
-            && let Some(id) = packet_id(packet)
-        {
+    fn observe(&mut self, id: i32) {
+        if let Some(closer) = &mut self.closer {
             closer.phase = closer.phase.after(id, closer.ids);
         }
     }
@@ -837,6 +862,8 @@ mod tests {
 
     impl FrameTransform for Twice {
         type Buffers = ();
+        type SharedForm = ();
+        type Tally = ();
 
         fn capacity((): &()) -> usize {
             0
@@ -966,10 +993,7 @@ mod tests {
         queue
             .append(&keep_alive(2), &mut FrameBuffers::default())
             .unwrap();
-        queue.append_framed(
-            Bytes::from_static(&[3, 0xAA, 0xBB, 0xCC]),
-            Bytes::from_static(&[0xAA, 0xBB, 0xCC]),
-        );
+        queue.append_framed(Bytes::from_static(&[3, 0xAA, 0xBB, 0xCC]), 0x2a);
         queue.close();
 
         let mut writer = FrameWriter::new(PacketEncoder::new(), CompressionThreshold(-1), Identity);
@@ -1069,13 +1093,13 @@ mod tests {
                 .unwrap(),
             2
         );
-        assert_eq!(
-            queue.append_translation(
-                ordered_record(5).get(RECORD_LENGTH_BYTES..).unwrap(),
-                &mut FrameBuffers::default()
-            ),
-            Ok(Translated::Written)
-        );
+        let mut buffers = FrameBuffers::default();
+        let record = ordered_record(5);
+        let (translated, records) = queue
+            .translate_shared(record.get(RECORD_LENGTH_BYTES..).unwrap(), &mut buffers)
+            .unwrap();
+        assert_eq!(translated, Translated::Written);
+        queue.append_translated(records);
         queue.close();
 
         let mut writer = FrameWriter::new(PacketEncoder::new(), CompressionThreshold(-1), Twice);
@@ -1116,7 +1140,7 @@ mod tests {
 
         let before = allocations();
         let translated = queue.translate(records.clone(), &mut buffers).unwrap();
-        let shared = queue.append_translation(packet, &mut buffers).unwrap();
+        let (shared, _) = queue.translate_shared(packet, &mut buffers).unwrap();
         let framed = writer.append(packet);
         assert_eq!(allocations() - before, 0);
         assert_eq!(translated.as_ptr(), records.as_ptr());

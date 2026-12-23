@@ -3,6 +3,7 @@ use bytes::Bytes;
 use mcrs_engine_tile_delta::ViewerId;
 
 const MAX_LOGGED_CHANGES: usize = 256;
+const MAX_KEPT_CHANGES: usize = 32;
 
 #[derive(Clone, Debug)]
 pub struct ChunkStream<C> {
@@ -33,6 +34,14 @@ enum Asked {
 pub struct StreamVersion<C> {
     pub bytes: Bytes,
     pub changes: Vec<C>,
+    logged_bytes: usize,
+}
+
+impl<C> StreamVersion<C> {
+    #[must_use]
+    pub fn byte_len(&self) -> usize {
+        self.bytes.len().saturating_add(self.logged_bytes)
+    }
 }
 
 #[must_use]
@@ -44,16 +53,29 @@ pub enum StreamNeed {
 }
 
 impl<C> ChunkStream<C> {
-    pub fn holders_except(&self, except: Option<ViewerId>) -> impl Iterator<Item = ViewerId> {
-        self.holders
-            .iter()
-            .copied()
-            .filter(move |&holder| Some(holder) != except)
+    pub fn holders(&self) -> impl Iterator<Item = ViewerId> {
+        self.holders.iter().copied()
     }
 
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.version.is_some()
+    }
+
+    #[must_use]
+    pub fn is_waited(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    #[must_use]
+    pub fn version_len(&self) -> usize {
+        self.version.as_ref().map_or(0, StreamVersion::byte_len)
+    }
+
+    pub fn evict(&mut self) {
+        if self.waiting.is_empty() {
+            self.version = None;
+        }
     }
 
     pub fn hand_over(&mut self, viewer: ViewerId, send: impl FnOnce(&StreamVersion<C>)) -> bool {
@@ -94,12 +116,18 @@ impl<C> ChunkStream<C> {
         if !self.waiting.is_empty() {
             return StreamNeed::Nothing;
         }
-        self.version = None;
         if self.holders.is_empty() {
-            StreamNeed::Drop
-        } else {
-            StreamNeed::Nothing
+            self.version = None;
+            return StreamNeed::Drop;
         }
+        if self
+            .version
+            .as_ref()
+            .is_some_and(|version| version.changes.len() > MAX_KEPT_CHANGES)
+        {
+            self.version = None;
+        }
+        StreamNeed::Nothing
     }
 
     pub fn publish(&mut self, bytes: Bytes) {
@@ -110,21 +138,33 @@ impl<C> ChunkStream<C> {
         self.version = Some(StreamVersion {
             bytes,
             changes: Vec::new(),
+            logged_bytes: 0,
         });
     }
 }
 
 impl<C: Clone> ChunkStream<C> {
-    pub fn log(&mut self, change: &C) -> StreamNeed {
+    pub fn log(&mut self, change: &C, bytes: usize) -> StreamNeed {
+        let waited = !self.waiting.is_empty();
         let Some(version) = &mut self.version else {
             return StreamNeed::Nothing;
         };
-        if version.changes.len() < MAX_LOGGED_CHANGES {
+        let limit = if waited {
+            MAX_LOGGED_CHANGES
+        } else {
+            MAX_KEPT_CHANGES
+        };
+        if version.changes.len() < limit {
             version.changes.push(change.clone());
+            version.logged_bytes = version.logged_bytes.saturating_add(bytes);
             return StreamNeed::Nothing;
         }
         self.version = None;
-        self.ask()
+        if waited {
+            self.ask()
+        } else {
+            StreamNeed::Nothing
+        }
     }
 }
 
@@ -138,10 +178,36 @@ mod tests {
         let _ = stream.wait(ViewerId(1));
         stream.publish(Bytes::from_static(b"v"));
         for change in 0..MAX_LOGGED_CHANGES {
-            assert_eq!(stream.log(&change), StreamNeed::Nothing);
+            assert_eq!(stream.log(&change, 0), StreamNeed::Nothing);
         }
 
-        assert_eq!(stream.log(&MAX_LOGGED_CHANGES), StreamNeed::Version);
+        assert_eq!(stream.log(&MAX_LOGGED_CHANGES, 0), StreamNeed::Version);
         assert!(!stream.is_ready());
+    }
+
+    #[test]
+    fn a_kept_version_serves_a_late_viewer_until_it_logs_too_many_changes() {
+        let cases = [(MAX_KEPT_CHANGES, true), (MAX_KEPT_CHANGES + 1, false)];
+        for (changes, kept) in cases {
+            let mut stream: ChunkStream<usize> = ChunkStream::default();
+            let _ = stream.wait(ViewerId(1));
+            stream.publish(Bytes::from_static(b"v"));
+            assert!(stream.hand_over(ViewerId(1), |_| {}));
+            for change in 0..changes {
+                assert_eq!(stream.log(&change, 0), StreamNeed::Nothing, "{changes}");
+            }
+
+            let need = stream.wait(ViewerId(2));
+            let mut served = None;
+            stream.hand_over(ViewerId(2), |version| served = Some(version.clone()));
+
+            let expected = kept.then(|| StreamVersion {
+                bytes: Bytes::from_static(b"v"),
+                changes: (0..changes).collect(),
+                logged_bytes: 0,
+            });
+            assert_eq!(served, expected, "{changes}");
+            assert_eq!(need == StreamNeed::Version, !kept, "{changes}");
+        }
     }
 }

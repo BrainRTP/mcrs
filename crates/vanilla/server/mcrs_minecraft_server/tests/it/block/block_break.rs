@@ -43,7 +43,7 @@ use mcrs_minecraft_server::{
 use mcrs_voxel::{BlockPos, BlockStateId, ColumnPos, LocalPos, SectionPos};
 
 use crate::host_app::{self, PlayServer};
-use crate::support::{Captured, Out, capture, rows_hold, run_case, ticks};
+use crate::support::{Captured, Out, WATCHER, capture, hears, rows_hold, run_case, ticks};
 
 const BREAKER: Uuid = Uuid::from_u128(1);
 const STONE: &str = "minecraft:stone";
@@ -56,10 +56,10 @@ enum Client {
     Watcher,
 }
 
-struct Breaker {
+pub(super) struct Breaker {
     anchor: Entity,
     session: PlayerSession,
-    dimension: Entity,
+    pub(super) dimension: Entity,
 }
 
 fn start(app: App) -> PlayServer {
@@ -71,7 +71,7 @@ fn start(app: App) -> PlayServer {
     server
 }
 
-fn server() -> PlayServer {
+pub(super) fn server() -> PlayServer {
     start(host_app::make_host_app())
 }
 
@@ -88,7 +88,7 @@ fn action(action: PlayerAction, pos: BlockPos, sequence: i32) -> ServerboundPlay
     }
 }
 
-fn default_state(server: &mut PlayServer, block: &str) -> BlockStateId {
+pub(super) fn default_state(server: &mut PlayServer, block: &str) -> BlockStateId {
     server
         .world()
         .resource::<Blocks>()
@@ -110,7 +110,11 @@ fn state_of(
         .unwrap()
 }
 
-fn part_state(server: &mut PlayServer, block: &str, values: &[(&str, &str)]) -> BlockStateId {
+pub(super) fn part_state(
+    server: &mut PlayServer,
+    block: &str,
+    values: &[(&str, &str)],
+) -> BlockStateId {
     let blocks = server.world().resource::<Blocks>();
     let entry = blocks.block(block).unwrap();
     values.iter().fold(
@@ -181,7 +185,7 @@ fn place(
     ticks(server, 2)
 }
 
-fn breaker_at(
+pub(super) fn breaker_at(
     server: &mut PlayServer,
     mode: GameMode,
     state: BlockStateId,
@@ -245,10 +249,10 @@ fn answer_for(out: &[Out], client: Client, pos: BlockPos) -> Vec<String> {
             {
                 describe(&packet.data, pos)
             }
-            (Out::Change(change), Client::Breaker(session)) if change.except != Some(session) => {
+            (Out::Change(change), Client::Breaker(session)) if hears(session, change) => {
                 describe(&change.payload, pos)
             }
-            (Out::Change(change), Client::Watcher) => describe(&change.payload, pos),
+            (Out::Change(change), Client::Watcher) if hears(WATCHER, change) => describe(&change.payload, pos),
             (Out::Ack(ack), Client::Breaker(session)) if ack.session == session => {
                 Some(format!("ack {}", ack.sequence))
             }
@@ -706,10 +710,10 @@ fn level_events(out: &[Out], client: Client) -> Vec<(BlockPos, i32)> {
             {
                 Some(&packet.data)
             }
-            (Out::Change(change), Client::Breaker(session)) if change.except != Some(session) => {
+            (Out::Change(change), Client::Breaker(session)) if hears(session, change) => {
                 Some(&change.payload)
             }
-            (Out::Change(change), Client::Watcher) => Some(&change.payload),
+            (Out::Change(change), Client::Watcher) if hears(WATCHER, change) => Some(&change.payload),
             _ => None,
         })
         .filter_map(|payload| match payload {

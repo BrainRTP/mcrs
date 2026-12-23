@@ -48,6 +48,19 @@ detection set to error.
 - **A fact that a packet states has no second message.** The code that routes the packet updates
   the state, so the order of the queue is the order of the facts.
 
+## Replies and caches
+
+- **A reply that crosses the dimension boundary names the request that it answers.** The two sides
+  run apart, so a reply to an older request can arrive after a newer request.
+- **A cache gets the lifetime of an entry from the sender.** A reference count can end an entry only
+  when the sender states that the packet owns its whole buffer. Another slice of the same buffer
+  also counts as an owner.
+
+- **The log of a column gets each block write in the step of the write.** Do not wait for the next
+  broadcast: a player can take the column between the two, and then keeps the old block.
+- **A method of the message type decides who gets the message.** `ColumnAudience::reaches` is that
+  method for a column change. The edge and the tests call it. A test does not restate the rule.
+
 ## Packets and hits
 
 - **A client packet takes effect in its observer.** Do not queue its state change for a later

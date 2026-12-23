@@ -1,8 +1,9 @@
 use bevy_app::{App, FixedPostUpdate, Plugin, Update};
 use bevy_ecs::message::signal_message_update_system;
 use bevy_ecs::query::{Changed, With};
-use bevy_ecs::schedule::common_conditions::{any_component_removed, any_match_filter};
+use bevy_ecs::schedule::common_conditions::{any_component_removed, any_match_filter, not};
 use bevy_ecs::schedule::{IntoScheduleConfigs, Schedule, SingleThreadedExecutor, SystemCondition};
+use bevy_ecs::system::Res;
 use mcrs_minecraft_engine_bus::OutboundPlayerPacket;
 use mcrs_minecraft_engine_connection::BridgeTelemetry;
 use mcrs_minecraft_engine_connection::ServerSideConnection;
@@ -18,6 +19,12 @@ use crate::latency::measure_latency;
 use crate::online_count;
 use mcrs_minecraft_protocol::{configuration, game};
 
+fn frames_held(frames: Res<bridge::BridgeFrames>) -> bool {
+    !frames.is_empty()
+}
+
+type Connected = (With<OutboundQueue>, With<ServerSideConnection>);
+
 pub struct BridgePlugin;
 
 impl Plugin for BridgePlugin {
@@ -29,6 +36,7 @@ impl Plugin for BridgePlugin {
         app.add_observer(measure_latency::<game::ServerboundKeepAlive>);
 
         app.init_resource::<bridge::PendingConnections>();
+        app.init_resource::<bridge::BridgeFrames>();
         let mut flush = Schedule::new(bridge::OutboundFlush);
         flush.set_executor(SingleThreadedExecutor::new());
         app.add_schedule(flush);
@@ -36,8 +44,9 @@ impl Plugin for BridgePlugin {
             bridge::OutboundFlush,
             (
                 bridge::bridge_outbound.run_if(messages_pending::<OutboundPlayerPacket>),
-                bridge::dispatch_encode
-                    .run_if(any_match_filter::<(With<OutboundQueue>, With<ServerSideConnection>)>),
+                bridge::dispatch_encode.run_if(any_match_filter::<Connected>),
+                bridge::release_frames
+                    .run_if(not(any_match_filter::<Connected>).and_then(frames_held)),
             )
                 .chain(),
         );
