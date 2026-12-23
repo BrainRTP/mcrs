@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
+use mcrs_minecraft_protocol_layout::Layout;
 
-use mcrs_minecraft_chunk::POSITION_BYTES;
+use mcrs_minecraft_chunk::{NON_AIR_COUNT_BYTES, POSITION_BYTES};
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::Decode;
 use mcrs_minecraft_protocol::PacketSide;
@@ -8,21 +9,29 @@ use mcrs_minecraft_protocol::VarInt;
 use mcrs_minecraft_protocol::configuration::ServerboundSelectKnownPacks;
 use mcrs_minecraft_protocol::frame::Translated;
 use mcrs_minecraft_protocol::nbt::nbt_tag::NbtTag;
+use mcrs_minecraft_protocol_translation_core::Part;
 use mcrs_minecraft_protocol_translation_core::{
     Editor, Edits, Frame, HopContext, MALFORMED, Phase, Plan, Records, SessionState,
     TranslateError, drop_unmapped, renumber,
 };
 
 use crate::chunk::{
-    LevelEvents, block_entity_counted, block_entity_nbt, block_entity_types, map_section_updates,
+    LevelEvents, SectionCounts, block_entities, block_entity_counted, block_entity_nbt,
+    block_entity_types, map_chunk_sections, map_section_updates,
 };
-use crate::command_tree::{NodeChecks, command_nodes, parser, suggestion_name};
+use crate::command_tree::{NodeChecks, argument_parser, command_nodes, suggestion_name};
 use crate::item_packets::{
-    HiddenWindows, WindowEnd, clears_creative_slot, creative_slot, item_packet, item_route,
+    ClientStack, CreativeSlot, HiddenWindows, WindowEnd, advancements, clears_creative_slot,
+    creative_slot, item_packet, item_route,
 };
+use crate::particles::{map_sound, sound_key_field, sound_source_field};
 use crate::stack::{StackRules, Stacks};
-use crate::text::Hovers;
+use crate::text::{Hovers, KeySubstitute, same_key};
 use crate::walk::walk;
+
+const STOPS_SOURCE: u8 = 1;
+const STOPS_SOUND: u8 = 2;
+const ITEM: &str = "minecraft:item";
 
 pub struct Ctx<'c, S> {
     pub hop: &'c HopContext,
@@ -103,7 +112,13 @@ pub fn hidden_window(
 }
 
 pub fn commands<S>(c: &mut Ctx<'_, S>, frame: Frame<'_>) -> Result<Handled, TranslateError> {
-    command_tree(c, frame, NodeChecks::Lenient, parser, suggestion_name)
+    command_tree(
+        c,
+        frame,
+        NodeChecks::Lenient,
+        argument_parser,
+        suggestion_name,
+    )
 }
 
 pub fn command_tree<S>(
@@ -113,13 +128,27 @@ pub fn command_tree<S>(
     parser: fn(&HopContext, &SessionState, &mut Editor<'_, '_>) -> Result<(), TranslateError>,
     suggestions: fn(&mut Editor<'_, '_>) -> Result<(), TranslateError>,
 ) -> Result<Handled, TranslateError> {
+    command_tree_with(c, frame, checks, parser, suggestions, |_, _, _| Ok(()))
+}
+
+pub type NodeFinish =
+    for<'a> fn(&mut Editor<'a, '_>, &Part<'a, u8>, Option<&'a [u8]>) -> Result<(), TranslateError>;
+
+pub fn command_tree_with<S>(
+    c: &mut Ctx<'_, S>,
+    frame: Frame<'_>,
+    checks: NodeChecks,
+    parser: fn(&HopContext, &SessionState, &mut Editor<'_, '_>) -> Result<(), TranslateError>,
+    suggestions: fn(&mut Editor<'_, '_>) -> Result<(), TranslateError>,
+    finish: NodeFinish,
+) -> Result<Handled, TranslateError> {
     let target = c.target()?;
     let hop = c.hop;
     let session = &mut *c.session;
     let mut edits = core::mem::take(&mut session.edits);
     let state = &*session;
     let written = c.out.edit_changed(&mut edits, target, frame.body, |e| {
-        command_nodes(e, checks, |e| parser(hop, state, e), suggestions)
+        command_nodes(e, checks, |e| parser(hop, state, e), suggestions, finish)
     });
     session.edits = edits;
     written.map(Handled::edited)
@@ -186,6 +215,28 @@ pub fn level_particles<S>(
     .map(Handled::edited)
 }
 
+pub fn level_chunk<S>(
+    c: &mut Ctx<'_, S>,
+    frame: Frame<'_>,
+    keys: fn(&mut NbtTag) -> u64,
+) -> Result<Handled, TranslateError> {
+    const COUNTS: SectionCounts = SectionCounts {
+        read: NON_AIR_COUNT_BYTES,
+        kept: NON_AIR_COUNT_BYTES,
+    };
+    let target = c.target()?;
+    let types = block_entity_types(c.hop)?;
+    let states = &c.hop.down.block_state;
+    let scratch = &mut c.session.scratch;
+    let degraded = &mut c.session.counters.degraded;
+    c.out
+        .edit_changed(&mut c.session.edits, target, frame.body, |e| {
+            map_chunk_sections(e, scratch, states, COUNTS)?;
+            block_entities(e, &types, keys, |_, _| Ok(0), degraded)
+        })
+        .map(Handled::edited)
+}
+
 pub fn explode<S>(
     c: &mut Ctx<'_, S>,
     frame: Frame<'_>,
@@ -207,6 +258,23 @@ pub fn creative_slot_packet<S>(
     frame: Frame<'_>,
     rules: &StackRules,
 ) -> Result<Handled, TranslateError> {
+    creative_stack(c, frame, rules, ClientStack::WithLengths)
+}
+
+pub fn bare_creative_slot_packet<S>(
+    c: &mut Ctx<'_, S>,
+    frame: Frame<'_>,
+    rules: &StackRules,
+) -> Result<Handled, TranslateError> {
+    creative_stack(c, frame, rules, ClientStack::Bare)
+}
+
+fn creative_stack<S>(
+    c: &mut Ctx<'_, S>,
+    frame: Frame<'_>,
+    rules: &StackRules,
+    form: ClientStack,
+) -> Result<Handled, TranslateError> {
     if clears_creative_slot(frame.body)? {
         return Ok(Handled::Unchanged);
     }
@@ -219,11 +287,97 @@ pub fn creative_slot_packet<S>(
         &mut stacks,
         &mut session.edits,
         &mut session.scratch,
-        target,
-        frame.body,
+        &CreativeSlot {
+            packet: target,
+            form,
+            body: frame.body,
+        },
         &mut c.out,
     )
     .map(|()| Handled::Done)
+}
+
+pub fn advancements_packet<S>(
+    c: &mut Ctx<'_, S>,
+    frame: Frame<'_>,
+    rules: &StackRules,
+    tail: impl FnOnce(&mut Stacks<'_>, &mut Editor<'_, '_>) -> Result<(), TranslateError>,
+) -> Result<Handled, TranslateError> {
+    let target = c.target()?;
+    let DownWalk {
+        mut stacks,
+        edits,
+        out,
+        ..
+    } = c.down_walk();
+    out.edit_changed(edits, target, frame.body, |e| {
+        advancements(rules, &mut stacks, e)?;
+        tail(&mut stacks, e)
+    })
+    .map(Handled::edited)
+}
+
+pub fn sound<S>(
+    c: &mut Ctx<'_, S>,
+    frame: Frame<'_>,
+    table: &[KeySubstitute],
+    source: impl Fn(i32) -> i32,
+) -> Result<Handled, TranslateError> {
+    let target = c.target()?;
+    let DownWalk {
+        mut stacks,
+        edits,
+        out,
+        ..
+    } = c.down_walk();
+    out.edit_changed(edits, target, frame.body, |e| {
+        map_sound(&mut stacks, table, e)?;
+        sound_source_field(e, source)
+    })
+    .map(Handled::edited)
+}
+
+pub fn stop_sound<S>(
+    c: &mut Ctx<'_, S>,
+    frame: Frame<'_>,
+    table: &[KeySubstitute],
+    source: impl Fn(i32) -> i32,
+) -> Result<Handled, TranslateError> {
+    let target = c.target()?;
+    c.out
+        .edit_changed(&mut c.session.edits, target, frame.body, |e| {
+            let flags = *e.read::<u8>()?.value();
+            if flags & STOPS_SOURCE != 0 {
+                sound_source_field(e, source)?;
+            }
+            if flags & STOPS_SOUND != 0 {
+                sound_key_field(table, e)?;
+            }
+            Ok(())
+        })
+        .map(Handled::edited)
+}
+
+pub fn item_cooldown<S>(
+    c: &mut Ctx<'_, S>,
+    frame: Frame<'_>,
+    table: &[KeySubstitute],
+) -> Result<Handled, TranslateError> {
+    let target = c.target()?;
+    let mut input = frame.body;
+    let group = <&str>::decode(&mut input).map_err(|_| MALFORMED)?;
+    let Some(row) = table
+        .iter()
+        .find(|row| row.registry == ITEM && same_key(row.key, group))
+    else {
+        return Ok(Handled::Pass);
+    };
+    c.out.edit(&mut c.session.edits, target, frame.body, |e| {
+        let field = e.read::<&str>()?;
+        e.replace(&field, &row.substitute)?;
+        e.read::<VarInt>().map(drop)
+    })?;
+    Ok(Handled::Done)
 }
 
 pub fn block_entity_data(
@@ -472,6 +626,35 @@ fn items<S>(
         frame.body,
         out,
     )?;
+    Ok(Handled::Done)
+}
+
+pub fn walk_after_leading_var_int<S>(
+    c: &mut Ctx<'_, S>,
+    frame: Frame<'_>,
+    hovers: &Hovers,
+    rules: &StackRules,
+) -> Result<Handled, TranslateError> {
+    let layouts = c.hop.down.from;
+    let target = c.target()?;
+    let packet = layouts
+        .packet(ConnectionState::Game, PacketSide::Clientbound, frame.id)
+        .ok_or(TranslateError::Internal)?;
+    let Layout::Record([Layout::VarInt, tail @ ..]) = &packet.layout else {
+        return Err(TranslateError::Internal);
+    };
+    let tail = Layout::Record(tail);
+    let DownWalk {
+        stacks, edits, out, ..
+    } = c.down_walk();
+    let mut degraded = 0;
+    out.edit(edits, target, frame.body, |e| {
+        let leading = e.read::<VarInt>()?;
+        e.remove(&leading)?;
+        degraded = walk(layouts, &tail, hovers, rules, stacks, e)?;
+        Ok(())
+    })?;
+    c.session.count_degraded(degraded);
     Ok(Handled::Done)
 }
 

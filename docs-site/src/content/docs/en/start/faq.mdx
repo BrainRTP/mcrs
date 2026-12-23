@@ -62,7 +62,7 @@ The native client has also been checked on Windows in a release build with a GTX
 
 ## Which game version?
 
-One version, {fact('snapshot')}, which is set in `assets/minecraft/version.json`. Old clients and worlds of other data versions do not work, and there are no datafixers.[^388][^412] The plan is to translate older client versions at the network edge.[^537]
+One version, {fact('snapshot')}, which is set in `assets/minecraft/version.json`. Clients of older releases, down to 1.21.4, join through a translator at the network edge.[^537] Worlds of other data versions do not work, and there are no datafixers.[^388][^412]
 
 ## Is it legal?
 
@@ -87,7 +87,7 @@ Watch issues on GitHub, follow the tags feed or join [Discord](https://discord.g
 [^437]: <Status issue={437} /> The decision that there is no facade or API crate, and the crates and plugins are the public surface.
 [^388]: <Status issue={388} /> The decision that saves are read at exactly the targeted data version, with no datafixers.
 [^412]: <Status issue={412} /> The decision to target one version at a time, with no backward compatibility.
-[^537]: <Status issue={537} /> The decision that the network edge translates client protocols down to 1.21.6.
+[^537]: <Status issue={537} /> The decision that the network edge translates client protocols down to 1.21.4.
 [^321]: <Status issue={321} /> Tracks making the protocol, network and game data crates ready to publish.
 [^287]: <Status issue={287} /> Tracks the minimal server, lobby and arena examples.
 [^1057]: <Status pr={1057} state="works" /> Records the native startup and local-server join checks on Windows.

@@ -33,6 +33,8 @@ pub(crate) static HOVERS: Hovers = Hovers {
     uuid: any_uuid,
     atlases: &[],
     objects: ObjectContent::Keep,
+    removed_clicks: &[],
+    events: None,
 };
 
 const TYPE: &str = "type";

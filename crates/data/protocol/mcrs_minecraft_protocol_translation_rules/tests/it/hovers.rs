@@ -38,6 +38,8 @@ fn hovers(item: fn(&Hovers, &mut NbtCompound) -> HoverItem) -> Hovers {
             substitute: "minecraft:old_atlas",
         }],
         objects: ObjectContent::Keep,
+        removed_clicks: &[],
+        events: None,
     }
 }
 

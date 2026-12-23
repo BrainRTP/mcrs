@@ -24,6 +24,8 @@ pub(crate) static HOVERS: Hovers = Hovers {
     uuid: any_uuid,
     atlases: &[],
     objects: ObjectContent::Keep,
+    removed_clicks: &[],
+    events: None,
 };
 
 pub(crate) fn down(registry: &str, body: &mut NbtTag) -> u64 {

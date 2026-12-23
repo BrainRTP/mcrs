@@ -4,7 +4,9 @@ use mcrs_minecraft_fixtures::workspace_root;
 
 use crate::error::TranslationError;
 
+mod default_wire;
 mod error;
+mod hidden_default;
 mod remap;
 mod rust_tables;
 

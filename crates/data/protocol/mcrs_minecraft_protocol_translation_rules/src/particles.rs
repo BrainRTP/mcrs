@@ -1,18 +1,15 @@
-use crate::stack::Stacks;
+use crate::stack::{StackWalk, Stacks};
+use crate::text::KeySubstitute;
 use mcrs_minecraft_particle::{OptionsForm, skip_options};
 use mcrs_minecraft_particle_key::particle_type_keys::ParticleType;
 use mcrs_minecraft_protocol::VarInt;
 use mcrs_minecraft_protocol_layout::Layouts;
-use mcrs_minecraft_protocol_translation_core::{EXPLOSION_HEAD_BYTES, KNOCKBACK_BYTES};
+use mcrs_minecraft_protocol_translation_core::{
+    EXPLOSION_CENTER_BYTES, EXPLOSION_HEAD_BYTES, KNOCKBACK_BYTES,
+};
 use mcrs_minecraft_protocol_translation_core::{
     Editor, MALFORMED, Part, SoundHolder, TranslateError, sound_holder,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OptionsLoss {
-    Counted,
-    Silent,
-}
 
 fn key_of(layouts: &Layouts, id: u32) -> Option<ParticleType> {
     match layouts.particle_types {
@@ -30,10 +27,20 @@ fn id_of(layouts: &Layouts, key: ParticleType) -> Option<u32> {
     }
 }
 
-fn options_lost(from: &Layouts, to: &Layouts, id: u32) -> Result<bool, TranslateError> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OptionsFate {
+    Kept,
+    Lost,
+    GoWithKey,
+}
+
+fn options_fate(from: &Layouts, to: &Layouts, id: u32) -> Result<OptionsFate, TranslateError> {
     let table = to.particles.ok_or(TranslateError::Internal)?;
-    let target = key_of(from, id).and_then(|key| id_of(to, key));
-    Ok(target.is_none_or(|target| table.form(target).is_none()))
+    Ok(match key_of(from, id).and_then(|key| id_of(to, key)) {
+        None => OptionsFate::GoWithKey,
+        Some(target) if table.form(target).is_none() => OptionsFate::Lost,
+        Some(_) => OptionsFate::Kept,
+    })
 }
 
 pub(crate) fn particle_options(
@@ -41,7 +48,6 @@ pub(crate) fn particle_options(
     e: &mut Editor<'_, '_>,
     id: u32,
     stack: impl FnOnce(&mut Stacks<'_>, &mut Editor<'_, '_>) -> Result<(), TranslateError>,
-    loss: OptionsLoss,
 ) -> Result<(), TranslateError> {
     let remaps = stacks.remaps();
     let (from, to) = (remaps.from, remaps.to);
@@ -49,12 +55,13 @@ pub(crate) fn particle_options(
     let Some(form) = table.form(id) else {
         return Ok(());
     };
-    if !options_lost(from, to, id)? {
+    let fate = options_fate(from, to, id)?;
+    if fate == OptionsFate::Kept {
         return read_options(stacks, e, form, stack);
     }
     let options = e.span(|e| read_options(stacks, e, form, stack))?;
     e.remove(&options)?;
-    if loss == OptionsLoss::Counted {
+    if fate == OptionsFate::Lost {
         stacks.count(1);
     }
     Ok(())
@@ -82,10 +89,9 @@ pub fn map_particle(
     stacks: &mut Stacks<'_>,
     e: &mut Editor<'_, '_>,
     stack: impl FnOnce(&mut Stacks<'_>, &mut Editor<'_, '_>) -> Result<(), TranslateError>,
-    loss: OptionsLoss,
 ) -> Result<(), TranslateError> {
     map_particle_with(stacks, e, |stacks, e, id| {
-        particle_options(stacks, e, id, stack, loss)
+        particle_options(stacks, e, id, stack)
     })
 }
 
@@ -101,13 +107,16 @@ pub(crate) fn map_particle_with(
     options(stacks, e, id)
 }
 
-pub fn map_sound(stacks: &mut Stacks<'_>, e: &mut Editor<'_, '_>) -> Result<(), TranslateError> {
+pub fn map_sound(
+    stacks: &mut Stacks<'_>,
+    table: &[KeySubstitute],
+    e: &mut Editor<'_, '_>,
+) -> Result<(), TranslateError> {
     let holder = e.read::<VarInt>()?;
     if holder.value().0 == 0 {
-        let length = e.length()?;
-        e.bytes(*length.value())?;
+        sound_key_field(table, e)?;
         if e.read::<u8>()?.value() != &0 {
-            e.bytes(4)?;
+            e.bytes(size_of::<f32>())?;
         }
         return Ok(());
     }
@@ -141,13 +150,54 @@ pub fn map_explosion(
         e.bytes(KNOCKBACK_BYTES)?;
     }
     particle(stacks, e)?;
-    map_sound(stacks, e)?;
-    let block_particles = e.read::<VarInt>()?.value().0;
+    map_sound(stacks, &[], e)?;
+    let block_particles = *e.length()?.value();
     for _ in 0..block_particles {
         particle(stacks, e)?;
         e.bytes(BLOCK_PARTICLE_FACTOR_BYTES)?;
         e.read::<VarInt>()?;
     }
+    if !e.rest().is_empty() {
+        return Err(MALFORMED);
+    }
+    Ok(())
+}
+
+pub(crate) fn sound_key_field(
+    table: &[KeySubstitute],
+    e: &mut Editor<'_, '_>,
+) -> Result<(), TranslateError> {
+    let field = e.read::<&str>()?;
+    match KeySubstitute::rows(table, field.value()).first() {
+        Some(row) => e.replace(&field, &row.substitute),
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn sound_source_field(
+    e: &mut Editor<'_, '_>,
+    source: impl Fn(i32) -> i32,
+) -> Result<(), TranslateError> {
+    let field = e.read::<VarInt>()?;
+    let mapped = source(field.value().0);
+    if mapped != field.value().0 {
+        e.replace_var_int(&field, mapped)?;
+    }
+    Ok(())
+}
+
+pub fn map_explosion_without_blocks(
+    stacks: &mut Stacks<'_>,
+    table: &[KeySubstitute],
+    e: &mut Editor<'_, '_>,
+    walk: StackWalk,
+) -> Result<(), TranslateError> {
+    e.bytes(EXPLOSION_CENTER_BYTES)?;
+    if *e.read::<u8>()?.value() != 0 {
+        e.bytes(KNOCKBACK_BYTES)?;
+    }
+    map_particle(stacks, e, walk)?;
+    map_sound(stacks, table, e)?;
     if !e.rest().is_empty() {
         return Err(MALFORMED);
     }
