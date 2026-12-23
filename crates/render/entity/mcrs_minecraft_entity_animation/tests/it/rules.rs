@@ -57,7 +57,7 @@ impl Fixture {
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let file: GeometryFile = GEOMETRY.parse().unwrap();
         let geometry = file.geometries[0].bake(&mut Vec::new()).unwrap();
-        let entity = EntityAnimation::new(&rig);
+        let entity = EntityAnimation::new(&rig, 0);
         Self {
             rig,
             geometry,
@@ -187,6 +187,52 @@ fn a_start_delay_holds_the_time_and_a_weight_of_zero_restarts_the_clip() {
     fixture.frame(50.0, true);
     close(fixture.frame(70.0, true)[1], Vec3::ZERO);
     close(fixture.frame(80.0, true)[1], Vec3::new(5.0, 0.0, 0.0));
+}
+
+#[test]
+fn a_weight_follows_a_variable_that_a_channel_writes() {
+    let mut fixture = Fixture::new(
+        r#"{"animate": ["a", {"b": "v.n < 2"}]}"#,
+        r#"{
+            "animation.test.a": {"loop": true, "bones": {"bone": {"position": ["v.n = v.n + 1; return 0;", 0, 0]}}},
+            "animation.test.b": {"loop": true, "bones": {"bone": {"position": [0, 4, 0]}}}
+        }"#,
+    );
+    let shown = Vec3::new(0.0, 4.0, 0.0);
+    close(fixture.frame(0.0, false)[1], shown);
+    close(fixture.frame(0.0, false)[1], shown);
+    close(fixture.frame(0.0, false)[1], Vec3::ZERO);
+}
+
+#[test]
+fn a_weight_follows_a_variable_that_an_earlier_clip_writes_in_the_same_frame() {
+    for (field, expected) in [
+        (
+            r#""blend_weight": "v.x = q.life_time > 0.4; return 1;""#,
+            [0.0, 1.0],
+        ),
+        (
+            r#""anim_time_update": "v.x = q.life_time > 0.4; return 0;""#,
+            [0.0, 1.0],
+        ),
+        (
+            r#""animation_length": 0.5, "loop_delay": "v.x = 1; return 0;""#,
+            [0.0, 1.0],
+        ),
+        (r#""start_delay": "v.x = 1; return 0;""#, [1.0, 0.0]),
+    ] {
+        let mut fixture = Fixture::new(
+            r#"{"pre_animation": ["v.x = 0;"], "animate": ["a", {"b": "v.x"}]}"#,
+            &format!(
+                r#"{{
+                    "animation.test.a": {{"loop": true, {field}, "bones": {{}}}},
+                    "animation.test.b": {{"loop": true, "bones": {{"bone": {{"position": [1, 0, 0]}}}}}}
+                }}"#
+            ),
+        );
+        let shown = [0.0, 20.0].map(|clock| fixture.frame(clock, false)[1].x);
+        assert_eq!(shown, expected, "{field}");
+    }
 }
 
 #[test]

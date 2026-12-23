@@ -128,9 +128,13 @@ Provenance: `documentation`. Kind: semantic. Confidence: high.
   3. Each element can be a number or an expression.
   4. A channel that is a value, and not an object of keyframes, is one keyframe at time 0.
   5. Another form is a content error. The client ignores the channel.
-- **Postconditions:** each value is a vector of three expressions.
+  6. When `n` is an expression, the client evaluates it one time for each sample of the value. The
+     three axes use the same result.
+  7. When the expression `n` reads `this`, item 6 does not apply. The client evaluates it one time
+     for each axis, because `this` has a different value on each axis (EANIM-BLEND-001).
+- **Postconditions:** each value gives one number for each axis.
 
-Provenance: `documentation`. Kind: semantic. Confidence: high.
+Provenance: `documentation` for 1 to 5; `design` for 6 and 7. Kind: semantic. Confidence: high.
 
 ### EANIM-KEY-003: Keyframes
 
@@ -310,17 +314,22 @@ its start.
      - scale: `scl = scl · (1 + (v − 1) · w)`, for each axis.
      `w` is the weight of the instance and `v` is the sample.
   4. `this` in an expression of a channel is the value of that axis of that channel of the
-     bone before the instance applies it. The value is in file space.
-  5. A sample that is not finite on an axis changes nothing on that axis. On a GPU, the pose pass clamps each sampled value to `[−1e6, 1e6]`. A NaN gives an unspecified finite value in that range. (`molang.md`,
-     MOL-NUM-005, item 7).
+     bone before the instance applies it. The value is in file space. When an entity draws more
+     than one layer, the rest rotation is that of the first drawn layer that has the bone.
+  5. A sample that is not finite on an axis changes nothing on that axis. Two exceptions
+     apply to a channel that runs on a GPU:
+     - An overflow gives an unspecified finite value in `[−1e6, 1e6]` (`molang.md`, MOL-NUM-005,
+       items 6 and 7).
+     - A variable or a query that is not finite is `0.0` in a rotation or position channel
+       (MOL-NUM-005, item 4). This exception does not apply to a scale channel.
   6. After the last instance, the client converts the pose to internal space
      (`entity-geometry.md`, EGEO-SPACE-002). The bone transform (EGEO-POSE-001) uses it.
 - **Postconditions:** the order of two instances changes the pose only through `this` and
   through EANIM-BLEND-003.
 
 Provenance: `documentation` for 1 to 4 (the format reference adds rotation and position per
-axis, and starts from the rest pose); `design` for the scale and for 5 (EANIM-DEV-001).
-Kind: semantic. Confidence: medium.
+axis, and starts from the rest pose); `design` for the scale, for the layer of the rest rotation
+in 4 and for 5 (EANIM-DEV-001). Kind: semantic. Confidence: medium.
 
 ### EANIM-BLEND-002: The play list and the weights
 
@@ -336,8 +345,9 @@ Kind: semantic. Confidence: medium.
      the `animate` entry, the weight of each state entry on the path, the cross-fade factor
      of each state on the path (EANIM-CTRL-003), and the `blend_weight` of the clip.
   5. The client evaluates each weight expression in each frame. An absent weight is 1.
-  6. An instance with a weight of 0 is not in the play list. Its channels are not evaluated.
-- **Postconditions:** each instance in the play list has a weight that is not 0.
+  6. An instance with a weight that is 0 or not finite is not in the play list. Its channels are
+     not evaluated.
+- **Postconditions:** each instance in the play list has a finite weight that is not 0.
 
 Provenance: `documentation`. Kind: semantic. Confidence: high.
 

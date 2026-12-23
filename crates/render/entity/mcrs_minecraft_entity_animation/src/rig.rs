@@ -1,7 +1,9 @@
 use mcrs_minecraft_pack_file::{
     ClientEntityFile, DiagnosticKind, FieldCompiler, PackDiagnostic, SCALE_FIELDS,
 };
-use mcrs_molang::{Accesses, Expression, QueryRegistry, QuerySlot, VariableLayout, VariableSlot};
+use mcrs_molang::{
+    Accesses, Expression, QueryRegistry, QuerySlot, Rate, VariableLayout, VariableSlot,
+};
 
 use crate::clip::Clip;
 use crate::clip_library::ClipLibrary;
@@ -59,6 +61,7 @@ pub struct Rig {
     pub(crate) initialize: Option<Expression>,
     pub(crate) pre_animation: Option<Script>,
     pub(crate) scale: Script,
+    pub(crate) weights: Evaluation,
     pub(crate) layout: VariableLayout,
     pub(crate) queries: QueryBindings,
 }
@@ -71,7 +74,8 @@ impl Rig {
     ) -> Self {
         let mut registry = EntityQuery::registry();
         let mut layout = VariableLayout::new();
-        let mut compiler = FieldCompiler::new(&mut registry, &mut layout, diagnostics);
+        let mut compiler =
+            FieldCompiler::new(&mut registry, &mut layout, diagnostics).with_random_stream();
         let identifier = definition.identifier.as_str();
         let scripts = &definition.scripts;
         let initialize = (!scripts.initialize.is_empty()).then(|| {
@@ -124,6 +128,7 @@ impl Rig {
         let pre_animation =
             pre_animation.map(|expression| Script::new(&compiler, vec![expression]));
         let scale = Script::new(&compiler, scale);
+        let weights = weights_evaluation(&compiler, &animate, &clips);
         let queries = bindings(&registry);
         Self {
             identifier: identifier.into(),
@@ -133,6 +138,7 @@ impl Rig {
             initialize,
             pre_animation,
             scale,
+            weights,
             layout,
             queries,
         }
@@ -174,6 +180,56 @@ impl Rig {
             .iter()
             .find(|host| host.slot == slot)
             .map(|host| host.query)
+    }
+
+    #[must_use]
+    pub fn changes_only_on_ticks(&self, expression: &Expression) -> bool {
+        let accesses = expression.accesses();
+        !accesses.draws_random
+            && self.inputs_change_only_on_ticks(&accesses.queries_read, &accesses.variables_read)
+    }
+
+    #[must_use]
+    pub fn variable_changes_only_on_ticks(&self, slot: VariableSlot) -> bool {
+        let writes =
+            |expression: &Expression| expression.accesses().variables_written.contains(&slot);
+        if self.playback_expressions().any(writes) {
+            return false;
+        }
+        let Some(script) = &self.pre_animation else {
+            return true;
+        };
+        if !script.expressions.iter().any(writes) {
+            return true;
+        }
+        match &script.evaluation {
+            Evaluation::EveryFrame => false,
+            Evaluation::OnChange { queries, variables } => {
+                self.inputs_change_only_on_ticks(queries, variables)
+            }
+        }
+    }
+
+    fn inputs_change_only_on_ticks(
+        &self,
+        queries: &[QuerySlot],
+        variables: &[VariableSlot],
+    ) -> bool {
+        queries.iter().all(|slot| {
+            self.slot_query(*slot)
+                .is_some_and(|query| query.rate() == Rate::EntityTick)
+        }) && variables
+            .iter()
+            .all(|slot| self.variable_changes_only_on_ticks(*slot))
+    }
+
+    fn playback_expressions(&self) -> impl Iterator<Item = &Expression> {
+        let weights = self.animate.iter().map(|entry| &entry.weight);
+        let clips = self
+            .clips
+            .iter()
+            .flat_map(|clip| clip.play_expressions().chain(clip.channel_expressions()));
+        self.scale.expressions.iter().chain(weights).chain(clips)
     }
 }
 
@@ -250,23 +306,55 @@ fn bindings(registry: &QueryRegistry) -> QueryBindings {
     bindings
 }
 
-impl Script {
-    fn new(compiler: &FieldCompiler<'_>, expressions: Vec<Expression>) -> Self {
+fn weights_evaluation(
+    compiler: &FieldCompiler<'_>,
+    animate: &[AnimateEntry],
+    clips: &[Clip],
+) -> Evaluation {
+    let evaluation = Evaluation::of(compiler, animate.iter().map(|entry| &entry.weight));
+    let Evaluation::OnChange { variables, .. } = &evaluation else {
+        return evaluation;
+    };
+    let changes_between_weights = clips
+        .iter()
+        .flat_map(Clip::play_expressions)
+        .flat_map(|expression| &expression.accesses().variables_written)
+        .any(|slot| variables.contains(slot));
+    if changes_between_weights {
+        Evaluation::EveryFrame
+    } else {
+        evaluation
+    }
+}
+
+impl Evaluation {
+    fn of<'a>(
+        compiler: &FieldCompiler<'_>,
+        expressions: impl IntoIterator<Item = &'a Expression>,
+    ) -> Self {
         let mut accesses = Accesses::default();
-        for expression in &expressions {
+        for expression in expressions {
             accesses.merge(expression.accesses());
         }
-        let evaluation = if accesses.reads_own_write() || compiler.has_other_writer(&accesses) {
-            Evaluation::EveryFrame
+        if accesses.draws_random
+            || accesses.reads_own_write()
+            || compiler.has_other_writer(&accesses)
+        {
+            Self::EveryFrame
         } else {
-            Evaluation::OnChange {
+            Self::OnChange {
                 queries: accesses.queries_read,
                 variables: accesses.variables_read,
             }
-        };
+        }
+    }
+}
+
+impl Script {
+    fn new(compiler: &FieldCompiler<'_>, expressions: Vec<Expression>) -> Self {
         Self {
+            evaluation: Evaluation::of(compiler, &expressions),
             expressions,
-            evaluation,
         }
     }
 }

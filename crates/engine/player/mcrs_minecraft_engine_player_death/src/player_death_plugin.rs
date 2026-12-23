@@ -9,11 +9,10 @@ use bevy_app::{App, FixedUpdate, Plugin};
 use bevy_ecs::schedule::common_conditions::{any_with_component, on_message};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemCondition};
 use mcrs_minecraft_engine_damage::{DamagePlugin, DamageSet, Damaged, Died, RespawnRequest};
-use mcrs_minecraft_engine_entity::ChangeDimensionRequest;
 use mcrs_minecraft_engine_mob_attributes::MobAttributesPlugin;
 use mcrs_minecraft_engine_player::PoseSystems;
+use mcrs_minecraft_engine_player_flow::EnterLevelSet;
 use mcrs_minecraft_engine_player_state::OwnAttributesSet;
-use mcrs_minecraft_engine_shared::PlayerEnteredWorld;
 use mcrs_minecraft_engine_tick::TickSet;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -49,7 +48,7 @@ impl Plugin for PlayerDeathPlugin {
             FixedUpdate,
             PlayerDeathSet::Describe
                 .in_set(TickSet::WorldWrite)
-                .after(DamageSet::Apply),
+                .after(DamageSet::Report),
         );
         app.add_systems(
             FixedUpdate,
@@ -57,7 +56,6 @@ impl Plugin for PlayerDeathPlugin {
                 .run_if(on_message::<Died>.or_else(on_message::<DeathMessage>))
                 .in_set(PlayerDeathSet::Notify)
                 .after(PlayerDeathSet::Describe)
-                .after(DamageSet::Report)
                 .after(send_health),
         );
         app.configure_sets(
@@ -80,8 +78,6 @@ impl Plugin for PlayerDeathPlugin {
                 .in_set(TickSet::Project),
         );
         app.add_message::<RespawnRequest>();
-        app.add_message::<ChangeDimensionRequest>();
-        app.add_message::<PlayerEnteredWorld>();
         app.add_systems(
             FixedUpdate,
             (
@@ -90,7 +86,14 @@ impl Plugin for PlayerDeathPlugin {
             )
                 .chain()
                 .in_set(TickSet::WorldWrite)
-                .after(DamageSet::PlayerCount)
+                .after(DamageSet::Report)
+                .before(DamageSet::Requests),
+        );
+        app.configure_sets(
+            FixedUpdate,
+            EnterLevelSet
+                .in_set(TickSet::WorldWrite)
+                .after(respawn_players)
                 .before(DamageSet::Requests),
         );
     }

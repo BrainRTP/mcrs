@@ -40,6 +40,25 @@ pub struct Clip {
 }
 
 impl Clip {
+    pub(crate) fn play_expressions(&self) -> impl Iterator<Item = &Expression> {
+        let time_update = match &self.time_update {
+            TimeUpdate::Clock => None,
+            TimeUpdate::Expression(expression) => Some(expression),
+        };
+        [&self.start_delay, &self.loop_delay, &self.blend_weight]
+            .into_iter()
+            .chain(time_update)
+    }
+
+    pub(crate) fn channel_expressions(&self) -> impl Iterator<Item = &Expression> {
+        self.bones
+            .iter()
+            .flat_map(|bone| [&bone.rotation, &bone.position, &bone.scale])
+            .flatten()
+            .flat_map(|channel| &channel.keyframes)
+            .flat_map(|key| key.pre.axes().into_iter().chain(key.post.axes()))
+    }
+
     pub(crate) fn compile(
         identifier: &str,
         object: &JsonObject,

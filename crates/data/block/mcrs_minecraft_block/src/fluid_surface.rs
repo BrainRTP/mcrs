@@ -5,6 +5,7 @@ use mcrs_minecraft_core::Direction;
 use mcrs_voxel::{BlockPos, BlockStateId};
 
 const FLUID_BOX_INSET: f64 = 0.001;
+const LOADED_MARGIN: f64 = 1.0;
 
 #[must_use]
 pub fn fluid_height(defs: &BlockDefinitions, fluid: FluidState, above: BlockStateId) -> f64 {
@@ -19,12 +20,12 @@ pub fn fluid_height(defs: &BlockDefinitions, fluid: FluidState, above: BlockStat
     }
 }
 
-pub fn in_water(
+pub fn camera_in_water(
     defs: &BlockDefinitions,
-    point: DVec3,
+    camera: DVec3,
     read: impl Fn(BlockPos) -> Option<BlockStateId>,
 ) -> bool {
-    water_surface(defs, BlockPos::from(point), &read).is_some_and(|surface| point.y < surface)
+    water_surface(defs, BlockPos::from(camera), &read).is_some_and(|surface| camera.y < surface)
 }
 
 pub fn body_in_water(
@@ -33,12 +34,45 @@ pub fn body_in_water(
     max: DVec3,
     read: impl Fn(BlockPos) -> Option<BlockStateId>,
 ) -> bool {
-    let min = min + FLUID_BOX_INSET;
-    let (first, last) = (BlockPos::from(min), BlockPos::from(max - FLUID_BOX_INSET));
+    let (min, max) = (min + FLUID_BOX_INSET, max - FLUID_BOX_INSET);
+    let (first, last) = (BlockPos::from(min), BlockPos::from(max));
     (first.y..=last.y)
         .flat_map(|y| (first.z..=last.z).map(move |z| (y, z)))
         .flat_map(|(y, z)| (first.x..=last.x).map(move |x| BlockPos::new(x, y, z)))
-        .any(|cell| water_surface(defs, cell, &read).is_some_and(|surface| surface >= min.y))
+        .find(|&cell| water_surface(defs, cell, &read).is_some_and(|surface| surface >= min.y))
+        .is_some_and(|cell| surroundings_loaded(min, max, cell.y, &read))
+}
+
+pub fn eyes_in_water(
+    defs: &BlockDefinitions,
+    eye: DVec3,
+    body_width: f32,
+    read: impl Fn(BlockPos) -> Option<BlockStateId>,
+) -> bool {
+    let cell = BlockPos::from(eye);
+    let reach = f64::from(body_width) / 2.0 - FLUID_BOX_INSET;
+    [cell, cell - IVec3::Y]
+        .into_iter()
+        .any(|cell| water_surface(defs, cell, &read).is_some_and(|surface| eye.y <= surface))
+        && surroundings_loaded(eye - reach, eye + reach, cell.y, &read)
+}
+
+fn surroundings_loaded(
+    min: DVec3,
+    max: DVec3,
+    y: i32,
+    read: &impl Fn(BlockPos) -> Option<BlockStateId>,
+) -> bool {
+    let first = BlockPos::from(min - LOADED_MARGIN);
+    let last = BlockPos::from(max + LOADED_MARGIN);
+    [
+        (first.x, first.z),
+        (first.x, last.z),
+        (last.x, first.z),
+        (last.x, last.z),
+    ]
+    .into_iter()
+    .all(|(x, z)| read(BlockPos::new(x, y, z)).is_some())
 }
 
 fn water_surface(

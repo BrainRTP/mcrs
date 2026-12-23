@@ -1,5 +1,4 @@
 use bevy_ecs::entity::Entity;
-use bevy_time::TimeUpdateStrategy;
 use mcrs_minecraft_command_engine::CommandPlugin;
 use mcrs_minecraft_engine_bus::{GameTime, PacketPayload};
 use mcrs_minecraft_engine_entity_motion::Body;
@@ -36,7 +35,6 @@ enum Ticking {
 fn start() -> PlayServer {
     let mut app = host_app::make_host_app();
     app.insert_resource(TickPace::new(20));
-    app.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
     app.add_plugins(ServerStateHostPlugin);
     app.add_plugins(WorldClockPlugin);
     app.insert_resource(AdvanceTime(true));
@@ -71,7 +69,7 @@ fn run(server: &mut PlayServer, operator: Entity, line: &str) -> (Vec<String>, V
     let packets = ticks(server, operator, 4);
     let keys = chats(&packets)
         .into_iter()
-        .map(|reply| match &reply.content {
+        .map(|reply| match &crate::support::unwrapped(&reply).content {
             TextContent::Translate { translate, .. } => translate.to_string(),
             other => panic!("{line}: a translated answer: {other:?}"),
         })

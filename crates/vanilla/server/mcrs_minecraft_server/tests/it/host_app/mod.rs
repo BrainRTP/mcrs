@@ -1,8 +1,11 @@
+use crate::mock_connection::{bring_client_to, make_mock_raw_connection};
 use mcrs_minecraft_engine_bus::{OutboundPlayerPacket, PacketPayload, PacketTarget};
+use mcrs_minecraft_engine_connection::ServerSideConnection;
 use mcrs_minecraft_engine_shared::{
     DefaultOpLevel, GameProfile, InboundPlayerDespawn, InboundPlayerPacket, InboundPlayerSpawn,
     OpList, OpListEntry, PersistedSnapshot, PlayerOpLevel,
 };
+use mcrs_minecraft_network::OutboundReceiver;
 use mcrs_minecraft_resource::ResourceKeyBuf;
 use std::sync::Arc;
 
@@ -16,7 +19,7 @@ use bevy_ecs::world::World;
 use bevy_math::{DVec3, Vec2};
 use bevy_state::app::{AppExtStates, StatesPlugin};
 use bevy_state::prelude::NextState;
-use bevy_time::{Fixed, Time, TimePlugin};
+use bevy_time::{Fixed, Time, TimePlugin, TimeUpdateStrategy};
 use bytes::Bytes;
 use mcrs_minecraft_assets::AppState;
 use mcrs_minecraft_block::definition::Blocks;
@@ -41,10 +44,13 @@ use mcrs_minecraft_engine_registries::EnabledFeatures;
 use mcrs_minecraft_engine_server::drain_dim_spawn_queue;
 use mcrs_minecraft_engine_server::take_dim_outputs;
 use mcrs_minecraft_engine_session::{
-    Owner, Place, PlayerSession, PlayerSessionCounter, Session, SessionPlacement,
+    Owner, Place, PlayerSession, PlayerSessionCounter, Session, SessionAnchors, SessionPlacement,
 };
+use mcrs_minecraft_engine_tick::{PaceEdit, TickPace};
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
 use mcrs_minecraft_light_engine::block_light::{BlockLightRegistry, block_light_registry};
+use mcrs_minecraft_mob_effect::{ActiveEffects, Effect, EffectDuration, EffectFlags};
+use mcrs_minecraft_mob_effect_key::mob_effect_keys::MobEffect;
 use mcrs_minecraft_network::Instant;
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::configuration::ServerboundFinishConfiguration;
@@ -52,6 +58,7 @@ use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{Decode, Encode, Packet, VarInt};
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundLogin;
 use mcrs_minecraft_protocol_serverbound::serverbound::ServerboundPlayerLoaded;
+use mcrs_minecraft_text::Text;
 use mcrs_minecraft_vanilla_light::LightingPlugin;
 
 pub fn add_assets(app: &mut App) {
@@ -88,12 +95,14 @@ pub fn make_host_app() -> App {
     add_assets(&mut app);
     app.add_plugins(TimePlugin);
     app.insert_resource(Time::<Fixed>::from_hz(20.0));
+    app.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
     app.add_plugins(StatesPlugin);
     app.init_state::<AppState>();
 
     app.add_message::<OutboundPlayerPacket>();
     app.add_message::<InboundPlayerPacket>();
     app.add_message::<InboundPlayerDespawn>();
+    app.init_resource::<SessionAnchors>();
     app.add_schedule(Schedule::new(OutboundFlush));
 
     app.add_plugins(DimCellsPlugin);
@@ -226,6 +235,14 @@ pub struct PlayServer {
 }
 
 impl PlayServer {
+    pub fn freeze(&mut self) {
+        let mut pace = TickPace::new(20);
+        pace.edit(PaceEdit::Freeze);
+        pace.begin_tick();
+        self.app.insert_resource(pace.state());
+        self.app.insert_resource(pace);
+    }
+
     pub fn start(app: App, ops: &[(Uuid, u8)], default_level: u8) -> Self {
         let overworld = [("minecraft:overworld", "minecraft:overworld")];
         Self::start_in(app, &overworld, ops, default_level)
@@ -251,6 +268,17 @@ impl PlayServer {
         materialise_sub_apps(&mut app, dimensions);
         let dim = label_of(&app, dimensions[0].0);
         Self { app, dim }
+    }
+
+    pub fn connect(&mut self, anchor: Entity) -> (Entity, OutboundReceiver) {
+        let (mut raw, mut outgoing) = make_mock_raw_connection();
+        bring_client_to(ConnectionState::Game, &mut raw, &mut outgoing);
+        let world = self.app.world_mut();
+        let connection = world.get::<SessionConnection>(anchor).unwrap().entity();
+        world
+            .entity_mut(connection)
+            .insert(ServerSideConnection { raw: Box::new(raw) });
+        (connection, outgoing)
     }
 
     pub fn world(&mut self) -> &mut World {
@@ -380,6 +408,22 @@ impl PlayServer {
     pub fn game_mode(&mut self, anchor: Entity) -> GameMode {
         let player = self.player(anchor);
         self.world().get::<PlayerGameMode>(player).unwrap().0
+    }
+
+    pub fn set_game_mode(&mut self, player: Entity, mode: GameMode) {
+        self.world().get_mut::<PlayerGameMode>(player).unwrap().0 = mode;
+    }
+
+    pub fn push_effect(&mut self, player: Entity, kind: MobEffect, amplifier: u8, duration: u32) {
+        let effect = Effect::new(
+            kind,
+            amplifier,
+            EffectDuration::Ticks(duration),
+            EffectFlags::default(),
+        );
+        let mut effects = ActiveEffects::default();
+        let _ = effects.add(effect, |_| true, &mut Vec::new());
+        self.world().entity_mut(player).insert(effects);
     }
 }
 
@@ -543,6 +587,56 @@ pub fn replicated(packets: &[PacketPayload]) -> Vec<(i32, Vec<u8>)> {
         }
     }
     out
+}
+
+pub fn decoded<P: Packet + for<'a> Decode<'a>>(packets: &[PacketPayload]) -> Vec<P> {
+    replicated(packets)
+        .into_iter()
+        .filter(|(id, _)| *id == P::ID)
+        .map(|(_, bytes)| P::decode(&mut bytes.as_slice()).unwrap())
+        .collect()
+}
+
+pub fn own_body<P: Packet>(packet: &PacketPayload) -> Option<&[u8]> {
+    let PacketPayload::OwnEntityState(bytes) = packet else {
+        return None;
+    };
+    let mut rest: &[u8] = bytes;
+    let id = VarInt::decode(&mut rest).unwrap();
+    (id.0 == P::ID).then_some(rest)
+}
+
+pub fn own_bodies<P: Packet>(packets: &[PacketPayload]) -> impl Iterator<Item = &[u8]> {
+    packets.iter().filter_map(own_body::<P>)
+}
+
+pub fn health_updates(packets: &[PacketPayload]) -> Vec<f32> {
+    packets
+        .iter()
+        .filter_map(|packet| match packet {
+            PacketPayload::SetHealth(health) => Some(health.health),
+            _ => None,
+        })
+        .collect()
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Kill {
+    pub id: i32,
+    pub message: Text,
+}
+
+pub fn kills(packets: &[PacketPayload]) -> Vec<Kill> {
+    packets
+        .iter()
+        .filter_map(|payload| match payload {
+            PacketPayload::PlayerCombatKill(packet) => Some(Kill {
+                id: packet.player_id.0,
+                message: packet.message.to_text().unwrap(),
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 pub fn sent_to(session: PlayerSession, packets: Vec<OutboundPlayerPacket>) -> Vec<PacketPayload> {

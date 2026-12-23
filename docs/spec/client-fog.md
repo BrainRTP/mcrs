@@ -103,7 +103,7 @@ Out of scope, one line for each:
 - The fog of the effects blindness and darkness, and the brighter fog of night vision
   (`client-effects.md`, section 6).
 - The fog of the panorama and of the menus. The GUI takes no fog (CFOG-TIME-001).
-- The fog and the darker world of a boss bar.
+- The fog and the darker world of a boss bar (`client-boss-bar.md`, section 5).
 - The fade of a new chunk section, the option `options.chunkFade`.
 - The sky of the skybox `end`.
 - The geometry of the sun, the moon, the stars and the sunrise fan, and the shape of the clouds.
@@ -881,6 +881,8 @@ values are those of the game.
         `ee = 96`.
      3. The limit 512 is 16 blocks times 32 chunks, the largest render distance of the game. It
         does not depend on `r`.
+     4. While the dense fog of a boss bar is on, `ve = ramp(ds, es, ee)` for each value of `E`,
+        with `es` and `ee` of CBAR-FOG-001 (`client-boss-bar.md`). Item 1 does not apply.
   4. MENU-DIST-001 steps 5 to 7;
   5. CFOG-DRAW-001 steps 1 and 2, CFOG-DRAW-002, and the rows of CFOG-DRAW-003 for the entities,
      the block entities, the particles and the block outline;

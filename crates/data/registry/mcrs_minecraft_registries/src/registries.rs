@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use mcrs_minecraft_nbt::nbt_tag::NbtTag;
 use mcrs_minecraft_resource::{
-    Registered, RegistryValue, ResourceKeyBuf, ResourceLocation, ResourceLocationBuf, TagKeyBuf,
+    Registered, RegistryValue, ResourceKeyBuf, ResourceLocation, ResourceLocationBuf, TagKey,
+    TagKeyBuf,
 };
 use mcrs_minecraft_resource_id::{Id, MissingRef, Namer, ResolveError, Resolver, TagId};
 
@@ -169,6 +170,20 @@ impl Registries {
     pub fn tags<R: Registered>(&self) -> Option<Tags<R>> {
         let table = self.table(key_of::<R>())?;
         Some(Tags::new(Arc::clone(&table.tags)))
+    }
+
+    #[must_use]
+    pub fn is_tagged<'k, R: Registered>(
+        &self,
+        id: impl Into<Id<R>>,
+        tag: impl Into<TagKey<'k, R>>,
+    ) -> bool {
+        self.table(key_of::<R>()).is_some_and(|table| {
+            table
+                .tags
+                .id::<R>(tag.into().location())
+                .is_some_and(|tag| table.tags.contains(tag.index(), id.into().index()))
+        })
     }
 
     pub fn origin<R: Registered>(&self, id: Id<R>) -> Option<&Origin> {

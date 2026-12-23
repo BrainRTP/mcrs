@@ -4,6 +4,7 @@ use bevy_ecs::message::MessageWriter;
 use bevy_ecs::query::{Changed, Or};
 use bevy_ecs::system::{Populated, ResMut};
 use mcrs_engine_tile_delta::EntityEvent;
+use mcrs_minecraft_damage::Air;
 use mcrs_minecraft_engine_damage::{Dying, Health};
 use mcrs_minecraft_engine_session::Owner;
 use mcrs_minecraft_pose::Pose;
@@ -25,6 +26,7 @@ type PoseInputsChanged = Or<(
     Changed<ShiftKey>,
     Changed<PlayerSprinting>,
     Changed<Health>,
+    Changed<Air>,
 )>;
 
 pub(crate) fn publish_pose(
@@ -35,6 +37,7 @@ pub(crate) fn publish_pose(
             &ShiftKey,
             &PlayerSprinting,
             Option<&Health>,
+            Option<&Air>,
             Option<&Dying>,
             &mut OwnPoseEntries,
             Option<&Replicated>,
@@ -44,10 +47,10 @@ pub(crate) fn publish_pose(
     mut writer: MessageWriter<OutboundPlayerPacket>,
     mut events: Option<ResMut<TileEvents>>,
 ) {
-    for (&Owner(session), &pose, &shift, &sprinting, health, dying, mut own, replicated) in
+    for (&Owner(session), &pose, &shift, &sprinting, health, air, dying, mut own, replicated) in
         &mut players
     {
-        let entries = pose_entries(pose, shift, sprinting, health, dying);
+        let entries = pose_entries(pose, shift, sprinting, health, air, dying);
         let changed = entries.changed_from(&own.0);
         if changed.is_empty() {
             continue;
@@ -74,10 +77,12 @@ pub(crate) fn pose_entries(
     shift: ShiftKey,
     sprinting: PlayerSprinting,
     health: Option<&Health>,
+    air: Option<&Air>,
     dying: Option<&Dying>,
 ) -> PlayerEntries {
     let mut entries = PlayerEntries {
         pose,
+        air: air.copied().unwrap_or_default(),
         ..PlayerEntries::default()
     };
     if shift.0 {

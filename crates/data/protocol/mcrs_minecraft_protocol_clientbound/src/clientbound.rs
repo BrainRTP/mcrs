@@ -4,6 +4,7 @@ use crate::chat::{ChatTypeId, CompletionAction, FilterMask, PackedSignature};
 use crate::chunk::ChunkBlockUpdateEntry;
 use crate::game_event::GameEventKind;
 use crate::kept_player_data::KeptPlayerData;
+use crate::map_item::{MapDecoration, MapRegion};
 use crate::mob_effect_flags::MobEffectFlags;
 use crate::player_list::{PlayerListActions, PlayerListEntry};
 use crate::recipe::{RecipeBookEntry, RecipeBookSettings, RecipePropertySet, SelectableRecipe};
@@ -12,7 +13,7 @@ use glam::DVec3;
 use mcrs_minecraft_block_key::block_entity_type_keys::BlockEntityType;
 use mcrs_minecraft_command_tree::CommandNode;
 use mcrs_minecraft_core::LookAnchor;
-use mcrs_minecraft_core::{BlockStateNumber, Look};
+use mcrs_minecraft_core::{BlockStateNumber, Difficulty, Look};
 use mcrs_minecraft_entity_attribute::AttributeSnapshot;
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_game_mode::{Abilities, AbilitySpeeds, GameMode};
@@ -28,7 +29,12 @@ use mcrs_minecraft_protocol_field::entity::Metadata;
 use mcrs_minecraft_protocol_field::player::*;
 use mcrs_minecraft_protocol_field::{ByteAngle, CommandSuggestion, Hand, LpVec3};
 use mcrs_minecraft_registries::Wire;
+use mcrs_minecraft_resource::ResourceLocationBuf;
+use mcrs_minecraft_sound::{Sound, SoundCategory};
 
+use mcrs_minecraft_boss_bar::{BossBarFlags, BossBarLook};
+use mcrs_minecraft_sound::SoundPosition;
+use mcrs_minecraft_team::TeamAction;
 use mcrs_minecraft_text::RawText;
 use mcrs_minecraft_wire::{Decode, Encode};
 use mcrs_voxel::BlockPos;
@@ -163,6 +169,7 @@ pub struct ClientboundEntityEvent {
 impl ClientboundEntityEvent {
     pub const DIED: i8 = 3;
     pub const REMOVED: i8 = 60;
+    pub const DROWN: i8 = 67;
 }
 
 #[derive(Clone, Debug, PartialEq, Encode, Decode)]
@@ -688,6 +695,13 @@ impl mcrs_minecraft_protocol::Decode<'_> for ClientboundSetEquipment {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Encode, Decode)]
+pub struct ClientboundSetExperience {
+    pub experience_progress: f32,
+    pub experience_level: VarInt,
+    pub total_experience: VarInt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Encode, Decode)]
 pub struct ClientboundSetHealth {
     pub health: f32,
     pub food: VarInt,
@@ -719,6 +733,12 @@ pub struct ClientboundTeleportEntity {
     pub look: Look,
     pub relatives: PositionFlags,
     pub on_ground: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct ClientboundChangeDifficulty {
+    pub difficulty: Difficulty,
+    pub locked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Encode, Decode)]
@@ -841,6 +861,145 @@ pub struct ClientboundSetActionBarText<'a> {
     pub text: RawText<'a>,
 }
 
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+pub struct ClientboundSetTitleText<'a> {
+    pub text: RawText<'a>,
+}
+
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+pub struct ClientboundSetSubtitleText<'a> {
+    pub text: RawText<'a>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct ClientboundSetTitlesAnimation {
+    pub fade_in: i32,
+    pub stay: i32,
+    pub fade_out: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct ClientboundClearTitles {
+    pub reset_times: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+pub struct ClientboundSetPlayerTeam<'a> {
+    pub name: Cow<'a, str>,
+    pub action: TeamAction<'a>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClientboundMapItemData<'a> {
+    pub map_id: VarInt,
+    pub scale: i8,
+    pub locked: bool,
+    pub decorations: Option<Vec<MapDecoration<'a>>>,
+    pub region: Option<MapRegion<'a>>,
+}
+
+impl Encode for ClientboundMapItemData<'_> {
+    fn encode(&self, mut w: impl Write) -> Result<()> {
+        self.map_id.encode(&mut w)?;
+        self.scale.encode(&mut w)?;
+        self.locked.encode(&mut w)?;
+        self.decorations.encode(&mut w)?;
+        MapRegion::encode_optional(self.region.as_ref(), w)
+    }
+}
+
+impl<'a> Decode<'a> for ClientboundMapItemData<'a> {
+    fn decode(r: &mut &'a [u8]) -> Result<Self> {
+        Ok(Self {
+            map_id: VarInt::decode(r)?,
+            scale: i8::decode(r)?,
+            locked: bool::decode(r)?,
+            decorations: Option::decode(r)?,
+            region: MapRegion::decode_optional(r)?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+pub enum BossBarOperation<'a> {
+    Add {
+        name: RawText<'a>,
+        progress: f32,
+        look: BossBarLook,
+        flags: BossBarFlags,
+    },
+    Remove,
+    UpdateProgress(f32),
+    UpdateName(RawText<'a>),
+    UpdateStyle(BossBarLook),
+    UpdateFlags(BossBarFlags),
+}
+
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+pub struct ClientboundBossEvent<'a> {
+    pub id: Uuid,
+    pub operation: BossBarOperation<'a>,
+}
+
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+pub struct ClientboundSound {
+    pub sound: Sound<Wire>,
+    pub category: SoundCategory,
+    pub position: SoundPosition,
+    pub volume: f32,
+    pub pitch: f32,
+    pub seed: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+pub struct ClientboundSoundEntity {
+    pub sound: Sound<Wire>,
+    pub category: SoundCategory,
+    pub entity_id: VarInt,
+    pub volume: f32,
+    pub pitch: f32,
+    pub seed: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientboundStopSound {
+    pub category: Option<SoundCategory>,
+    pub sound: Option<ResourceLocationBuf>,
+}
+
+impl ClientboundStopSound {
+    const HAS_CATEGORY: u8 = 0x01;
+    const HAS_SOUND: u8 = 0x02;
+}
+
+impl Encode for ClientboundStopSound {
+    fn encode(&self, mut w: impl Write) -> Result<()> {
+        let category = self.category.map_or(0, |_| Self::HAS_CATEGORY);
+        let sound = self.sound.as_ref().map_or(0, |_| Self::HAS_SOUND);
+        (category | sound).encode(&mut w)?;
+        if let Some(category) = self.category {
+            category.encode(&mut w)?;
+        }
+        if let Some(sound) = &self.sound {
+            sound.encode(w)?;
+        }
+        Ok(())
+    }
+}
+
+impl Decode<'_> for ClientboundStopSound {
+    fn decode(r: &mut &[u8]) -> Result<Self> {
+        let flags = u8::decode(r)?;
+        let category = (flags & Self::HAS_CATEGORY != 0)
+            .then(|| SoundCategory::decode(r))
+            .transpose()?;
+        let sound = (flags & Self::HAS_SOUND != 0)
+            .then(|| ResourceLocationBuf::decode(r))
+            .transpose()?;
+        Ok(Self { category, sound })
+    }
+}
+
 #[derive(Clone, Debug, Encode, Decode)]
 pub struct ClientboundDisguisedChat<'a> {
     pub message: RawText<'a>,
@@ -858,6 +1017,11 @@ pub struct ClientboundPlayerCombatKill<'a> {
 #[derive(Clone, Debug, Encode, Decode)]
 pub struct ClientboundPlayerChat<'a> {
     pub global_index: VarInt,
+    pub body: PlayerChatBody<'a>,
+}
+
+#[derive(Clone, Debug, Encode, Decode)]
+pub struct PlayerChatBody<'a> {
     pub sender: Uuid,
     pub index: VarInt,
     pub signature: Option<&'a [u8; 256]>,

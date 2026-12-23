@@ -1,3 +1,5 @@
+use glam::DVec3;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dimensions {
     pub width: f32,
@@ -24,8 +26,21 @@ impl Dimensions {
     }
 
     #[must_use]
+    pub fn fixed(width: f32, height: f32) -> Self {
+        Self {
+            scaling: Scaling::Fixed,
+            ..Self::scalable(width, height)
+        }
+    }
+
+    #[must_use]
     pub const fn with_eye_height(self, eye_height: f32) -> Self {
         Self { eye_height, ..self }
+    }
+
+    #[must_use]
+    pub fn eye(self, feet: DVec3) -> DVec3 {
+        feet + DVec3::Y * f64::from(self.eye_height)
     }
 
     #[must_use]

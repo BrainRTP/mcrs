@@ -16,8 +16,6 @@ use mcrs_minecraft_item_stack::Kind;
 use mcrs_minecraft_registries::CurrentRegistries;
 use mcrs_minecraft_resource_id::Id;
 
-use crate::birth_tick::birth_tick;
-
 #[derive(QueryData)]
 pub(crate) struct HeldStack {
     slots: Option<&'static Slots>,
@@ -49,8 +47,7 @@ pub(crate) fn is_sword(registries: Option<&CurrentRegistries>, kind: Option<Kind
     registries
         .entries::<Item>()
         .and_then(|items| Id::<Item>::checked(kind.0, items.len()))
-        .zip(registries.tags::<Item>())
-        .is_some_and(|(item, tags)| tags.id(SWORDS).is_some_and(|tag| tags.contains(tag, item)))
+        .is_some_and(|item| registries.is_tagged(item, SWORDS))
 }
 
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,9 +59,9 @@ pub(crate) fn reset_on_held_change(
         Or<(Changed<Slots>, Changed<Selected>)>,
     >,
     stacks: Option<Stacks>,
-    clock: Option<Res<BirthClock>>,
+    clock: Res<BirthClock>,
 ) {
-    let next_tick = birth_tick(clock.as_deref()).saturating_add(1);
+    let next_tick = clock.0.saturating_add(1);
     for (held, mut last, mut counter) in &mut players {
         if last.set_if_neq(LastHeldKind(held.kind(stacks.as_ref()))) {
             counter.set_if_neq(AttackCounter {

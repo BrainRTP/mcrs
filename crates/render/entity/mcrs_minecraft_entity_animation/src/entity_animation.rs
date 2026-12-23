@@ -1,33 +1,40 @@
 use glam::Vec3;
 use mcrs_molang::{Expression, QuerySlot, Value};
-use mcrs_molang_vm::{QueryValues, ScalarVm, Subject, Variables};
+use mcrs_molang_vm::{QueryValues, RandomStream, ScalarVm, Subject, Variables};
 
-use crate::channel::Channel;
+use crate::channel::{Channel, VectorValue};
 use crate::clip::{Clip, ClipBone, TimeUpdate};
 use crate::entity_query::EntityQuery;
 use crate::instance::{Instance, Phase, Step};
 use crate::pose::{Pose, PoseBone};
 use crate::pose_binding::PoseBinding;
-use crate::rig::{AnimateTarget, Evaluation, Rig, Script};
+use crate::rig::{AnimateTarget, Evaluation, Rig};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ScriptCache {
     pub inputs: Option<Vec<Option<u64>>>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ChannelSampling<R, S> {
+    pub rest: R,
+    pub samples: S,
+}
+
 pub trait QuerySource {
     fn query(&self, query: EntityQuery) -> Option<Value>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ChannelKind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChannelKind {
     Rotation,
     Position,
     Scale,
 }
 
 impl ChannelKind {
-    fn of(clip_bone: &ClipBone) -> [(Self, Option<&Channel>); 3] {
+    #[must_use]
+    pub fn of(clip_bone: &ClipBone) -> [(Self, Option<&Channel>); 3] {
         [
             (Self::Rotation, clip_bone.rotation.as_ref()),
             (Self::Position, clip_bone.position.as_ref()),
@@ -35,23 +42,22 @@ impl ChannelKind {
         ]
     }
 
-    fn current(self, bone: &PoseBone, rest: Vec3, axis: usize) -> f32 {
-        let value = match self {
+    fn current(self, bone: &PoseBone, rest: Vec3) -> Vec3 {
+        match self {
             Self::Rotation => rest + bone.rotation,
             Self::Position => bone.position,
             Self::Scale => bone.scale,
-        };
-        value.to_array().get(axis).copied().unwrap_or(0.0)
+        }
     }
 
-    fn apply(self, bone: &mut PoseBone, sample: [f32; 3], weight: f32) {
+    fn apply(self, bone: &mut PoseBone, sample: Vec3, weight: f32) {
         let target = match self {
             Self::Rotation => &mut bone.rotation,
             Self::Position => &mut bone.position,
             Self::Scale => &mut bone.scale,
         };
         let mut values = target.to_array();
-        for (current, value) in values.iter_mut().zip(sample) {
+        for (current, value) in values.iter_mut().zip(sample.to_array()) {
             if !value.is_finite() {
                 continue;
             }
@@ -67,6 +73,7 @@ impl ChannelKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntityAnimation {
     pub(crate) variables: Variables,
+    pub(crate) random: RandomStream,
     pub(crate) queries: QueryValues,
     pub(crate) instances: Vec<Instance>,
     pub(crate) previous_clock: Option<f32>,
@@ -76,13 +83,16 @@ pub struct EntityAnimation {
     pub(crate) pre_animation: ScriptCache,
     pub(crate) scale_cache: ScriptCache,
     pub(crate) scale: Vec3,
+    pub(crate) weights_cache: ScriptCache,
+    pub(crate) weights: Vec<f32>,
 }
 
 impl EntityAnimation {
     #[must_use]
-    pub fn new(rig: &Rig) -> Self {
+    pub fn new(rig: &Rig, seed: u64) -> Self {
         Self {
             variables: Variables::new(&rig.layout),
+            random: RandomStream::new(seed),
             queries: QueryValues::new(rig.queries.count),
             instances: vec![Instance::default(); rig.animate.len()],
             previous_clock: None,
@@ -92,6 +102,8 @@ impl EntityAnimation {
             pre_animation: ScriptCache::default(),
             scale_cache: ScriptCache::default(),
             scale: Vec3::ONE,
+            weights_cache: ScriptCache::default(),
+            weights: vec![0.0; rig.animate.len()],
         }
     }
 
@@ -182,7 +194,7 @@ impl EntityAnimation {
         }
         if let Some(script) = &rig.pre_animation {
             let mut cache = core::mem::take(&mut self.pre_animation);
-            if self.inputs_changed(script, &mut cache) {
+            if self.inputs_changed(&script.evaluation, &mut cache) {
                 for expression in &script.expressions {
                     self.number(vm, expression, 0.0);
                 }
@@ -190,7 +202,7 @@ impl EntityAnimation {
             self.pre_animation = cache;
         }
         let mut cache = core::mem::take(&mut self.scale_cache);
-        if self.inputs_changed(&rig.scale, &mut cache) {
+        if self.inputs_changed(&rig.scale.evaluation, &mut cache) {
             let mut values = [1.0f32; 4];
             for (value, expression) in values.iter_mut().zip(&rig.scale.expressions) {
                 *value = self.number(vm, expression, 0.0);
@@ -202,8 +214,17 @@ impl EntityAnimation {
     }
 
     fn update_play_list(&mut self, rig: &Rig, vm: &mut ScalarVm) {
+        let mut cache = core::mem::take(&mut self.weights_cache);
+        let changed = self.inputs_changed(&rig.weights, &mut cache);
+        self.weights_cache = cache;
         for (index, entry) in rig.animate.iter().enumerate() {
-            let weight = self.number(vm, &entry.weight, 0.0);
+            if changed {
+                let weight = self.number(vm, &entry.weight, 0.0);
+                if let Some(held) = self.weights.get_mut(index) {
+                    *held = weight;
+                }
+            }
+            let weight = self.weights.get(index).copied().unwrap_or(0.0);
             self.update_instance(rig, vm, index, weight);
         }
     }
@@ -281,8 +302,8 @@ impl EntityAnimation {
         }
     }
 
-    fn inputs_changed(&self, script: &Script, cache: &mut ScriptCache) -> bool {
-        let Evaluation::OnChange { queries, variables } = &script.evaluation else {
+    fn inputs_changed(&self, evaluation: &Evaluation, cache: &mut ScriptCache) -> bool {
+        let Evaluation::OnChange { queries, variables } = evaluation else {
             return true;
         };
         let inputs = queries
@@ -294,7 +315,9 @@ impl EntityAnimation {
         {
             return false;
         }
-        cache.inputs = Some(inputs.collect());
+        let held = cache.inputs.get_or_insert_default();
+        held.clear();
+        held.extend(inputs);
         true
     }
 
@@ -318,69 +341,139 @@ impl EntityAnimation {
                         variables: &mut self.variables,
                         queries: &self.queries,
                         this,
+                        random: Some(&mut self.random),
                     },
                 )
                 .as_number(),
         }
     }
 
+    fn vector(&mut self, vm: &mut ScalarVm, value: &VectorValue, current: Vec3) -> Vec3 {
+        match value {
+            VectorValue::Uniform(all) => Vec3::splat(self.number(vm, all, 0.0)),
+            VectorValue::Axes(axes) => {
+                let [x, y, z] = &**axes;
+                Vec3::new(
+                    self.number(vm, x, current.x),
+                    self.number(vm, y, current.y),
+                    self.number(vm, z, current.z),
+                )
+            }
+        }
+    }
+
     pub fn pose(&mut self, rig: &Rig, vm: &mut ScalarVm, binding: &PoseBinding, pose: &mut Pose) {
-        pose.bones.clear();
-        pose.bones.resize(rig.bones.len(), PoseBone::REST);
-        for (index, entry) in rig.animate.iter().enumerate() {
+        self.pose_with(
+            rig,
+            vm,
+            ChannelSampling {
+                rest: |bone| binding.rest_rotation(bone),
+                samples: |_, _, _| true,
+            },
+            pose,
+            |_, _, _, _| {},
+        );
+    }
+
+    pub fn sample_channels(
+        &mut self,
+        rig: &Rig,
+        vm: &mut ScalarVm,
+        sampling: ChannelSampling<
+            impl Fn(usize) -> Vec3,
+            impl Fn(usize, usize, ChannelKind) -> bool,
+        >,
+        pose: &mut Pose,
+        observe: impl FnMut(usize, usize, ChannelKind, Vec3),
+    ) {
+        self.pose_with(rig, vm, sampling, pose, observe);
+    }
+
+    fn pose_with(
+        &mut self,
+        rig: &Rig,
+        vm: &mut ScalarVm,
+        sampling: ChannelSampling<
+            impl Fn(usize) -> Vec3,
+            impl Fn(usize, usize, ChannelKind) -> bool,
+        >,
+        pose: &mut Pose,
+        mut observe: impl FnMut(usize, usize, ChannelKind, Vec3),
+    ) {
+        if pose.bones.len() == rig.bones.len() {
+            pose.bones.fill(PoseBone::REST);
+        } else {
+            pose.bones.clear();
+            pose.bones.resize(rig.bones.len(), PoseBone::REST);
+        }
+        for (entry_index, entry) in rig.animate.iter().enumerate() {
             let AnimateTarget::Clip(clip) = entry.target;
-            let (Some(instance), Some(clip)) =
-                (self.instances.get(index).copied(), rig.clips.get(clip))
-            else {
+            let (Some(instance), Some(clip)) = (
+                self.instances.get(entry_index).copied(),
+                rig.clips.get(clip),
+            ) else {
                 continue;
             };
-            if instance.weight == 0.0 {
+            if instance.weight == 0.0 || !instance.weight.is_finite() {
                 continue;
             }
             let Some(time) = instance.sample_time(clip) else {
                 continue;
             };
             self.set_number(rig.queries.anim_time, instance.time);
-            self.apply_clip(rig, vm, clip, time, instance.weight, binding, pose);
+            let step = ClipStep {
+                entry: entry_index,
+                clip,
+                time,
+                weight: instance.weight,
+            };
+            self.apply_clip(rig, vm, step, &sampling, pose, &mut observe);
         }
         self.set_number(rig.queries.anim_time, 0.0);
         self.set_number(rig.queries.key_frame_lerp_time, 0.0);
     }
 
-    #[cfg_attr(
-        mcrs_lint,
-        expect(mcrs::too_many_arguments, reason = "one clip of one frame")
-    )]
     fn apply_clip(
         &mut self,
         rig: &Rig,
         vm: &mut ScalarVm,
-        clip: &Clip,
-        time: f32,
-        weight: f32,
-        binding: &PoseBinding,
+        step: ClipStep<'_>,
+        sampling: &ChannelSampling<
+            impl Fn(usize) -> Vec3,
+            impl Fn(usize, usize, ChannelKind) -> bool,
+        >,
         pose: &mut Pose,
+        observe: &mut impl FnMut(usize, usize, ChannelKind, Vec3),
     ) {
-        for clip_bone in &clip.bones {
+        for (bone_index, clip_bone) in step.clip.bones.iter().enumerate() {
             let Some(bone) = pose.bones.get_mut(clip_bone.bone) else {
                 continue;
             };
-            let rest = binding.rest_rotation(clip_bone.bone);
-            bone.begin(clip, clip_bone);
+            let rest = (sampling.rest)(clip_bone.bone);
+            bone.begin(step.clip, clip_bone);
             for (kind, channel) in ChannelKind::of(clip_bone) {
                 let Some(channel) = channel else {
                     continue;
                 };
-                let Some(segment) = channel.segment(time) else {
+                if !(sampling.samples)(step.entry, bone_index, kind) {
+                    continue;
+                }
+                let Some(segment) = channel.segment(step.time) else {
                     continue;
                 };
                 self.set_number(rig.queries.key_frame_lerp_time, segment.alpha());
-                let before = *bone;
-                let sample = channel.sample(segment, |expression, axis| {
-                    self.number(vm, expression, kind.current(&before, rest, axis))
-                });
-                kind.apply(bone, sample, weight);
+                let current = kind.current(bone, rest);
+                let sample = channel.sample(segment, |value| self.vector(vm, value, current));
+                observe(step.entry, bone_index, kind, sample);
+                kind.apply(bone, sample, step.weight);
             }
         }
     }
+}
+
+struct ClipStep<'a> {
+    entry: usize,
+    clip: &'a Clip,
+    time: f32,
+    weight: f32,
 }

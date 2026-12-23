@@ -14,7 +14,7 @@ use crate::dim_cells::{DimCells, DimTicked};
 use crate::dim_tick::DimOutput;
 use crate::entity_id_ranges::EntityIdRanges;
 use crate::roster::PlayerRoster;
-use mcrs_minecraft_engine_channel::{Destination, DimClosed, DimDelivered, RoutedDeparture};
+use mcrs_minecraft_engine_channel::{DimClosed, DimDelivered, RoutedDeparture};
 use mcrs_minecraft_engine_dimension::RunningDimensions;
 
 #[must_use = "the edits of the dimensions are applied after their packets are delivered"]
@@ -60,12 +60,7 @@ pub fn take_dim_outputs(world: &mut World) -> DimOutput {
                     running
                         .iter()
                         .find(|found| found.key == departure.to && found.label != label)
-                        .map(|found| Destination {
-                            label: found.label,
-                            key: found.key.clone(),
-                            dimension_type: found.dimension_type,
-                            has_weather: found.has_weather,
-                        })
+                        .map(|found| found.label)
                 }),
                 departure,
             })
@@ -82,6 +77,7 @@ pub fn take_dim_outputs(world: &mut World) -> DimOutput {
 
 pub fn apply_dim_edits(world: &mut World, output: DimOutput) {
     world.write_message_batch(output.prepared);
+    world.write_message_batch(output.shutdown_requests);
     for edit in output.clock_edits {
         world.trigger(edit);
     }

@@ -7,8 +7,8 @@ use bevy_ecs::resource::Resource;
 use bevy_ecs::system::ResMut;
 use bevy_math::DVec3;
 use mcrs_minecraft_command_engine::CommandPlugin;
-use mcrs_minecraft_core::{Direction, Look};
-use mcrs_minecraft_engine_bus::{BlockActionAck, PacketPayload};
+use mcrs_minecraft_core::{Difficulty, Direction, Look};
+use mcrs_minecraft_engine_bus::{BlockActionAck, OutboundPlayerPacket, PacketPayload};
 use mcrs_minecraft_engine_channel::{JoinPose, JoinPrepared};
 use mcrs_minecraft_engine_columns::ColumnStoreLink;
 use mcrs_minecraft_engine_damage::RespawnRequest;
@@ -16,12 +16,15 @@ use mcrs_minecraft_engine_dimension::GameRules;
 use mcrs_minecraft_engine_entity::{ChangeDimensionRequest, DimensionChangeCause, Transform};
 use mcrs_minecraft_engine_player_state::UnloadedClient;
 use mcrs_minecraft_engine_player_state::{PlayerSprinting, ShiftKey, player_network_id};
-use mcrs_minecraft_engine_shared::{PersistedRegistry, PersistedSnapshot, SavedSpawn};
+use mcrs_minecraft_engine_shared::{
+    PersistedRegistry, PersistedSnapshot, PlayerFlying, SavedSpawn,
+};
+use mcrs_minecraft_engine_tick::TickPace;
+use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
 use mcrs_minecraft_game_rule_key::game_rule_keys::GameRule;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{Bounded, VarInt};
-use mcrs_minecraft_protocol_clientbound::GameEventKind;
-use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundGameEvent;
+use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundChangeDifficulty;
 use mcrs_minecraft_protocol_field::Hand;
 use mcrs_minecraft_protocol_serverbound::MoveFlags;
 use mcrs_minecraft_protocol_serverbound::serverbound::{
@@ -37,6 +40,7 @@ use mcrs_minecraft_vanilla_respawn::VanillaRespawnPlugin;
 
 use crate::command::commands::{load_stone_column, load_stone_column_at};
 use crate::host_app::{self, Arrival, PlayServer, sent_to};
+use crate::support::{LevelStep, changes, level_steps};
 use mcrs_voxel::BlockPos;
 
 const PLAYER: Uuid = Uuid::from_u128(1);
@@ -45,6 +49,26 @@ struct Case {
     name: &'static str,
     killed: bool,
     requests: usize,
+}
+
+const PLD_NET_001: [LevelStep; 9] = [
+    LevelStep::Respawn { data_to_keep: 0 },
+    LevelStep::OpLevel(26),
+    LevelStep::Commands,
+    LevelStep::Abilities,
+    LevelStep::Position,
+    LevelStep::Time,
+    LevelStep::ChunkLoadStart,
+    LevelStep::TickingState,
+    LevelStep::FrozenTicks,
+];
+
+fn respawn_sequence(sent: &[PacketPayload]) -> Vec<LevelStep> {
+    level_steps(sent)
+        .into_iter()
+        .skip_while(|step| !matches!(step, LevelStep::Respawn { .. }))
+        .take(PLD_NET_001.len())
+        .collect()
 }
 
 #[test]
@@ -67,6 +91,7 @@ fn perform_respawn_respawns_a_dead_player_at_the_world_spawn_and_ignores_a_livin
         },
     ] {
         let mut app = host_app::make_host_app();
+        app.insert_resource(TickPace::new(20));
         app.add_plugins(CommandPlugin::<VanillaCommands>::new());
         app.add_plugins(VanillaCommandsPlugin);
         app.add_plugins((
@@ -88,6 +113,8 @@ fn perform_respawn_respawns_a_dead_player_at_the_world_spawn_and_ignores_a_livin
                 },
             );
             let _ = server.ticks_all(2);
+            fly_in_creative(server.world(), player);
+            let _ = server.ticks_all(1);
         }
         let before = host_app::health_view(server.world(), player).unwrap();
         let from = server.world().get::<Transform>(player).unwrap().translation;
@@ -116,6 +143,18 @@ fn perform_respawn_respawns_a_dead_player_at_the_world_spawn_and_ignores_a_livin
             );
             assert_eq!(respawns, 1, "{}: PLD-NET-001 sends one respawn", case.name);
             assert_eq!(
+                respawn_sequence(&sent),
+                PLD_NET_001,
+                "{}: PLD-NET-001 steps 1, 2, 4, 8 and 9",
+                case.name
+            );
+            assert_eq!(
+                server.world().get::<PlayerFlying>(player),
+                Some(&PlayerFlying(false)),
+                "{}: PLD-RST-002 takes the flight from the game mode alone",
+                case.name
+            );
+            assert_eq!(
                 health,
                 host_app::HealthView::alive(20.0),
                 "{}: alive again",
@@ -140,6 +179,7 @@ fn perform_respawn_respawns_a_dead_player_at_the_world_spawn_and_ignores_a_livin
 
 fn overworld_and_end() -> PlayServer {
     let mut app = host_app::make_host_app();
+    app.insert_resource(TickPace::new(20));
     app.add_plugins(CommandPlugin::<VanillaCommands>::new());
     app.add_plugins(VanillaCommandsPlugin);
     app.add_plugins((
@@ -164,7 +204,7 @@ fn overworld_and_end() -> PlayServer {
     server
 }
 
-fn kill_and_respawn(server: &mut PlayServer, anchor: Entity) {
+fn kill_and_respawn(server: &mut PlayServer, dim: Entity, anchor: Entity) {
     server.queue(
         anchor,
         &ServerboundChatCommand {
@@ -172,6 +212,10 @@ fn kill_and_respawn(server: &mut PlayServer, anchor: Entity) {
         },
     );
     let _ = server.ticks_all(2);
+    let dead = server.player_in(dim, anchor).unwrap();
+    fly_in_creative(server.world_in(dim), dead);
+    let _ = server.ticks_all(1);
+
     server.queue(
         anchor,
         &ServerboundClientCommand {
@@ -184,7 +228,7 @@ fn respawn_from_the_end(server: &mut PlayServer) -> (Entity, Vec<PacketPayload>)
     let end = host_app::label_of(&server.app, "minecraft:the_end");
     let (anchor, _) = server.join_in(end, PLAYER, "player");
     let session = server.session_of(anchor).unwrap();
-    kill_and_respawn(server, anchor);
+    kill_and_respawn(server, end, anchor);
     (anchor, sent_to(session, server.ticks_all(6)))
 }
 
@@ -312,6 +356,34 @@ fn a_respawn_in_the_tick_that_ends_a_spawn_search_gives_the_final_placement() {
         ),
         "the spawn search waits for its column, and the respawn of the tick that loads it places the player last, with the one position packet of the tick"
     );
+    assert_eq!(
+        respawn_sequence(&sent),
+        PLD_NET_001,
+        "PLD-NET-001 steps 1, 2, 4, 8 and 9, with the data to keep of PLD-NET-002"
+    );
+    let respawned = sent
+        .iter()
+        .position(|packet| matches!(packet, PacketPayload::Respawn(_)))
+        .unwrap_or(sent.len());
+    assert_eq!(
+        changes(&sent[respawned..]).last(),
+        Some(&ClientboundChangeDifficulty {
+            difficulty: Difficulty::Normal,
+            locked: false,
+        }),
+        "DIFF-WIRE-002: a respawn into another dimension is followed by the current difficulty"
+    );
+    assert_eq!(
+        server.world_in(overworld).get::<PlayerFlying>(player),
+        Some(&PlayerFlying(false)),
+        "PLD-RST-002 takes the flight from the game mode alone"
+    );
+}
+
+fn fly_in_creative(world: &mut bevy_ecs::world::World, player: Entity) {
+    world
+        .entity_mut(player)
+        .insert((PlayerGameMode(GameMode::Creative), PlayerFlying(true)));
 }
 
 #[test]
@@ -345,13 +417,23 @@ struct HoldCase {
     entered: DVec3,
 }
 
-fn prepared_joins(server: &mut PlayServer) -> Vec<JoinPrepared> {
-    server
-        .app
-        .world_mut()
-        .resource_mut::<Messages<JoinPrepared>>()
-        .drain()
-        .collect()
+fn ticks_with_joins(
+    server: &mut PlayServer,
+    ticks: usize,
+) -> (Vec<OutboundPlayerPacket>, Vec<JoinPrepared>) {
+    let mut packets = Vec::new();
+    let mut joins = Vec::new();
+    for _ in 0..ticks {
+        packets.extend(server.ticks_all(1));
+        joins.extend(
+            server
+                .app
+                .world_mut()
+                .resource_mut::<Messages<JoinPrepared>>()
+                .drain(),
+        );
+    }
+    (packets, joins)
 }
 
 #[test]
@@ -415,14 +497,13 @@ fn a_player_without_a_saved_position_waits_for_the_spawn_columns_and_enters_on_t
         for [x, z] in case.first {
             load_stone_column_at(&mut server, *x, *z);
         }
-        let mut sent = server.ticks_all(3);
-        let before_columns = prepared_joins(&mut server);
+        let (mut sent, before_columns) = ticks_with_joins(&mut server, 3);
 
         for [x, z] in case.rest {
             load_stone_column_at(&mut server, *x, *z);
         }
-        sent.extend(server.ticks_all(3));
-        let after_columns = prepared_joins(&mut server);
+        let (packets, after_columns) = ticks_with_joins(&mut server, 3);
+        sent.extend(packets);
         let entering = Arrival {
             position: case.entered,
             ..arrival
@@ -773,7 +854,7 @@ fn the_load_window_after_a_respawn_ends_60_ticks_after_the_accepted_request() {
             server.load(anchor);
         }
         let _ = server.ticks_all(10);
-        kill_and_respawn(&mut server, anchor);
+        kill_and_respawn(&mut server, death_dim, anchor);
 
         let loaded_at = (0..80).find(|_| {
             let _ = server.ticks_all(1);
@@ -799,7 +880,8 @@ fn respawn_in_the_same_dimension() -> Vec<PacketPayload> {
     load_stone_column(&mut server);
     let (anchor, _) = server.join(PLAYER, "player");
     let session = server.session_of(anchor).unwrap();
-    kill_and_respawn(&mut server, anchor);
+    let dim = server.dim;
+    kill_and_respawn(&mut server, dim, anchor);
     sent_to(session, server.ticks_all(2))
 }
 
@@ -828,25 +910,21 @@ fn dimension_change() -> Vec<PacketPayload> {
     sent_to(session, server.ticks_all(2))
 }
 
-#[derive(Debug, PartialEq)]
-enum EnterStep {
-    Enter,
-    Position,
-    LoadStart,
-}
-
-fn enter_steps(sent: &[PacketPayload]) -> Vec<EnterStep> {
-    sent.iter()
-        .filter_map(|packet| match packet {
-            PacketPayload::PlayerLogin(_) | PacketPayload::Respawn(_) => Some(EnterStep::Enter),
-            PacketPayload::PlayerPosition(_) => Some(EnterStep::Position),
-            PacketPayload::GameEvent(ClientboundGameEvent {
-                game_event: GameEventKind::LevelChunksLoadStart,
-            }) => Some(EnterStep::LoadStart),
-            _ => None,
+fn enter_steps(sent: &[PacketPayload]) -> Vec<LevelStep> {
+    level_steps(sent)
+        .into_iter()
+        .skip_while(|step| !matches!(step, LevelStep::Login | LevelStep::Respawn { .. }))
+        .skip(1)
+        .filter(|step| {
+            matches!(
+                step,
+                LevelStep::Login
+                    | LevelStep::Respawn { .. }
+                    | LevelStep::Position
+                    | LevelStep::ChunkLoadStart
+            )
         })
-        .skip_while(|step| *step != EnterStep::Enter)
-        .take(3)
+        .take(2)
         .collect()
 }
 
@@ -864,7 +942,7 @@ fn the_position_packet_comes_between_the_enter_packet_and_the_wait_for_chunks() 
     for (name, run) in cases {
         assert_eq!(
             enter_steps(&run()),
-            [EnterStep::Enter, EnterStep::Position, EnterStep::LoadStart],
+            [LevelStep::Position, LevelStep::ChunkLoadStart],
             "{name}: MVC-PKT-013, PLD-NET-001 and DIM-CHG-003 send the position before the wait for chunks"
         );
     }

@@ -1,11 +1,15 @@
 use bevy_app::{App, FixedUpdate, Plugin};
+use bevy_ecs::query::{With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::schedule::SystemSet;
 use bevy_ecs::schedule::common_conditions::{any_with_component, on_message};
-use mcrs_minecraft_engine_damage::{DamageSet, RespawnRequest};
+use mcrs_minecraft_engine_damage::{DamageSet, Dying, RespawnRequest};
+use mcrs_minecraft_engine_entity::Player;
 use mcrs_minecraft_engine_entity_motion_state::MotionPass;
 use mcrs_minecraft_engine_shared::PlayerEnteredWorld;
-use mcrs_minecraft_engine_tick::{CommandSettle, GameTickSystems, SettleSet, TickSet};
+use mcrs_minecraft_engine_tick::{
+    CommandSettle, GameTickSystems, SettleSet, TickSet, tick_runs_normally,
+};
 use mcrs_minecraft_mob_effect::ActiveEffects;
 
 use crate::apply_effect_edits::apply_effect_edits;
@@ -30,15 +34,28 @@ impl Plugin for MobEffectPlugin {
         app.add_message::<EffectChanged>();
         app.add_message::<RespawnRequest>();
         app.add_message::<PlayerEnteredWorld>();
+        app.configure_sets(
+            FixedUpdate,
+            DamageSet::PlayerTick
+                .in_set(TickSet::WorldWrite)
+                .in_set(GameTickSystems),
+        );
         app.add_systems(
             FixedUpdate,
             (
-                (tick_effects, clear_removed_player_effects)
-                    .chain()
+                tick_effects::<Without<Player>>
+                    .run_if(tick_runs_normally)
                     .run_if(any_with_component::<ActiveEffects>)
                     .in_set(TickSet::Simulate)
                     .in_set(GameTickSystems)
                     .after(MotionPass),
+                (
+                    tick_effects::<(With<Player>, Without<Dying>)>,
+                    clear_removed_player_effects,
+                )
+                    .run_if(any_with_component::<ActiveEffects>)
+                    .in_set(DamageSet::PlayerTick)
+                    .after(DamageSet::PlayerCount),
                 (
                     clear_respawned_player_effects.run_if(on_message::<RespawnRequest>),
                     apply_effect_edits.run_if(on_message::<EffectEdit>),

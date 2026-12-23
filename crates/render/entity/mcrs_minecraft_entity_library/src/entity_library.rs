@@ -4,8 +4,8 @@ use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
-use mcrs_minecraft_entity::EntityTypeData;
 use mcrs_minecraft_entity_animation::Rig;
+use mcrs_minecraft_entity_kind::{BabyScale, EntitySize, has_kind};
 use mcrs_minecraft_entity_model::{
     BakedCube, BakedGeometry, BoneRecord, CuboidRecords, ModelRecord,
 };
@@ -136,6 +136,16 @@ impl EntityLibrary {
         library
     }
 
+    #[must_use]
+    pub fn input_values(&self) -> u32 {
+        self.definitions
+            .iter()
+            .filter_map(|definition| definition.program.as_ref().ok())
+            .map(|program| program.inputs.values)
+            .max()
+            .unwrap_or(0)
+    }
+
     fn add_definition<'a>(
         &mut self,
         source: &DefinitionSource<'a>,
@@ -175,7 +185,7 @@ impl EntityLibrary {
                     .unwrap_or(0)
             })
             .collect();
-        let rest = rest_rotations(source.geometries, &palette);
+        let first_geometry = baked.len();
         let first_model = self.models.len() as u32;
         let mut models = Vec::with_capacity(source.geometries.len());
         let mut cuboid_counts = Vec::new();
@@ -211,7 +221,13 @@ impl EntityLibrary {
             counts.sort_unstable_by(|a, b| b.cmp(a));
             counts.iter().take(MAX_LAYERS).sum::<u32>().max(1)
         };
-        let program = PoseProgram::generate(rig, &palette_of_bone, &rest);
+        let drawable: Vec<(u16, &BakedGeometry)> = models
+            .iter()
+            .copied()
+            .flatten()
+            .zip(baked.iter().copied().skip(first_geometry))
+            .collect();
+        let program = PoseProgram::generate(rig, &palette_of_bone, &drawable);
         if let Err(error) = &program {
             self.diagnostics
                 .push(format!("{}: no GPU pose: {error}", rig.identifier));
@@ -332,40 +348,18 @@ impl EntityLibrary {
 }
 
 fn box_size(identifier: &str, rest_points: &[Vec3]) -> (f32, f32) {
-    let traits = EntityType::read(identifier).and_then(EntityTypeData::of);
+    let kind = EntityType::read(identifier).filter(|kind| has_kind(*kind));
     let (low, high) = rest_points
         .iter()
         .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), point| {
             (low.min(point.y), high.max(point.y))
         });
-    let box_height = match traits {
-        Some(traits) if traits.height > 0.0 => traits.height,
+    let box_height = match kind.map(EntitySize::of) {
+        Some(size) if size.height > 0.0 => size.height,
         _ if low < high => high - low,
         _ => 1.0,
     };
-    (
-        box_height,
-        traits.and_then(|traits| traits.baby_scale).unwrap_or(1.0),
-    )
-}
-
-fn rest_rotations(geometries: &[Option<BakedGeometry>], palette: &[String]) -> Vec<Vec3> {
-    palette
-        .iter()
-        .map(|name| {
-            geometries
-                .iter()
-                .flatten()
-                .find_map(|geometry| {
-                    geometry
-                        .bones
-                        .iter()
-                        .find(|bone| bone.name.eq_ignore_ascii_case(name))
-                        .map(|bone| bone.file_rotation)
-                })
-                .unwrap_or(Vec3::ZERO)
-        })
-        .collect()
+    (box_height, kind.map_or(1.0, |kind| BabyScale::of(kind).0))
 }
 
 fn rest_corners(geometry: &BakedGeometry) -> impl Iterator<Item = Vec3> + '_ {

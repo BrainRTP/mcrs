@@ -323,8 +323,12 @@ pub fn run() -> AppExit {
     app.add_plugins(mcrs_minecraft_gui_hud::GameModeSwitcherPlugin);
     app.add_plugins(mcrs_minecraft_gui_hud::HudVisibilityPlugin);
     app.add_plugins(mcrs_minecraft_gui_hud::CrosshairPlugin);
+    app.add_plugins(mcrs_minecraft_gui_hud::ExperienceHudPlugin);
     app.add_plugins(mcrs_minecraft_gui_hud::HealthHudPlugin);
+    app.add_plugins(mcrs_minecraft_gui_hud::AirHudPlugin);
     app.add_plugins(mcrs_minecraft_gui_hud::HotbarPlugin);
+    app.add_plugins(mcrs_minecraft_gui_hud::BossBarHudPlugin);
+    app.add_plugins(mcrs_minecraft_gui_hud::TitleHudPlugin);
     app.add_plugins(DeathScreenPlugin);
     app.add_plugins(mcrs_minecraft_gui_container::inventory_clicks::InventoryClicksPlugin);
     if knobs.opens_inventory() {
@@ -340,8 +344,8 @@ pub fn run() -> AppExit {
         mcrs_minecraft_gui_creative::creative_screen_plugin::CreativeScreenPlugin,
         mcrs_minecraft_gui_figure::InventoryFigurePlugin,
     ));
-    app.add_plugins(mcrs_minecraft_gui_hud::ChatScreenPlugin);
-    app.add_plugins(mcrs_minecraft_gui_hud::ChatDrawPlugin);
+    app.add_plugins(mcrs_minecraft_gui_chat::ChatScreenPlugin);
+    app.add_plugins(mcrs_minecraft_gui_chat::ChatDrawPlugin);
     let preselected = world
         .as_deref()
         .filter(|_| local_world)

@@ -58,7 +58,7 @@ The classification needs the bytecode, so it stays in `mcrs_molang`. The module
 `mcrs_molang::wgsl` lowers a pure program to WGSL and holds the WGSL math library. It is behind
 the off-by-default feature `wgsl`, and the GPU tests of the module need `wgpu` and `naga`.
 
-`intern.rs`, `random.rs` and `disassemble.rs` come with the first consumer that needs them.
+`intern.rs` and `disassemble.rs` come with the first consumer that needs them.
 
 The crate follows the workspace style:
 
@@ -192,7 +192,8 @@ Operations:
 - `LoadVar(slot)`, `StoreVar(slot)`, `LoadQuery(slot)`, `CallQuery(id, args)`,
   `LoadContext(id)`, `This`, `Frame(id)`, `Const(value)`.
 - `Unary`, `Binary`, `Compare`, `Math(fn, args)`.
-- `Random(kind, call_site, args)`. It has an effect, and no pass folds it or merges it.
+- `Random(function, count, a, b)`. It gives the sum of `count` draws. It has an effect, and no pass
+  folds it or merges it.
 - Control: `Branch`, `Select`, `Loop { max: 1024 }`, `Return`.
 - `Coalesce(region, fallback)`. The region has an error edge to the fallback block. A missing
   value, an invalid entity reference or a guard error inside the region takes the edge.
@@ -306,6 +307,10 @@ the public interface:
 - No pass folds, hoists or merges a random draw.
 - A random draw runs only on the CPU. A channel with a random call is in the class `State`
   (section 10.1).
+- A script that draws runs in each frame, because its inputs do not show that its result changes.
+- A host gives a stream or rejects the random functions at load. The entity animation gives one.
+  The block conditions and the render controllers do not: the client evaluates them only when an
+  input changes.
 
 Thus a result depends only on the entity and on the sequence of runs of that entity. It does not
 depend on the order of lanes or on the size of a batch. Equality with the game is not a goal.
@@ -327,8 +332,14 @@ The class of a channel does not change after load. The specifications do not fix
 a channel. They fix only the result: `docs/spec/entity-animation.md`, EANIM-GPU-003, gives the
 one pose tolerance that every path must meet.
 
-A variable that a `Pure` channel reads, and that `pre_animation` writes with a pure expression,
-is inlined into the channel. Any other variable is a scalar pose input.
+A variable that a `Pure` channel reads is a scalar pose input. The input record holds `0.0` in
+place of a value that is not finite. These rules follow:
+
+- A `scale` axis that reads a value of the input record is `State`. A scale of 0 hides the bone.
+- An `anim_time_update` that reads a value of the input record runs on the CPU. A time that is not
+  finite must keep the previous time. A later expression of the same frame can also write the
+  variable.
+- A constant that is not finite is `State`. The client must ignore the sample of that axis.
 
 ### 10.2 Pose inputs
 
@@ -340,29 +351,44 @@ comes from:
 | Kind | Source | Input slot |
 |---|---|---|
 | `lerp`, `alerp`, `walk` | the tick record of `docs/entity-render.md`, section 4.1: body yaw, head yaw, head pitch, walk position and speed. The record holds the current values. The GPU keeps the previous record and interpolates the two with the partial tick | none |
-| `time` | the entity clock `C` of `docs/entity-render.md`, section 4.2, and the start values of the state record and the clip slots, which are values of `C` | none |
+| `time` | the entity clock `C` of `docs/entity-render.md`, section 4.2, the start values of the state record, and the start times of the clips. The start values and the start times are values of `C` | none |
 | `frame` | the frame uniforms | none |
 | `tick`, `tick_pt` | the input record | one `f32` |
 | `—` | not a pose input; a channel that reads it is `State` | — |
 
-The input record of `docs/entity-render.md`, section 4.5, holds only two kinds of value, one
+The input record of `docs/entity-render.md`, section 4.5, holds these values, one
 `f32` each:
 
 - a query of the kind `tick` or `tick_pt` that a `Pure` channel reads;
-- the result of a `State` channel.
+- a script variable (`variable.*`) that a `Pure` channel reads;
+- the result of a `State` channel axis. A channel with one expression for the vector takes one slot
+  for its three axes;
+- the weight of each `animate` entry that names a clip, when the definition has an input record;
+- the start time of each clip that uses the entity clock, when the definition has an input record;
+- the time of a clip that has a `loop_delay` or a CPU `anim_time_update`.
+
+A clip has no start time and no time in the record when the GPU does not read its time.
 
 The rules for the input record:
 
-- An entity type has at most 16 input slots. An `f16` cannot hold a time or a distance within
-  the pose tolerance, so each slot is an `f32`.
-- A client entity definition that needs more than 16 slots does not use the GPU pose: the CPU
-  computes its whole pose on every path, as on the Minimal path. The loader logs this one time
-  for each definition.
-- The CPU batch VM computes the `State` results in each frame for each visible entity, with the
-  skip of `docs/spec/client-entity-definition.md`, CENT-SCR-006. It writes a slot in each frame
+- An `f16` cannot hold a time or a distance within the pose tolerance, so each slot is an `f32`.
+- The number of slots has no fixed limit. All records have the size of the largest record of the
+  loaded definitions. When the records of all mobs exceed the largest storage buffer of the device,
+  the client draws no entities and logs a warning.
+- The CPU batch VM computes the `State` results in each frame for each entity with an input record,
+  also for an entity outside the view. It uses the skip of `docs/spec/client-entity-definition.md`, CENT-SCR-006. It writes a slot in each frame
   in which the value changes. The GPU does not interpolate a slot.
-- A definition with no `State` channel and no `Pure` channel that reads a `tick` or `tick_pt`
-  query, and with no animation controller, has no input record. The pig is such a definition.
+- The CPU samples only the `State` channels, and the channels that `this` of a `State` channel
+  needs. Those are the channels of the same bone and the same kind that the client applies before
+  it. The loader selects them one time for each definition.
+- A definition has an input record when one of these conditions is true:
+  - it has a `State` channel;
+  - it has a `Pure` channel that reads a `tick` or `tick_pt` query or a script variable;
+  - it has an `animate` weight or a `blend_weight` that is not constant;
+  - it has a `start_delay` or a `loop_delay` that is positive or not constant;
+  - it has a CPU `anim_time_update`;
+  - it has an animation controller.
+- The pig has no input record.
 
 ### 10.3 Domain risk and division
 

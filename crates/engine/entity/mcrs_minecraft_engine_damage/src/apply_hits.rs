@@ -16,6 +16,7 @@ use mcrs_minecraft_damage::HitGate;
 use mcrs_minecraft_damage::HitOutcome;
 use mcrs_minecraft_damage::HitResult;
 use mcrs_minecraft_engine_bus::GameTime;
+use mcrs_minecraft_engine_dimension::GameRules;
 use mcrs_minecraft_engine_entity::Transform;
 use mcrs_minecraft_engine_entity_motion_state::StepOutcome;
 use mcrs_minecraft_engine_mob_attributes::Attributes;
@@ -28,7 +29,7 @@ use mcrs_minecraft_game_mode::{Abilities, PlayerGameMode};
 use crate::Damaged;
 use crate::Died;
 use crate::PendingHits;
-use crate::bake_damage_types::ImmunityTable;
+use crate::bake_damage_types::{ImmunityTable, switched_off};
 use crate::health::{HealthParts, HealthSnapshot, follow_health};
 use crate::health::{TimerList, TimerWork};
 use crate::pending_hits::CommandHits;
@@ -47,6 +48,7 @@ type Targets<'w, 's> = Query<'w, 's, HealthParts, Or<(With<StepOutcome>, With<Tr
 #[derive(SystemParam)]
 pub struct Defences<'w, 's> {
     immunity: Option<Res<'w, ImmunityTable>>,
+    rules: Option<Res<'w, GameRules>>,
     targets: Query<
         'w,
         's,
@@ -67,10 +69,15 @@ impl Defences<'_, '_> {
                 attributes: None,
             };
         };
-        let immune = match (&self.immunity, entity_type) {
+        let mut immune = match (&self.immunity, entity_type) {
             (Some(table), Some(&entity_type)) => table.immune(entity_type),
             _ => DamageTags::empty(),
         };
+        if entity_type == Some(&EntityType::Player)
+            && let Some(rules) = &self.rules
+        {
+            immune = immune.union(switched_off(rules));
+        }
         let mut gate = HitGate::new(immune);
         gate.ability_invulnerable = mode.is_some_and(|mode| Abilities::new(mode.0).invulnerable);
         TargetDefences { gate, attributes }

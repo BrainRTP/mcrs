@@ -20,7 +20,7 @@ use mcrs_engine_store::{
 };
 use mcrs_engine_store::{SharedStore, StoreInput};
 use mcrs_minecraft_anvil::StoredColumn;
-use mcrs_minecraft_core::Versioned;
+use mcrs_minecraft_core::{Versioned, WorldDifficulty};
 use mcrs_minecraft_engine_registries::RegistrySnapshot;
 use mcrs_minecraft_environment::{AdvanceTime, WorldClocks};
 use mcrs_minecraft_region_disk::{RegionDisk, RegionDiskError};
@@ -33,7 +33,7 @@ use crate::dim_tick::{DimInput, DimOutput, DimWorld, TickDimensions, TickDimensi
 use crate::entity_id_ranges::EntityIdRanges;
 use crate::roster::PlayerRoster;
 use mcrs_minecraft_engine_access::{BanList, Whitelist};
-use mcrs_minecraft_engine_bus::{GameTime, PlayerView};
+use mcrs_minecraft_engine_bus::{GameTime, PlayerView, WallClock};
 use mcrs_minecraft_engine_channel::{
     DimClosed, DimDelivered, DimOpened, JoinPrepared, RosterRow, RoutedInput,
 };
@@ -44,7 +44,7 @@ use mcrs_minecraft_engine_columns::{
 use mcrs_minecraft_engine_dimension::RunningDimensions;
 use mcrs_minecraft_engine_dimension::{EntityIdRange, GameRules};
 use mcrs_minecraft_engine_player_flow::PlayerPersistencePlugin;
-use mcrs_minecraft_engine_shared::{OpList, Weather};
+use mcrs_minecraft_engine_shared::{OpList, WallClockStart, Weather};
 use mcrs_minecraft_engine_tick::{BirthClock, GamePause, TickPace, TickState, TickTiming};
 
 pub struct DimCellsPlugin;
@@ -56,6 +56,7 @@ impl Plugin for DimCellsPlugin {
         app.init_resource::<EntityIdRanges>();
         app.init_resource::<PlayerRoster>();
         app.init_resource::<RunningDimensions>();
+        app.init_resource::<WallClockStart>();
         app.add_message::<DimOpened>();
         app.add_message::<DimClosed>();
         app.add_message::<JoinPrepared>();
@@ -458,12 +459,6 @@ impl DimCells {
     }
 
     #[cfg(feature = "world-access")]
-    #[must_use]
-    pub fn cell_count(&self, label: Entity) -> usize {
-        self.dims.get(&label).map_or(0, |dim| dim.cells.len())
-    }
-
-    #[cfg(feature = "world-access")]
     pub fn cell_sub_apps_mut(&mut self, label: Entity) -> impl Iterator<Item = &mut SubApp> {
         let cells: Vec<CellId> = self.cells_of(label).collect();
         let worlds = self.worlds.get();
@@ -754,11 +749,13 @@ fn lend(worlds: &mut Worlds, cell: CellId) {
 
 struct Globals {
     game_time: GameTime,
+    wall_clock: WallClock,
     pause: GamePause,
     birth_clock: BirthClock,
     clocks: Option<WorldClocks>,
     advance_time: AdvanceTime,
     weather: Option<Weather>,
+    difficulty: Option<WorldDifficulty>,
     ops: Option<OpList>,
     whitelist: Option<Whitelist>,
     bans: Option<BanList>,
@@ -772,6 +769,11 @@ impl Globals {
     fn read(host: &World) -> Self {
         Self {
             game_time: host.get_resource::<GameTime>().copied().unwrap_or_default(),
+            wall_clock: host
+                .get_resource::<WallClockStart>()
+                .copied()
+                .unwrap_or_default()
+                .now(),
             pause: host
                 .get_resource::<GamePause>()
                 .copied()
@@ -786,6 +788,7 @@ impl Globals {
                 .copied()
                 .unwrap_or_default(),
             weather: changed(host),
+            difficulty: changed(host),
             ops: changed(host),
             whitelist: changed(host),
             bans: changed(host),
@@ -816,11 +819,13 @@ impl Globals {
         DimInput {
             save,
             game_time: self.game_time,
+            wall_clock: self.wall_clock,
             pause: self.pause,
             birth_clock: self.birth_clock,
             clocks: self.clocks.clone(),
             advance_time: self.advance_time,
             weather: self.weather,
+            difficulty: self.difficulty,
             ops: self.ops.clone(),
             whitelist: self.whitelist.clone(),
             bans: self.bans.clone(),

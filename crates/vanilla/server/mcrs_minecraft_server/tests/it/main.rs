@@ -10,7 +10,6 @@
 mod access {
     mod ban;
     mod op_level;
-    mod probe_bans;
     mod whitelist;
 }
 mod block {
@@ -31,12 +30,15 @@ mod bridge {
     mod bus_e2e;
     mod channel_overload;
     mod custom_payload;
+    mod player_chat_index;
 }
 mod command {
     mod attribute_command;
     pub(crate) mod chat;
+    mod chat_commands;
     mod command_effects;
     pub(crate) mod commands;
+    mod difficulty;
     mod effect_command;
     mod environment_attribute_command;
     mod hostile_commands;
@@ -76,6 +78,7 @@ mod mob {
 mod player {
     mod death_drops;
     mod death_messages;
+    mod drowning;
     mod flight;
     mod inventory;
     mod own_attributes;

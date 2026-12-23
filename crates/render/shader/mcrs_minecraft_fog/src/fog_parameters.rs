@@ -1,6 +1,9 @@
 use mcrs_minecraft_numeric as numeric;
 
 const BLOCKS_PER_CHUNK: f32 = 16.0;
+const DARKENED_WORLD_TINT: [f32; 3] = [0.7, 0.6, 0.6];
+const DENSE_FOG_START: f32 = 10.0;
+const DENSE_FOG_END: f32 = 96.0;
 const SUNRISE_MIN_RENDER_DISTANCE: u8 = 4;
 const RAIN_DARKNESS: [f32; 3] = [0.5, 0.5, 0.4];
 const THUNDER_DARKNESS: f32 = 0.5;
@@ -34,6 +37,13 @@ pub enum SkyDraw {
     Hidden,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DenseFog {
+    #[default]
+    Off,
+    On,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FogInputs {
     pub medium: CameraMedium,
@@ -64,6 +74,8 @@ pub struct FogInputs {
     pub darkness: Option<f32>,
     pub night_vision: Option<f32>,
     pub fire_resistance: bool,
+    pub world_darkness: f32,
+    pub dense_fog: DenseFog,
 }
 
 impl Default for FogInputs {
@@ -97,6 +109,8 @@ impl Default for FogInputs {
             darkness: None,
             night_vision: None,
             fire_resistance: false,
+            world_darkness: 0.0,
+            dense_fog: DenseFog::Off,
         }
     }
 }
@@ -147,7 +161,10 @@ impl FogParameters {
         let render_end = BLOCKS_PER_CHUNK * f32::from(inputs.render_distance);
         let render_length = (render_end / 10.0).clamp(4.0, 64.0);
         let render_distance = FogRamp::new(render_end - render_length, render_end);
-        let color = brighten(base_color(inputs), inputs);
+        let color = brighten(
+            darken_world(base_color(inputs), inputs.world_darkness),
+            inputs,
+        );
         let Distances {
             environmental,
             sky_end,
@@ -156,6 +173,7 @@ impl FogParameters {
         let sky = if matches!(inputs.medium, CameraMedium::Lava | CameraMedium::PowderSnow)
             || inputs.blindness.is_some()
             || inputs.darkness.is_some()
+            || hides_sky(inputs.dense_fog)
         {
             SkyDraw::Hidden
         } else {
@@ -179,6 +197,23 @@ fn base_color(inputs: &FogInputs) -> [f32; 3] {
         CameraMedium::Water => void_darkness(inputs.water_fog_color, inputs),
         CameraMedium::Air => void_darkness(air_color(inputs), inputs),
     }
+}
+
+#[must_use]
+pub fn darkness_tint(world_darkness: f32) -> [f32; 3] {
+    DARKENED_WORLD_TINT.map(|full| numeric::lerp(world_darkness, 1.0, full))
+}
+
+fn darken_world(color: [f32; 3], world_darkness: f32) -> [f32; 3] {
+    let mut darker = color;
+    for (channel, factor) in darker.iter_mut().zip(darkness_tint(world_darkness)) {
+        *channel *= factor;
+    }
+    darker
+}
+
+const fn hides_sky(dense_fog: DenseFog) -> bool {
+    matches!(dense_fog, DenseFog::On)
 }
 
 fn brighten(color: [f32; 3], inputs: &FogInputs) -> [f32; 3] {
@@ -238,7 +273,9 @@ fn distances(inputs: &FogInputs, render_end: f32) -> Distances {
             );
             Distances::shared(ramp, ramp.end)
         }
-        (CameraMedium::Air, None, None) => air_distances(inputs, render_end),
+        (CameraMedium::Air, None, None) => {
+            limit_dense(air_distances(inputs, render_end), inputs.dense_fog)
+        }
     }
 }
 
@@ -248,7 +285,8 @@ fn air_distances(inputs: &FogInputs, render_end: f32) -> Distances {
     } else {
         0.0
     };
-    let unbounded = inputs.fog_end_distance > MAX_ENVIRONMENTAL_FOG_END;
+    let unbounded =
+        inputs.fog_end_distance > MAX_ENVIRONMENTAL_FOG_END && inputs.dense_fog == DenseFog::Off;
     let environmental = if unbounded && q == 0.0 {
         FogRamp::NONE
     } else {
@@ -264,6 +302,16 @@ fn air_distances(inputs: &FogInputs, render_end: f32) -> Distances {
         sky_end: render_end.min(inputs.sky_fog_end_distance),
         cloud_end: cloud_end.min(inputs.cloud_fog_end_distance),
     }
+}
+
+const fn limit_dense(mut distances: Distances, dense_fog: DenseFog) -> Distances {
+    if matches!(dense_fog, DenseFog::On) {
+        let environmental = &mut distances.environmental;
+        environmental.start = environmental.start.min(DENSE_FOG_START);
+        environmental.end = environmental.end.min(DENSE_FOG_END);
+        distances.cloud_end = environmental.end;
+    }
+    distances
 }
 
 fn liquid_ramp(inputs: &FogInputs) -> FogRamp {

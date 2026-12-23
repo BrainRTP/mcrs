@@ -47,7 +47,7 @@ use mcrs_minecraft_vanilla_command::VanillaCommandsPlugin;
 use mcrs_minecraft_vanilla_command_set::VanillaCommands;
 
 use crate::command::commands::load_stone_column;
-use crate::host_app::{self, Arrival, PlayServer, sent_to};
+use crate::host_app::{self, Arrival, Kill, PlayServer, health_updates, kills, sent_to};
 use crate::packet_viewer::PacketViewer;
 use crate::support::chats;
 
@@ -424,7 +424,7 @@ fn atr_net_003_a_changed_instance_of_a_tracked_mob_reaches_its_viewer_once() {
 fn translated(message: &Text<Named>) -> (String, Vec<String>) {
     let TextContent::Translate {
         translate, with, ..
-    } = &message.content
+    } = &crate::support::unwrapped(message).content
     else {
         panic!("a translated message: {message:?}");
     };
@@ -734,7 +734,7 @@ fn teleport_goes_to_a_mob_and_refuses_to_move_one() {
         },
     );
     let reply = chats(&packets).pop().expect("the teleport replies");
-    let TextContent::Text { text } = &reply.content else {
+    let TextContent::Text { text } = &crate::support::unwrapped(&reply).content else {
         panic!("a plain-text failure: {reply:?}");
     };
     assert_eq!(
@@ -803,15 +803,6 @@ fn damage_sends_the_new_health_to_its_owner_once() {
     load_stone_column(&mut server);
     let (operator, mut joined) = server.join(OPERATOR, "op");
     joined.extend(server.ticks(operator, 2));
-    let healths = |packets: &[PacketPayload]| -> Vec<f32> {
-        packets
-            .iter()
-            .filter_map(|payload| match payload {
-                PacketPayload::SetHealth(packet) => Some(packet.health),
-                _ => None,
-            })
-            .collect()
-    };
     let login = joined
         .iter()
         .position(|payload| matches!(payload, PacketPayload::PlayerLogin(_)))
@@ -821,7 +812,7 @@ fn damage_sends_the_new_health_to_its_owner_once() {
         .position(|payload| matches!(payload, PacketPayload::SetHealth(_)))
         .expect("the join sends the health");
     assert!(login < first_health, "the health follows the login");
-    assert_eq!(healths(&joined), vec![20.0]);
+    assert_eq!(health_updates(&joined), vec![20.0]);
     let _ = server.send(
         operator,
         &ServerboundChatCommand {
@@ -837,8 +828,11 @@ fn damage_sends_the_new_health_to_its_owner_once() {
         },
     );
     packets.extend(server.ticks(operator, 1));
-    assert_eq!(healths(&packets), vec![16.0]);
-    assert_eq!(healths(&server.ticks(operator, 1)), Vec::<f32>::new());
+    assert_eq!(health_updates(&packets), vec![16.0]);
+    assert_eq!(
+        health_updates(&server.ticks(operator, 1)),
+        Vec::<f32>::new()
+    );
 }
 
 #[derive(Component)]
@@ -866,25 +860,6 @@ fn describe_plugin(app: &mut App) {
         FixedUpdate,
         describe_deaths.in_set(PlayerDeathSet::Describe),
     );
-}
-
-#[derive(Debug, PartialEq)]
-struct Kill {
-    id: i32,
-    message: WireText,
-}
-
-fn kills(packets: &[PacketPayload]) -> Vec<Kill> {
-    packets
-        .iter()
-        .filter_map(|payload| match payload {
-            PacketPayload::PlayerCombatKill(packet) => Some(Kill {
-                id: packet.player_id.0,
-                message: packet.message.to_text().unwrap(),
-            }),
-            _ => None,
-        })
-        .collect()
 }
 
 fn hurt_animations(packets: &[PacketPayload]) -> Vec<i32> {

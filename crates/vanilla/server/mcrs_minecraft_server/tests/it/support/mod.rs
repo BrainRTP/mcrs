@@ -43,6 +43,8 @@ use mcrs_minecraft_protocol::Bounded;
 use mcrs_minecraft_protocol::client_information::ClientInformation;
 use mcrs_minecraft_protocol::client_information::{DisplayedSkinParts, MainArm, ParticleStatus};
 use mcrs_minecraft_protocol::uuid::Uuid;
+use mcrs_minecraft_protocol_clientbound::GameEventKind;
+use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundChangeDifficulty;
 use mcrs_minecraft_protocol_serverbound::serverbound::{
     ServerboundChatCommand, ServerboundClientInformation,
 };
@@ -51,7 +53,7 @@ use mcrs_minecraft_server::{
     VanillaBlockPlacePlugin, VanillaBlocksPlugin, VanillaChatPlugin, VanillaEntityPhysicsPlugin,
     VanillaItemEntityPlugin,
 };
-use mcrs_minecraft_text::{Color, IntoText};
+use mcrs_minecraft_text::IntoText;
 use mcrs_minecraft_vanilla_access::{AccessCommandsPlugin, AccessPlugin};
 use mcrs_minecraft_vanilla_command::VanillaCommandsPlugin;
 use mcrs_minecraft_vanilla_command_set::VanillaCommands;
@@ -181,6 +183,67 @@ pub fn saved_block_entities(
                 .is_some()
         })
         .map(mcrs_minecraft_block_entity::GeneratedBlockEntity::from_compound)
+        .collect()
+}
+
+#[derive(Debug, PartialEq)]
+pub enum LevelStep {
+    Login,
+    Respawn { data_to_keep: u8 },
+    OpLevel(i8),
+    Commands,
+    Position,
+    Abilities,
+    Time,
+    ChunkLoadStart,
+    TickingState,
+    FrozenTicks,
+}
+
+pub fn level_steps(packets: &[PacketPayload]) -> Vec<LevelStep> {
+    packets
+        .iter()
+        .filter_map(|packet| match packet {
+            PacketPayload::PlayerLogin(_) => Some(LevelStep::Login),
+            PacketPayload::Respawn(respawn) => Some(LevelStep::Respawn {
+                data_to_keep: respawn.data_to_keep.into(),
+            }),
+            PacketPayload::OpLevelEntityEvent(event) => {
+                Some(LevelStep::OpLevel(event.entity_status))
+            }
+            PacketPayload::Commands(_) => Some(LevelStep::Commands),
+            PacketPayload::PlayerPosition(_) => Some(LevelStep::Position),
+            PacketPayload::PlayerAbilities(_) => Some(LevelStep::Abilities),
+            PacketPayload::SetTime(_) => Some(LevelStep::Time),
+            PacketPayload::GameEvent(event)
+                if matches!(event.game_event, GameEventKind::LevelChunksLoadStart) =>
+            {
+                Some(LevelStep::ChunkLoadStart)
+            }
+            PacketPayload::TickingState(_) => Some(LevelStep::TickingState),
+            PacketPayload::TickingStep(_) => Some(LevelStep::FrozenTicks),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn op_statuses(packets: &[PacketPayload]) -> Vec<i8> {
+    level_steps(packets)
+        .into_iter()
+        .filter_map(|step| match step {
+            LevelStep::OpLevel(status) => Some(status),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn changes(packets: &[PacketPayload]) -> Vec<ClientboundChangeDifficulty> {
+    packets
+        .iter()
+        .filter_map(|packet| match packet {
+            PacketPayload::ChangeDifficulty(change) => Some(*change),
+            _ => None,
+        })
         .collect()
 }
 
@@ -331,8 +394,15 @@ pub fn named(key: &'static str, name: &str) -> Text<Named> {
     Text::translate(key, vec![name.to_owned().into_text()])
 }
 
+pub fn unwrapped(reply: &Text<Named>) -> &Text<Named> {
+    match (&reply.content, reply.extra.as_slice()) {
+        (mcrs_minecraft_text::TextContent::Text { text, .. }, [line]) if text.is_empty() => line,
+        _ => reply,
+    }
+}
+
 pub fn failed(key: &'static str) -> Text<Named> {
-    reply(key).color(Color::RED)
+    crate::command::commands::red(reply(key))
 }
 
 pub fn row(failed: &mut Vec<String>, name: &str, check: impl FnOnce()) {
@@ -393,4 +463,19 @@ pub fn session_count(app: &mut App) -> usize {
 
 pub fn block_definitions() -> &'static BlockDefinitions {
     &standalone_corpus().0.0
+}
+
+pub fn player_display_name(player: &str, uuid: Uuid) -> Text<Named> {
+    use mcrs_minecraft_text::{HoverEvent, IntoText};
+    let mut text = player
+        .to_owned()
+        .into_text()
+        .on_click_suggest_command(format!("/tell {player} "))
+        .insertion(player.to_owned());
+    text.style.hover_event = Some(HoverEvent::ShowEntity {
+        id: ResourceKeyBuf::from_location(ResourceLocationBuf::new("minecraft", "player").unwrap()),
+        uuid,
+        name: Some(player.to_owned().into_text()),
+    });
+    text
 }

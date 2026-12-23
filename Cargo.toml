@@ -13,7 +13,7 @@ test = false
 workspace = true
 
 [workspace]
-members = ["crates/app/client/*", "crates/app/gui/*", "crates/app/mcrs_*", "crates/base/math/*", "crates/base/vocab/*", "crates/data/block/*", "crates/data/entity/*", "crates/data/item/*", "crates/data/stack/*", "crates/data/protocol/*", "crates/data/registry/*", "crates/data/storage/*", "crates/data/variant/*", "crates/data/world/*", "crates/data/worldgen/*", "crates/engine/client/*", "crates/engine/command/*", "crates/engine/core/*", "crates/engine/host/*", "crates/engine/entity/*", "crates/engine/item/*", "crates/engine/player/*", "crates/engine/world/*", "crates/network/*", "crates/render/entity/*", "crates/render/gui/*", "crates/render/mesh/*", "crates/render/model/*", "crates/render/shader/*", "crates/render/world/*", "crates/rules/command/*", "crates/rules/entity/*", "crates/rules/inventory/*", "crates/rules/mob/*", "crates/rules/physics/*", "crates/rules/ui/*", "crates/rules/world/*", "crates/rules/worldgen/*", "crates/vanilla/command/*", "crates/vanilla/player/*", "crates/vanilla/server/*", "crates/vanilla/world/*", "crates/wire/core/*", "crates/wire/login/*", "crates/wire/mcrs_*", "examples/inventory_bot_click", "examples/inventory_minigame", "examples/inventory_save_viewer", "examples/loot_validate", "examples/player_attributes", "examples/status_ping", "examples/worldgen_preview", "tools/mcrs_minecraft_block_entity_oracle", "tools/mcrs_minecraft_client_recorder", "tools/mcrs_minecraft_client_ticks", "tools/fixtures/mcrs_minecraft_engine_physics_fixtures", "tools/mcrs_minecraft_mcp", "tools/fixtures/mcrs_minecraft_item_stack_fixtures", "tools/fixtures/mcrs_minecraft_mob_fixtures", "tools/fixtures/mcrs_minecraft_physics_fixtures", "tools/fixtures/mcrs_minecraft_player_file_fixtures", "tools/fixtures/mcrs_minecraft_client_fixtures", "tools/fixtures/mcrs_minecraft_client_session_fixtures", "tools/mcrs_minecraft_probe", "tools/fixtures/mcrs_molang_fixtures", "tools/fixtures/mcrs_schedule_fixtures", "tools/mcrs_test_alloc", "tools/mcrs_minecraft_update", "tools/mob-bench", "tools/molang-corpus", "xtask", "tools/mcrs_minecraft_probe_trace", "tools/mcrs_minecraft_reports", "tools/mcrs_minecraft_keys_generator", "tools/mcrs_minecraft_translation_generator", "tools/fixtures/mcrs_minecraft_worldgen_generator_fixtures", "tools/fixtures/mcrs_minecraft_worldgen_corpus_fixtures", "tools/fixtures/mcrs_minecraft_render_fixtures", "tools/fixtures/mcrs_minecraft_gui_fixtures"]
+members = ["crates/app/client/*", "crates/app/gui/*", "crates/app/mcrs_*", "crates/base/math/*", "crates/base/vocab/*", "crates/data/block/*", "crates/data/entity/*", "crates/data/item/*", "crates/data/stack/*", "crates/data/protocol/*", "crates/data/registry/*", "crates/data/storage/*", "crates/data/variant/*", "crates/data/world/*", "crates/data/worldgen/*", "crates/engine/client/*", "crates/engine/command/*", "crates/engine/core/*", "crates/engine/host/*", "crates/engine/entity/*", "crates/engine/item/*", "crates/engine/player/*", "crates/engine/world/*", "crates/network/*", "crates/render/entity/*", "crates/render/gui/*", "crates/render/mesh/*", "crates/render/model/*", "crates/render/shader/*", "crates/render/world/*", "crates/rules/command/*", "crates/rules/entity/*", "crates/rules/inventory/*", "crates/rules/mob/*", "crates/rules/physics/*", "crates/rules/ui/*", "crates/rules/world/*", "crates/rules/worldgen/*", "crates/vanilla/command/*", "crates/vanilla/player/*", "crates/vanilla/server/*", "crates/vanilla/world/*", "crates/wire/core/*", "crates/wire/login/*", "crates/wire/mcrs_*", "examples/hologram", "examples/inventory_bot_click", "examples/inventory_minigame", "examples/inventory_save_viewer", "examples/loot_validate", "examples/player_attributes", "examples/status_ping", "examples/worldgen_preview", "tools/mcrs_minecraft_block_entity_oracle", "tools/mcrs_minecraft_client_recorder", "tools/mcrs_minecraft_client_ticks", "tools/fixtures/mcrs_minecraft_engine_physics_fixtures", "tools/mcrs_minecraft_mcp", "tools/fixtures/mcrs_minecraft_item_stack_fixtures", "tools/fixtures/mcrs_minecraft_mob_fixtures", "tools/fixtures/mcrs_minecraft_physics_fixtures", "tools/fixtures/mcrs_minecraft_player_file_fixtures", "tools/fixtures/mcrs_minecraft_client_fixtures", "tools/fixtures/mcrs_minecraft_client_session_fixtures", "tools/mcrs_minecraft_probe", "tools/fixtures/mcrs_molang_fixtures", "tools/fixtures/mcrs_schedule_fixtures", "tools/mcrs_test_alloc", "tools/mcrs_minecraft_update", "tools/mob-bench", "tools/molang-corpus", "xtask", "tools/mcrs_minecraft_probe_trace", "tools/mcrs_minecraft_reports", "tools/mcrs_minecraft_keys_generator", "tools/mcrs_minecraft_translation_generator", "tools/fixtures/mcrs_minecraft_worldgen_generator_fixtures", "tools/fixtures/mcrs_minecraft_worldgen_corpus_fixtures", "tools/fixtures/mcrs_minecraft_render_fixtures", "tools/fixtures/mcrs_minecraft_gui_fixtures"]
 
 [workspace.package]
 version = "0.5.8"
@@ -168,6 +168,8 @@ mcrs_minecraft_player_tick = { path = "crates/rules/physics/mcrs_minecraft_playe
 mcrs_minecraft_physics_fixtures = { path = "tools/fixtures/mcrs_minecraft_physics_fixtures" }
 mcrs_minecraft_path = { path = "crates/rules/mob/mcrs_minecraft_path" }
 mcrs_minecraft_pathfind = { path = "crates/rules/mob/mcrs_minecraft_pathfind" }
+mcrs_minecraft_team = { path = "crates/data/entity/mcrs_minecraft_team" }
+mcrs_minecraft_boss_bar = { path = "crates/data/entity/mcrs_minecraft_boss_bar" }
 mcrs_minecraft_pose = { path = "crates/data/entity/mcrs_minecraft_pose" }
 mcrs_minecraft_swing = { path = "crates/rules/entity/mcrs_minecraft_swing" }
 mcrs_minecraft_mob_effect = { path = "crates/rules/entity/mcrs_minecraft_mob_effect" }
@@ -177,6 +179,7 @@ mcrs_minecraft_engine_mob = { path = "crates/engine/entity/mcrs_minecraft_engine
 mcrs_minecraft_engine_physics = { path = "crates/engine/entity/mcrs_minecraft_engine_physics" }
 mcrs_minecraft_engine_physics_fixtures = { path = "tools/fixtures/mcrs_minecraft_engine_physics_fixtures" }
 mcrs_minecraft_engine_damage = { path = "crates/engine/entity/mcrs_minecraft_engine_damage" }
+mcrs_minecraft_engine_entity_data = { path = "crates/engine/entity/mcrs_minecraft_engine_entity_data" }
 mcrs_minecraft_engine_entity_motion = { path = "crates/engine/entity/mcrs_minecraft_engine_entity_motion" }
 mcrs_minecraft_engine_entity_visual = { path = "crates/engine/entity/mcrs_minecraft_engine_entity_visual" }
 mcrs_minecraft_engine_entity_motion_state = { path = "crates/engine/entity/mcrs_minecraft_engine_entity_motion_state" }
@@ -203,6 +206,7 @@ mcrs_minecraft_core = { path = "crates/wire/core/mcrs_minecraft_core", default-f
 mcrs_minecraft_voxel_shape = { path = "crates/wire/core/mcrs_minecraft_voxel_shape" }
 mcrs_minecraft_codec = { path = "crates/wire/core/mcrs_minecraft_codec" }
 mcrs_minecraft_resource_id = { path = "crates/base/vocab/mcrs_minecraft_resource_id" }
+mcrs_minecraft_experience = { path = "crates/rules/entity/mcrs_minecraft_experience" }
 mcrs_minecraft_attack_cooldown = { path = "crates/rules/entity/mcrs_minecraft_attack_cooldown" }
 mcrs_minecraft_damage = { path = "crates/rules/entity/mcrs_minecraft_damage" }
 mcrs_minecraft_numeric = { path = "crates/base/math/mcrs_minecraft_numeric", default-features = false }
@@ -280,6 +284,7 @@ mcrs_minecraft_lang = { path = "crates/wire/mcrs_minecraft_lang" }
 mcrs_minecraft_text_flatten = { path = "crates/wire/mcrs_minecraft_text_flatten" }
 mcrs_minecraft_server_settings = { path = "crates/app/mcrs_minecraft_server_settings" }
 mcrs_minecraft_entity = { path = "crates/data/entity/mcrs_minecraft_entity" }
+mcrs_minecraft_entity_kind = { path = "crates/data/entity/mcrs_minecraft_entity_kind" }
 mcrs_minecraft_entity_data_key = { path = "crates/data/entity/mcrs_minecraft_entity_data_key" }
 mcrs_minecraft_entity_type_key = { path = "crates/data/entity/mcrs_minecraft_entity_type_key" }
 mcrs_minecraft_mob_effect_key = { path = "crates/data/entity/mcrs_minecraft_mob_effect_key" }
@@ -329,6 +334,7 @@ mcrs_minecraft_vanilla_item_launch = { path = "crates/vanilla/player/mcrs_minecr
 mcrs_minecraft_vanilla_falling_block = { path = "crates/vanilla/world/mcrs_minecraft_vanilla_falling_block" }
 mcrs_minecraft_vanilla_block_place = { path = "crates/vanilla/world/mcrs_minecraft_vanilla_block_place" }
 mcrs_minecraft_vanilla_block_drops = { path = "crates/vanilla/world/mcrs_minecraft_vanilla_block_drops" }
+mcrs_minecraft_vanilla_environment_damage = { path = "crates/vanilla/world/mcrs_minecraft_vanilla_environment_damage" }
 mcrs_minecraft_vanilla_attributes = { path = "crates/vanilla/player/mcrs_minecraft_vanilla_attributes" }
 mcrs_minecraft_vanilla_inventory = { path = "crates/vanilla/player/mcrs_minecraft_vanilla_inventory" }
 mcrs_minecraft_vanilla_inventory_persistence = { path = "crates/vanilla/player/mcrs_minecraft_vanilla_inventory_persistence" }
@@ -425,6 +431,7 @@ mcrs_minecraft_gui_worlds = { path = "crates/app/gui/mcrs_minecraft_gui_worlds" 
 mcrs_minecraft_gui_container = { path = "crates/app/gui/mcrs_minecraft_gui_container" }
 mcrs_minecraft_gui_creative = { path = "crates/app/gui/mcrs_minecraft_gui_creative" }
 mcrs_minecraft_gui_hud = { path = "crates/app/gui/mcrs_minecraft_gui_hud" }
+mcrs_minecraft_gui_chat = { path = "crates/app/gui/mcrs_minecraft_gui_chat" }
 mcrs_minecraft_gui_item_icon = { path = "crates/render/gui/mcrs_minecraft_gui_item_icon" }
 mcrs_minecraft_gui_render = { path = "crates/render/gui/mcrs_minecraft_gui_render" }
 mcrs_minecraft_gui_screen = { path = "crates/render/gui/mcrs_minecraft_gui_screen" }
@@ -560,6 +567,7 @@ mcrs_minecraft_engine_server.workspace = true
 mcrs_minecraft_network_server.workspace = true
 mcrs_minecraft_protocol_translation.workspace = true
 mcrs_minecraft_random.workspace = true
+mcrs_minecraft_engine_channel.workspace = true
 mcrs_minecraft_engine_login.workspace = true
 mcrs_minecraft_engine_shared.workspace = true
 mcrs_minecraft_engine_access.workspace = true

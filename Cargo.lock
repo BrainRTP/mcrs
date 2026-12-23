@@ -4314,6 +4314,7 @@ dependencies = [
  "mcrs_minecraft_dimension_key",
  "mcrs_minecraft_engine_access",
  "mcrs_minecraft_engine_cells",
+ "mcrs_minecraft_engine_channel",
  "mcrs_minecraft_engine_dimension",
  "mcrs_minecraft_engine_dimensions",
  "mcrs_minecraft_engine_login",
@@ -4689,8 +4690,21 @@ dependencies = [
  "mcrs_minecraft_entity_tick",
  "mcrs_minecraft_motion_state",
  "mcrs_minecraft_physics_fixtures",
+ "mcrs_minecraft_team",
  "mcrs_voxel",
  "rustc-hash 2.1.1",
+]
+
+[[package]]
+name = "mcrs_minecraft_boss_bar"
+version = "0.5.8"
+dependencies = [
+ "bevy_ecs",
+ "bitfield-struct",
+ "mcrs_minecraft_item",
+ "mcrs_minecraft_registries",
+ "mcrs_minecraft_wire",
+ "uuid",
 ]
 
 [[package]]
@@ -4807,6 +4821,7 @@ dependencies = [
  "mcrs_minecraft_engine_inventory_menu",
  "mcrs_minecraft_engine_item",
  "mcrs_minecraft_engine_packet_events",
+ "mcrs_minecraft_engine_shared",
  "mcrs_minecraft_engine_slots",
  "mcrs_minecraft_engine_tick",
  "mcrs_minecraft_engine_world",
@@ -4819,6 +4834,7 @@ dependencies = [
  "mcrs_minecraft_game_mode",
  "mcrs_minecraft_game_registries",
  "mcrs_minecraft_gui_atlas",
+ "mcrs_minecraft_gui_chat",
  "mcrs_minecraft_gui_container",
  "mcrs_minecraft_gui_creative",
  "mcrs_minecraft_gui_debug",
@@ -4916,7 +4932,6 @@ dependencies = [
  "mcrs_minecraft_registry_fixtures",
  "mcrs_minecraft_render_frame",
  "mcrs_minecraft_render_terrain",
- "mcrs_minecraft_volume",
  "mcrs_minecraft_voxel_shape",
  "mcrs_voxel",
 ]
@@ -4941,6 +4956,7 @@ dependencies = [
  "mcrs_minecraft_block",
  "mcrs_minecraft_chat_client",
  "mcrs_minecraft_client_connection",
+ "mcrs_minecraft_client_options",
  "mcrs_minecraft_client_player",
  "mcrs_minecraft_client_session",
  "mcrs_minecraft_client_world",
@@ -5131,6 +5147,7 @@ dependencies = [
  "mcrs_minecraft_dimension_key",
  "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_entity",
+ "mcrs_minecraft_engine_entity_data",
  "mcrs_minecraft_engine_entity_motion",
  "mcrs_minecraft_engine_entity_motion_state",
  "mcrs_minecraft_engine_entity_visual",
@@ -5139,6 +5156,7 @@ dependencies = [
  "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_attribute",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_entity_visual",
  "mcrs_minecraft_entity_visual_frame",
@@ -5262,6 +5280,7 @@ dependencies = [
  "flate2",
  "js-sys",
  "mcrs_atomic_file",
+ "mcrs_minecraft_lang",
  "serde",
  "serde_json",
  "sha1",
@@ -5363,6 +5382,7 @@ dependencies = [
  "mcrs_minecraft_client_world_time",
  "mcrs_minecraft_datapack",
  "mcrs_minecraft_engine_column_lifecycle",
+ "mcrs_minecraft_engine_host",
  "mcrs_minecraft_engine_item",
  "mcrs_minecraft_engine_login",
  "mcrs_minecraft_engine_packet_events",
@@ -5471,8 +5491,10 @@ dependencies = [
  "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_attribute",
  "mcrs_minecraft_entity_data_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_entity_visual",
+ "mcrs_minecraft_experience",
  "mcrs_minecraft_game_mode",
  "mcrs_minecraft_inventory_file",
  "mcrs_minecraft_item",
@@ -5633,10 +5655,12 @@ version = "0.5.8"
 dependencies = [
  "bevy",
  "mcrs_minecraft_biome_file",
+ "mcrs_minecraft_boss_bar",
  "mcrs_minecraft_client_camera",
  "mcrs_minecraft_client_column_cache",
  "mcrs_minecraft_client_jar",
  "mcrs_minecraft_client_session",
+ "mcrs_minecraft_client_world",
  "mcrs_minecraft_dimension",
  "mcrs_minecraft_dimension_environment",
  "mcrs_minecraft_environment",
@@ -5734,6 +5758,7 @@ dependencies = [
  "getrandom 0.4.1",
  "mcrs_minecraft_attribute_key",
  "mcrs_minecraft_block",
+ "mcrs_minecraft_boss_bar",
  "mcrs_minecraft_chat_message",
  "mcrs_minecraft_client_column_cache",
  "mcrs_minecraft_client_connection",
@@ -5757,15 +5782,19 @@ dependencies = [
  "mcrs_minecraft_game_mode",
  "mcrs_minecraft_inventory_input",
  "mcrs_minecraft_item",
+ "mcrs_minecraft_numeric",
  "mcrs_minecraft_protocol",
  "mcrs_minecraft_protocol_clientbound",
  "mcrs_minecraft_protocol_field",
  "mcrs_minecraft_protocol_serverbound",
  "mcrs_minecraft_registries",
  "mcrs_minecraft_resource",
+ "mcrs_minecraft_server_ticking",
  "mcrs_minecraft_text",
+ "mcrs_minecraft_volume",
  "mcrs_minecraft_voxel_shape",
  "mcrs_voxel",
+ "uuid",
 ]
 
 [[package]]
@@ -5811,6 +5840,7 @@ dependencies = [
  "mcrs_minecraft_collision_world",
  "mcrs_minecraft_entity_key",
  "mcrs_minecraft_physics_fixtures",
+ "mcrs_minecraft_team",
  "mcrs_voxel",
 ]
 
@@ -5949,6 +5979,7 @@ dependencies = [
  "mcrs_minecraft_engine_channel",
  "mcrs_minecraft_engine_entity",
  "mcrs_minecraft_engine_session",
+ "mcrs_minecraft_engine_shared",
  "mcrs_minecraft_game_mode",
  "mcrs_minecraft_pose",
  "mcrs_minecraft_protocol",
@@ -5979,6 +6010,7 @@ dependencies = [
  "mcrs_command_graph",
  "mcrs_minecraft_command",
  "mcrs_minecraft_command_context",
+ "mcrs_minecraft_damage",
  "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_channel",
  "mcrs_minecraft_engine_dimension",
@@ -5987,6 +6019,7 @@ dependencies = [
  "mcrs_minecraft_engine_session",
  "mcrs_minecraft_engine_shared",
  "mcrs_minecraft_game_mode",
+ "mcrs_minecraft_game_rule_key",
  "mcrs_minecraft_text",
  "thiserror 2.0.18",
  "tracing",
@@ -6007,7 +6040,6 @@ dependencies = [
  "mcrs_minecraft_dimension_environment",
  "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_channel",
- "mcrs_minecraft_engine_connection",
  "mcrs_minecraft_engine_damage",
  "mcrs_minecraft_engine_dimension",
  "mcrs_minecraft_engine_entity",
@@ -6059,18 +6091,38 @@ dependencies = [
 name = "mcrs_minecraft_console"
 version = "0.5.8"
 dependencies = [
+ "anyhow",
  "bevy_app",
  "bevy_ecs",
  "flume",
+ "mcrs_minecraft_client_jar",
  "mcrs_minecraft_dimension_key",
+ "mcrs_minecraft_engine_access",
  "mcrs_minecraft_engine_bridge",
  "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_channel",
  "mcrs_minecraft_engine_dimension",
+ "mcrs_minecraft_engine_packet_events",
+ "mcrs_minecraft_engine_server",
  "mcrs_minecraft_engine_session",
+ "mcrs_minecraft_engine_shared",
+ "mcrs_minecraft_game_registries",
  "mcrs_minecraft_lang",
+ "mcrs_minecraft_nbt",
+ "mcrs_minecraft_probe",
+ "mcrs_minecraft_probe_trace",
+ "mcrs_minecraft_profile",
+ "mcrs_minecraft_protocol",
+ "mcrs_minecraft_protocol_serverbound",
+ "mcrs_minecraft_registries",
+ "mcrs_minecraft_server",
  "mcrs_minecraft_text",
  "mcrs_minecraft_text_flatten",
+ "mcrs_minecraft_vanilla_access",
+ "mcrs_minecraft_vanilla_light",
+ "mcrs_minecraft_vanilla_worldgen",
+ "serde_json",
+ "tokio",
  "tracing",
 ]
 
@@ -6293,6 +6345,7 @@ dependencies = [
  "mcrs_minecraft_engine_column_lifecycle",
  "mcrs_minecraft_engine_column_streams",
  "mcrs_minecraft_engine_columns",
+ "mcrs_minecraft_engine_damage",
  "mcrs_minecraft_engine_dimension",
  "mcrs_minecraft_engine_entity",
  "mcrs_minecraft_engine_mob_attributes",
@@ -6309,7 +6362,6 @@ dependencies = [
  "mcrs_minecraft_item_stack",
  "mcrs_minecraft_item_table",
  "mcrs_minecraft_numeric",
- "mcrs_minecraft_pose",
  "mcrs_minecraft_protocol",
  "mcrs_minecraft_protocol_clientbound",
  "mcrs_minecraft_protocol_field",
@@ -6462,7 +6514,6 @@ dependencies = [
  "mcrs_engine_tile_delta",
  "mcrs_minecraft_command",
  "mcrs_minecraft_core",
- "mcrs_minecraft_dimension_key",
  "mcrs_minecraft_engine_access",
  "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_entity",
@@ -6476,8 +6527,6 @@ dependencies = [
  "mcrs_minecraft_protocol",
  "mcrs_minecraft_protocol_serverbound",
  "mcrs_minecraft_replication",
- "mcrs_minecraft_resource",
- "mcrs_minecraft_resource_id",
 ]
 
 [[package]]
@@ -6609,6 +6658,7 @@ dependencies = [
  "mcrs_minecraft_attribute_key",
  "mcrs_minecraft_damage",
  "mcrs_minecraft_engine_bus",
+ "mcrs_minecraft_engine_dimension",
  "mcrs_minecraft_engine_entity",
  "mcrs_minecraft_engine_entity_motion_state",
  "mcrs_minecraft_engine_mob_attributes",
@@ -6617,13 +6667,16 @@ dependencies = [
  "mcrs_minecraft_entity_attribute",
  "mcrs_minecraft_entity_data_key",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_tick",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_game_mode",
+ "mcrs_minecraft_game_rule_key",
  "mcrs_minecraft_motion_state",
  "mcrs_minecraft_registries",
  "mcrs_minecraft_registry_fixtures",
  "mcrs_minecraft_resource",
+ "tracing",
 ]
 
 [[package]]
@@ -6680,12 +6733,8 @@ dependencies = [
  "mcrs_minecraft_engine_host",
  "mcrs_minecraft_engine_packet_events",
  "mcrs_minecraft_engine_player_flow",
- "mcrs_minecraft_engine_player_state",
  "mcrs_minecraft_engine_session",
- "mcrs_minecraft_engine_shared",
- "mcrs_minecraft_engine_tick",
  "mcrs_minecraft_entity_key",
- "mcrs_minecraft_environment",
  "mcrs_minecraft_game_mode",
  "mcrs_minecraft_network",
  "mcrs_minecraft_protocol",
@@ -6710,8 +6759,30 @@ dependencies = [
  "bevy_math",
  "mcrs_minecraft_core",
  "mcrs_minecraft_dimension_key",
- "mcrs_minecraft_entity_type_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_resource",
+]
+
+[[package]]
+name = "mcrs_minecraft_engine_entity_data"
+version = "0.5.8"
+dependencies = [
+ "bevy_app",
+ "bevy_ecs",
+ "glam",
+ "mcrs_minecraft_codec",
+ "mcrs_minecraft_core",
+ "mcrs_minecraft_entity_kind",
+ "mcrs_minecraft_entity_type_key",
+ "mcrs_minecraft_item",
+ "mcrs_minecraft_item_stack_wire",
+ "mcrs_minecraft_numeric",
+ "mcrs_minecraft_protocol",
+ "mcrs_minecraft_protocol_field",
+ "mcrs_minecraft_registries",
+ "mcrs_minecraft_replication",
+ "mcrs_minecraft_text",
+ "tracing",
 ]
 
 [[package]]
@@ -6730,6 +6801,7 @@ dependencies = [
  "mcrs_minecraft_damage",
  "mcrs_minecraft_engine_damage",
  "mcrs_minecraft_engine_entity",
+ "mcrs_minecraft_engine_entity_data",
  "mcrs_minecraft_engine_entity_motion_state",
  "mcrs_minecraft_engine_mob_attributes",
  "mcrs_minecraft_engine_player_state",
@@ -6738,6 +6810,7 @@ dependencies = [
  "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_attribute",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_tick",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_entity_visual",
@@ -6761,9 +6834,11 @@ dependencies = [
  "mcrs_minecraft_attribute_key",
  "mcrs_minecraft_chunk",
  "mcrs_minecraft_collision_query",
+ "mcrs_minecraft_core",
  "mcrs_minecraft_damage",
  "mcrs_minecraft_engine_damage",
  "mcrs_minecraft_engine_dimension",
+ "mcrs_minecraft_engine_entity_data",
  "mcrs_minecraft_engine_entity_motion",
  "mcrs_minecraft_engine_entity_motion_state",
  "mcrs_minecraft_engine_mob",
@@ -6775,9 +6850,9 @@ dependencies = [
  "mcrs_minecraft_engine_session",
  "mcrs_minecraft_engine_shared",
  "mcrs_minecraft_engine_tick",
- "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_attribute",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_tick",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_item",
@@ -6787,9 +6862,11 @@ dependencies = [
  "mcrs_minecraft_protocol_field",
  "mcrs_minecraft_replication",
  "mcrs_minecraft_swing",
+ "mcrs_minecraft_text",
  "mcrs_voxel",
  "rustc-hash 2.1.1",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -6813,6 +6890,7 @@ dependencies = [
  "glam",
  "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_entity",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_entity_visual",
  "mcrs_minecraft_motion_state",
@@ -6848,6 +6926,7 @@ dependencies = [
  "bevy_ecs",
  "bevy_state",
  "mcrs_minecraft_assets",
+ "mcrs_minecraft_core",
  "mcrs_minecraft_dimension_environment",
  "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_cells",
@@ -6861,6 +6940,7 @@ dependencies = [
  "mcrs_minecraft_registries",
  "mcrs_minecraft_registry_fixtures",
  "mcrs_minecraft_save",
+ "thiserror 2.0.18",
  "tracing",
 ]
 
@@ -6963,6 +7043,7 @@ dependencies = [
  "mcrs_minecraft_datapack",
  "mcrs_minecraft_dimension_key",
  "mcrs_minecraft_engine_bridge",
+ "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_cells",
  "mcrs_minecraft_engine_channel",
  "mcrs_minecraft_engine_connection",
@@ -7004,8 +7085,8 @@ dependencies = [
  "mcrs_minecraft_collision_shape",
  "mcrs_minecraft_collision_table",
  "mcrs_minecraft_engine_tick",
- "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_protocol_field",
  "mcrs_minecraft_registries",
  "mcrs_minecraft_swing",
@@ -7036,10 +7117,10 @@ dependencies = [
  "mcrs_minecraft_engine_section",
  "mcrs_minecraft_engine_session",
  "mcrs_minecraft_engine_tick",
- "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_attribute",
  "mcrs_minecraft_entity_data_key",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_game_mode",
  "mcrs_minecraft_mob_ai",
@@ -7140,6 +7221,7 @@ dependencies = [
  "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_damage",
  "mcrs_minecraft_engine_dimension",
+ "mcrs_minecraft_engine_entity_data",
  "mcrs_minecraft_engine_entity_motion",
  "mcrs_minecraft_engine_entity_motion_state",
  "mcrs_minecraft_engine_mob",
@@ -7152,10 +7234,12 @@ dependencies = [
  "mcrs_minecraft_entity_attribute",
  "mcrs_minecraft_entity_data_key",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_tick",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_fixtures",
  "mcrs_minecraft_game_rule_key",
+ "mcrs_minecraft_item",
  "mcrs_minecraft_motion_state",
  "mcrs_minecraft_physics_fixtures",
  "mcrs_minecraft_protocol_field",
@@ -7201,6 +7285,7 @@ dependencies = [
  "mcrs_minecraft_entity_attribute",
  "mcrs_minecraft_entity_data_key",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_tick",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_mob_ai",
@@ -7225,10 +7310,10 @@ dependencies = [
  "bevy_app",
  "bevy_ecs",
  "bevy_time",
- "bytes",
  "mcrs_engine_tile_delta",
  "mcrs_minecraft_attribute_key",
  "mcrs_minecraft_core",
+ "mcrs_minecraft_damage",
  "mcrs_minecraft_engine_block_update",
  "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_column_streams",
@@ -7255,7 +7340,6 @@ dependencies = [
  "mcrs_minecraft_protocol_clientbound",
  "mcrs_minecraft_protocol_field",
  "mcrs_minecraft_replication",
- "mcrs_minecraft_text",
  "tracing",
 ]
 
@@ -7300,6 +7384,7 @@ dependencies = [
  "mcrs_engine_tile_delta",
  "mcrs_minecraft_attribute_key",
  "mcrs_minecraft_core",
+ "mcrs_minecraft_damage",
  "mcrs_minecraft_dimension_key",
  "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_column_lifecycle",
@@ -7513,6 +7598,7 @@ dependencies = [
  "mcrs_minecraft_nbt_serde",
  "mcrs_minecraft_network",
  "mcrs_minecraft_network_server",
+ "mcrs_minecraft_profile",
  "mcrs_minecraft_protocol",
  "mcrs_minecraft_protocol_clientbound",
  "mcrs_minecraft_protocol_serverbound",
@@ -7554,6 +7640,7 @@ dependencies = [
  "derive_more",
  "mcrs_atomic_file",
  "mcrs_engine_tile_delta",
+ "mcrs_minecraft_core",
  "mcrs_minecraft_dimension_environment",
  "mcrs_minecraft_dimension_key",
  "mcrs_minecraft_engine_bus",
@@ -7562,6 +7649,7 @@ dependencies = [
  "mcrs_minecraft_engine_session",
  "mcrs_minecraft_engine_tick",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_game_mode",
  "mcrs_minecraft_game_rule_key",
  "mcrs_minecraft_nbt",
@@ -7573,6 +7661,7 @@ dependencies = [
  "mcrs_minecraft_replication",
  "mcrs_minecraft_resource",
  "mcrs_minecraft_save",
+ "mcrs_minecraft_text",
  "rustc-hash 2.1.1",
  "serde",
  "serde_json",
@@ -7744,15 +7833,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcrs_minecraft_entity_kind"
+version = "0.5.8"
+dependencies = [
+ "bevy_ecs",
+ "mcrs_minecraft_entity_type_key",
+ "mcrs_minecraft_fixtures",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mcrs_minecraft_entity_library"
 version = "0.5.8"
 dependencies = [
  "bytemuck",
+ "criterion",
  "glam",
  "half",
  "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_animation",
  "mcrs_minecraft_entity_geometry",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_model",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_entity_visual",
@@ -7825,8 +7927,8 @@ version = "0.5.8"
 dependencies = [
  "bevy",
  "glam",
- "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_animation",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_library",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_entity_visual",
@@ -7855,8 +7957,8 @@ dependencies = [
  "bevy_ecs",
  "glam",
  "mcrs_minecraft_core",
- "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_data_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_item",
  "mcrs_minecraft_item_equipment",
@@ -7883,6 +7985,7 @@ dependencies = [
  "bevy_ecs",
  "glam",
  "mcrs_minecraft_core",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_visual",
  "mcrs_minecraft_motion_state",
  "mcrs_minecraft_numeric",
@@ -7951,6 +8054,13 @@ version = "0.5.8"
 dependencies = [
  "mcrs_minecraft_numeric",
  "mcrs_minecraft_wire",
+]
+
+[[package]]
+name = "mcrs_minecraft_experience"
+version = "0.5.8"
+dependencies = [
+ "bevy_ecs",
 ]
 
 [[package]]
@@ -8116,6 +8226,38 @@ dependencies = [
  "serde",
  "serde_json",
  "wgpu-types",
+]
+
+[[package]]
+name = "mcrs_minecraft_gui_chat"
+version = "0.5.8"
+dependencies = [
+ "bevy",
+ "mcrs_minecraft_chat_client",
+ "mcrs_minecraft_chat_message",
+ "mcrs_minecraft_client_chat",
+ "mcrs_minecraft_client_options",
+ "mcrs_minecraft_client_session",
+ "mcrs_minecraft_client_widget",
+ "mcrs_minecraft_client_world",
+ "mcrs_minecraft_command",
+ "mcrs_minecraft_edit_box",
+ "mcrs_minecraft_font",
+ "mcrs_minecraft_gui_atlas",
+ "mcrs_minecraft_gui_fixtures",
+ "mcrs_minecraft_gui_geometry",
+ "mcrs_minecraft_gui_hud",
+ "mcrs_minecraft_gui_menu",
+ "mcrs_minecraft_gui_menu_draw",
+ "mcrs_minecraft_gui_primitives",
+ "mcrs_minecraft_gui_scene",
+ "mcrs_minecraft_gui_screen",
+ "mcrs_minecraft_gui_slots",
+ "mcrs_minecraft_item",
+ "mcrs_minecraft_registries",
+ "mcrs_minecraft_text",
+ "mcrs_minecraft_widget_kernel",
+ "serde_json",
 ]
 
 [[package]]
@@ -8311,19 +8453,17 @@ dependencies = [
  "mcrs_minecraft_attribute_key",
  "mcrs_minecraft_block",
  "mcrs_minecraft_block_key",
- "mcrs_minecraft_chat_client",
- "mcrs_minecraft_chat_message",
+ "mcrs_minecraft_boss_bar",
  "mcrs_minecraft_client_chat",
  "mcrs_minecraft_client_column_cache",
  "mcrs_minecraft_client_connection",
+ "mcrs_minecraft_client_options",
  "mcrs_minecraft_client_player",
  "mcrs_minecraft_client_session",
- "mcrs_minecraft_client_widget",
  "mcrs_minecraft_client_world",
  "mcrs_minecraft_collision_shape",
- "mcrs_minecraft_command",
  "mcrs_minecraft_core",
- "mcrs_minecraft_edit_box",
+ "mcrs_minecraft_damage",
  "mcrs_minecraft_engine_damage",
  "mcrs_minecraft_engine_entity",
  "mcrs_minecraft_engine_entity_visual",
@@ -8335,19 +8475,17 @@ dependencies = [
  "mcrs_minecraft_entity_attribute",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_entity_visual",
+ "mcrs_minecraft_experience",
  "mcrs_minecraft_font",
  "mcrs_minecraft_game_mode",
  "mcrs_minecraft_gui_atlas",
  "mcrs_minecraft_gui_debug",
  "mcrs_minecraft_gui_fixtures",
- "mcrs_minecraft_gui_geometry",
  "mcrs_minecraft_gui_item_icon",
  "mcrs_minecraft_gui_menu",
- "mcrs_minecraft_gui_menu_draw",
  "mcrs_minecraft_gui_primitives",
  "mcrs_minecraft_gui_scene",
  "mcrs_minecraft_gui_screen",
- "mcrs_minecraft_gui_session",
  "mcrs_minecraft_gui_slots",
  "mcrs_minecraft_inventory_file",
  "mcrs_minecraft_inventory_menu",
@@ -8365,11 +8503,8 @@ dependencies = [
  "mcrs_minecraft_registries",
  "mcrs_minecraft_registry_fixtures",
  "mcrs_minecraft_resource",
- "mcrs_minecraft_text",
- "mcrs_minecraft_widget_kernel",
  "mcrs_test_alloc",
  "mcrs_voxel",
- "serde_json",
 ]
 
 [[package]]
@@ -8653,6 +8788,39 @@ dependencies = [
  "mcrs_minecraft_resource_id",
  "mcrs_minecraft_volume",
  "mcrs_voxel",
+]
+
+[[package]]
+name = "mcrs_minecraft_hologram"
+version = "0.5.8"
+dependencies = [
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_log",
+ "glam",
+ "mcrs_minecraft_block",
+ "mcrs_minecraft_block_key",
+ "mcrs_minecraft_core",
+ "mcrs_minecraft_engine_dimension",
+ "mcrs_minecraft_engine_entity_data",
+ "mcrs_minecraft_engine_entity_motion",
+ "mcrs_minecraft_engine_server",
+ "mcrs_minecraft_engine_tick",
+ "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
+ "mcrs_minecraft_entity_type_key",
+ "mcrs_minecraft_item_key",
+ "mcrs_minecraft_item_registries",
+ "mcrs_minecraft_item_stack",
+ "mcrs_minecraft_item_stack_wire",
+ "mcrs_minecraft_item_table",
+ "mcrs_minecraft_motion_state",
+ "mcrs_minecraft_protocol",
+ "mcrs_minecraft_protocol_field",
+ "mcrs_minecraft_registries",
+ "mcrs_minecraft_server",
+ "mcrs_minecraft_text",
+ "tokio",
 ]
 
 [[package]]
@@ -9420,6 +9588,7 @@ dependencies = [
  "mcrs_minecraft_block",
  "mcrs_minecraft_block_key",
  "mcrs_minecraft_block_predicate",
+ "mcrs_minecraft_core",
  "mcrs_minecraft_dimension_key",
  "mcrs_minecraft_item_shape",
  "mcrs_minecraft_item_shape_codec",
@@ -9752,8 +9921,9 @@ dependencies = [
  "criterion",
  "glam",
  "mcrs_minecraft_collision_shape",
- "mcrs_minecraft_entity",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_tick",
+ "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_mob_view",
  "mcrs_minecraft_motion_state",
  "mcrs_minecraft_path",
@@ -10053,7 +10223,9 @@ dependencies = [
  "mcrs_minecraft_collision_world",
  "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_tick",
+ "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_motion_state",
  "mcrs_minecraft_player_motion_state",
  "mcrs_minecraft_pose",
@@ -10161,6 +10333,7 @@ name = "mcrs_minecraft_pose"
 version = "0.5.8"
 dependencies = [
  "bevy_ecs",
+ "glam",
  "mcrs_minecraft_pose",
  "mcrs_minecraft_wire",
 ]
@@ -10320,6 +10493,7 @@ dependencies = [
  "glam",
  "mcrs_minecraft_attribute_key",
  "mcrs_minecraft_block_key",
+ "mcrs_minecraft_boss_bar",
  "mcrs_minecraft_chunk",
  "mcrs_minecraft_client_jar",
  "mcrs_minecraft_codec",
@@ -10347,6 +10521,7 @@ dependencies = [
  "mcrs_minecraft_item_stack_saved",
  "mcrs_minecraft_item_stack_wire",
  "mcrs_minecraft_item_table",
+ "mcrs_minecraft_map_decoration",
  "mcrs_minecraft_menu_key",
  "mcrs_minecraft_mob_effect_key",
  "mcrs_minecraft_nbt",
@@ -10368,6 +10543,7 @@ dependencies = [
  "mcrs_minecraft_snbt",
  "mcrs_minecraft_sound",
  "mcrs_minecraft_sound_key",
+ "mcrs_minecraft_team",
  "mcrs_minecraft_text",
  "mcrs_minecraft_trim",
  "mcrs_minecraft_wire",
@@ -10375,6 +10551,7 @@ dependencies = [
  "mcrs_voxel",
  "serde",
  "serde_json",
+ "thiserror 2.0.18",
  "uuid",
 ]
 
@@ -10461,9 +10638,12 @@ dependencies = [
 name = "mcrs_minecraft_protocol_translation"
 version = "0.5.8"
 dependencies = [
+ "glam",
+ "mcrs_minecraft_boss_bar",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_item_shape",
  "mcrs_minecraft_item_stack_wire",
+ "mcrs_minecraft_map_decoration",
  "mcrs_minecraft_protocol",
  "mcrs_minecraft_protocol_clientbound",
  "mcrs_minecraft_protocol_serverbound",
@@ -10477,6 +10657,11 @@ dependencies = [
  "mcrs_minecraft_protocol_translation_777",
  "mcrs_minecraft_protocol_translation_core",
  "mcrs_minecraft_protocol_translation_rules",
+ "mcrs_minecraft_registries",
+ "mcrs_minecraft_resource",
+ "mcrs_minecraft_sound",
+ "mcrs_minecraft_team",
+ "mcrs_minecraft_text",
  "mcrs_test_alloc",
  "serde",
  "serde_json",
@@ -10679,6 +10864,7 @@ dependencies = [
 name = "mcrs_minecraft_protocol_translation_core"
 version = "0.5.8"
 dependencies = [
+ "glam",
  "mcrs_minecraft_core",
  "mcrs_minecraft_item_shape",
  "mcrs_minecraft_item_stack_wire",
@@ -10690,6 +10876,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -11027,6 +11214,7 @@ version = "0.5.8"
 dependencies = [
  "bevy",
  "mcrs_minecraft_core",
+ "mcrs_minecraft_fog",
  "mcrs_minecraft_mesh_format",
  "mcrs_minecraft_render_format",
  "wgpu",
@@ -11111,9 +11299,11 @@ dependencies = [
  "mcrs_engine_tile_delta",
  "mcrs_minecraft_attribute_key",
  "mcrs_minecraft_core",
- "mcrs_minecraft_entity",
+ "mcrs_minecraft_damage",
  "mcrs_minecraft_entity_attribute",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
+ "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_game_mode",
  "mcrs_minecraft_item_stack_wire",
  "mcrs_minecraft_pose",
@@ -11139,6 +11329,7 @@ dependencies = [
  "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_attribute",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_game_mode",
  "mcrs_minecraft_item_stack_wire",
@@ -11361,6 +11552,7 @@ dependencies = [
  "mcrs_minecraft_falling_block",
  "mcrs_minecraft_fixtures",
  "mcrs_minecraft_game_mode",
+ "mcrs_minecraft_game_registries",
  "mcrs_minecraft_game_rule_key",
  "mcrs_minecraft_heightmap",
  "mcrs_minecraft_inventory_menu",
@@ -11396,8 +11588,6 @@ dependencies = [
  "mcrs_minecraft_player_motion_state",
  "mcrs_minecraft_player_tick",
  "mcrs_minecraft_pose",
- "mcrs_minecraft_probe",
- "mcrs_minecraft_probe_trace",
  "mcrs_minecraft_profile",
  "mcrs_minecraft_protocol",
  "mcrs_minecraft_protocol_clientbound",
@@ -11431,6 +11621,7 @@ dependencies = [
  "mcrs_minecraft_vanilla_command",
  "mcrs_minecraft_vanilla_command_set",
  "mcrs_minecraft_vanilla_death",
+ "mcrs_minecraft_vanilla_environment_damage",
  "mcrs_minecraft_vanilla_falling_block",
  "mcrs_minecraft_vanilla_inventory",
  "mcrs_minecraft_vanilla_inventory_persistence",
@@ -11471,6 +11662,7 @@ dependencies = [
 name = "mcrs_minecraft_server_settings"
 version = "0.5.8"
 dependencies = [
+ "mcrs_minecraft_core",
  "mcrs_minecraft_game_mode",
 ]
 
@@ -11558,6 +11750,7 @@ dependencies = [
 name = "mcrs_minecraft_sound"
 version = "0.5.8"
 dependencies = [
+ "glam",
  "mcrs_minecraft_codec",
  "mcrs_minecraft_registries",
  "mcrs_minecraft_resource",
@@ -11619,6 +11812,15 @@ version = "0.5.8"
 dependencies = [
  "bevy_ecs",
  "mcrs_minecraft_mob_effect_key",
+]
+
+[[package]]
+name = "mcrs_minecraft_team"
+version = "0.5.8"
+dependencies = [
+ "bitfield-struct",
+ "mcrs_minecraft_text",
+ "mcrs_minecraft_wire",
 ]
 
 [[package]]
@@ -11733,9 +11935,11 @@ dependencies = [
  "mcrs_command_reader",
  "mcrs_minecraft_command",
  "mcrs_minecraft_command_argument",
+ "mcrs_minecraft_command_argument_vanilla",
  "mcrs_minecraft_command_context",
  "mcrs_minecraft_command_effects",
  "mcrs_minecraft_engine_access",
+ "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_channel",
  "mcrs_minecraft_engine_connection",
  "mcrs_minecraft_engine_login",
@@ -11845,14 +12049,25 @@ version = "0.5.8"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
+ "mcrs_command_graph",
+ "mcrs_minecraft_command",
+ "mcrs_minecraft_command_argument_vanilla",
+ "mcrs_minecraft_command_context",
+ "mcrs_minecraft_command_effects",
  "mcrs_minecraft_engine_bus",
+ "mcrs_minecraft_engine_channel",
  "mcrs_minecraft_engine_packet_events",
  "mcrs_minecraft_engine_player_state",
  "mcrs_minecraft_engine_session",
  "mcrs_minecraft_engine_shared",
+ "mcrs_minecraft_game_registries",
  "mcrs_minecraft_protocol",
+ "mcrs_minecraft_protocol_clientbound",
  "mcrs_minecraft_protocol_serverbound",
+ "mcrs_minecraft_registries",
+ "mcrs_minecraft_resource",
  "mcrs_minecraft_text",
+ "mcrs_minecraft_vanilla_command_set",
  "tracing",
 ]
 
@@ -11915,7 +12130,6 @@ dependencies = [
  "mcrs_minecraft_nbt_path",
  "mcrs_minecraft_nbt_serde",
  "mcrs_minecraft_player_motion_state",
- "mcrs_minecraft_pose",
  "mcrs_minecraft_protocol",
  "mcrs_minecraft_protocol_clientbound",
  "mcrs_minecraft_random_tick",
@@ -11927,7 +12141,6 @@ dependencies = [
  "mcrs_minecraft_vanilla_command_set",
  "mcrs_minecraft_vanilla_item_launch",
  "mcrs_voxel",
- "rand 0.10.0",
  "tracing",
  "uuid",
 ]
@@ -11939,6 +12152,7 @@ dependencies = [
  "bevy_ecs",
  "bevy_math",
  "glam",
+ "mcrs_command_graph",
  "mcrs_minecraft_block",
  "mcrs_minecraft_block_entity",
  "mcrs_minecraft_command",
@@ -11953,19 +12167,24 @@ dependencies = [
  "mcrs_minecraft_engine_channel",
  "mcrs_minecraft_engine_damage",
  "mcrs_minecraft_engine_dimension",
+ "mcrs_minecraft_engine_entity",
+ "mcrs_minecraft_engine_entity_data",
  "mcrs_minecraft_engine_entity_motion",
  "mcrs_minecraft_engine_entity_motion_state",
  "mcrs_minecraft_engine_mob",
  "mcrs_minecraft_engine_player_state",
  "mcrs_minecraft_engine_section",
+ "mcrs_minecraft_engine_session",
  "mcrs_minecraft_engine_shared",
- "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_environment",
  "mcrs_minecraft_environment_attribute",
  "mcrs_minecraft_environment_key",
+ "mcrs_minecraft_game_mode",
  "mcrs_minecraft_heightmap",
+ "mcrs_minecraft_item",
  "mcrs_minecraft_location_predicate",
  "mcrs_minecraft_loot",
  "mcrs_minecraft_loot_condition",
@@ -11976,6 +12195,7 @@ dependencies = [
  "mcrs_minecraft_nbt",
  "mcrs_minecraft_nbt_path",
  "mcrs_minecraft_nbt_serde",
+ "mcrs_minecraft_pose",
  "mcrs_minecraft_predicate",
  "mcrs_minecraft_protocol",
  "mcrs_minecraft_random",
@@ -11983,7 +12203,9 @@ dependencies = [
  "mcrs_minecraft_resource",
  "mcrs_minecraft_resource_id",
  "mcrs_minecraft_text",
+ "mcrs_minecraft_text_flatten",
  "mcrs_voxel",
+ "rand 0.10.0",
  "serde",
 ]
 
@@ -11999,6 +12221,7 @@ dependencies = [
  "mcrs_minecraft_engine_damage",
  "mcrs_minecraft_engine_dimension",
  "mcrs_minecraft_engine_entity",
+ "mcrs_minecraft_engine_entity_data",
  "mcrs_minecraft_engine_inventory_menu",
  "mcrs_minecraft_engine_item",
  "mcrs_minecraft_engine_mob",
@@ -12015,13 +12238,42 @@ dependencies = [
  "mcrs_minecraft_game_mode",
  "mcrs_minecraft_game_rule_key",
  "mcrs_minecraft_inventory_player",
+ "mcrs_minecraft_item",
  "mcrs_minecraft_item_entity",
  "mcrs_minecraft_item_shape",
  "mcrs_minecraft_player_holders",
- "mcrs_minecraft_protocol_clientbound",
  "mcrs_minecraft_registries",
  "mcrs_minecraft_text",
  "mcrs_minecraft_vanilla_item_launch",
+]
+
+[[package]]
+name = "mcrs_minecraft_vanilla_environment_damage"
+version = "0.5.8"
+dependencies = [
+ "bevy_app",
+ "bevy_ecs",
+ "mcrs_minecraft_attribute_key",
+ "mcrs_minecraft_block",
+ "mcrs_minecraft_block_key",
+ "mcrs_minecraft_damage",
+ "mcrs_minecraft_engine_damage",
+ "mcrs_minecraft_engine_dimension",
+ "mcrs_minecraft_engine_entity",
+ "mcrs_minecraft_engine_mob_attributes",
+ "mcrs_minecraft_engine_player",
+ "mcrs_minecraft_engine_player_state",
+ "mcrs_minecraft_engine_section",
+ "mcrs_minecraft_engine_tick",
+ "mcrs_minecraft_entity_data_key",
+ "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_type_key",
+ "mcrs_minecraft_game_mode",
+ "mcrs_minecraft_mob_effect",
+ "mcrs_minecraft_registries",
+ "mcrs_minecraft_replication",
+ "mcrs_minecraft_volume",
+ "mcrs_voxel",
 ]
 
 [[package]]
@@ -12052,8 +12304,8 @@ dependencies = [
  "mcrs_minecraft_engine_physics",
  "mcrs_minecraft_engine_section",
  "mcrs_minecraft_engine_tick",
- "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_falling_block",
  "mcrs_minecraft_game_rule_key",
@@ -12115,6 +12367,7 @@ dependencies = [
  "bevy_time",
  "mcrs_minecraft_container_click",
  "mcrs_minecraft_core",
+ "mcrs_minecraft_damage",
  "mcrs_minecraft_dimension_key",
  "mcrs_minecraft_enchantment",
  "mcrs_minecraft_engine_bus",
@@ -12207,8 +12460,8 @@ dependencies = [
  "mcrs_minecraft_engine_slot_gate",
  "mcrs_minecraft_engine_slots",
  "mcrs_minecraft_engine_tick",
- "mcrs_minecraft_entity",
  "mcrs_minecraft_entity_key",
+ "mcrs_minecraft_entity_kind",
  "mcrs_minecraft_entity_tick",
  "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_inventory_player",
@@ -12321,7 +12574,6 @@ dependencies = [
  "mcrs_minecraft_collision_shape",
  "mcrs_minecraft_collision_table",
  "mcrs_minecraft_damage",
- "mcrs_minecraft_engine_block",
  "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_damage",
  "mcrs_minecraft_engine_dimension",
@@ -12424,25 +12676,29 @@ dependencies = [
  "mcrs_minecraft_command_context",
  "mcrs_minecraft_command_effects",
  "mcrs_minecraft_command_registry",
+ "mcrs_minecraft_core",
  "mcrs_minecraft_engine_bus",
+ "mcrs_minecraft_engine_channel",
  "mcrs_minecraft_engine_dimension",
  "mcrs_minecraft_engine_host",
  "mcrs_minecraft_engine_login",
+ "mcrs_minecraft_engine_packet_events",
  "mcrs_minecraft_engine_session",
  "mcrs_minecraft_engine_shared",
  "mcrs_minecraft_engine_tick",
  "mcrs_minecraft_engine_world",
- "mcrs_minecraft_entity_type_key",
  "mcrs_minecraft_environment",
  "mcrs_minecraft_environment_key",
  "mcrs_minecraft_game_rule",
  "mcrs_minecraft_game_rule_key",
+ "mcrs_minecraft_protocol_serverbound",
  "mcrs_minecraft_resource",
  "mcrs_minecraft_resource_id",
  "mcrs_minecraft_save",
  "mcrs_minecraft_text",
  "mcrs_minecraft_vanilla_command_set",
  "rand 0.10.0",
+ "tracing",
 ]
 
 [[package]]
@@ -13516,9 +13772,11 @@ version = "0.5.8"
 dependencies = [
  "anyhow",
  "criterion",
+ "libm",
  "mcrs_molang",
  "mcrs_molang_fixtures",
  "proptest",
+ "rand_xoshiro",
  "serde",
  "serde_json",
 ]

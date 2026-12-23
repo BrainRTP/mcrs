@@ -15,16 +15,19 @@ use mcrs_minecraft_engine_server::{DimensionWorldsPlugin, ServerCorePlugin, Serv
 use mcrs_minecraft_engine_world::DimensionBuilders;
 use mcrs_minecraft_vanilla_attributes::{CreativeRangePlugin, SprintAttributePlugin};
 use mcrs_minecraft_vanilla_block_place::BlockPlacePlugin;
-use mcrs_minecraft_vanilla_chat::ChatPlugin;
+use mcrs_minecraft_vanilla_chat::{ChatCommandsPlugin, ChatPlugin};
 use mcrs_minecraft_vanilla_command::VanillaCommandsPlugin;
 use mcrs_minecraft_vanilla_command_set::VanillaCommands;
 use mcrs_minecraft_vanilla_death::{DeathDropsPlugin, DeathMessagesPlugin};
+use mcrs_minecraft_vanilla_environment_damage::DrowningPlugin;
 use mcrs_minecraft_vanilla_inventory_persistence::InventoryPersistencePlugin;
 use mcrs_minecraft_vanilla_light::LightingPlugin;
 use mcrs_minecraft_vanilla_mob_ai::VanillaMobAiPlugin;
 use mcrs_minecraft_vanilla_player_attack::PlayerAttackPlugin;
 use mcrs_minecraft_vanilla_respawn::VanillaRespawnPlugin;
-use mcrs_minecraft_vanilla_server_state::{ServerStateCommandsPlugin, ServerStatePlugin};
+use mcrs_minecraft_vanilla_server_state::{
+    ServerStateCommandsPlugin, ServerStatePlugin, VanillaDifficultyRequestsPlugin,
+};
 use mcrs_minecraft_vanilla_swing::SwingPlugin;
 use mcrs_minecraft_vanilla_worldgen::{WorldGenPlugin, WorldgenRegistriesPlugin};
 use mcrs_minecraft_vanilla_worldgen_flat::FlatWorldgenPlugin;
@@ -101,7 +104,9 @@ impl PluginGroup for MinecraftServerPlugins {
             .add(CommandPlugin::<VanillaCommands>::new())
             .add(VanillaCommandsPlugin)
             .add(ServerStatePlugin)
+            .add(VanillaDifficultyRequestsPlugin)
             .add(ServerStateCommandsPlugin)
+            .add(ChatCommandsPlugin)
             .add(LocateCommandPlugin)
             .add(self.worlds)
             .add(VanillaChatPlugin)
@@ -112,6 +117,7 @@ impl PluginGroup for MinecraftServerPlugins {
             .add(self.respawn)
             .add(VanillaDeathDropsPlugin)
             .add(VanillaDeathMessagesPlugin)
+            .add(VanillaEnvironmentDamagePlugin)
             .add(VanillaSprintAttributePlugin)
             .add(VanillaCreativeRangePlugin)
             .add(VanillaItemEntityPlugin)
@@ -220,6 +226,14 @@ pub struct VanillaDeathMessagesPlugin;
 impl Plugin for VanillaDeathMessagesPlugin {
     fn build(&self, app: &mut App) {
         app.add_dimension_plugin(DeathMessagesPlugin);
+    }
+}
+
+pub struct VanillaEnvironmentDamagePlugin;
+
+impl Plugin for VanillaEnvironmentDamagePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_dimension_plugin(DrowningPlugin);
     }
 }
 
