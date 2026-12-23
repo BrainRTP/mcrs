@@ -46,11 +46,11 @@
 - id: protocol
   title: { en: Protocol, ru: Протокол }
   works:
-    en: "Handshake, status, login, configuration and play. 92 of 145 clientbound and 54 of 69 serverbound play packets are typed. Clients of releases 1.21.6 to 26.3 join through protocol translation at the network edge."
-    ru: "Handshake, status, login, configuration и play. Типизировано 92 из 145 clientbound и 54 из 69 serverbound play-пакетов. Клиенты версий с 1.21.6 по 26.3 заходят через трансляцию протокола на сетевой границе."
+    en: "Handshake, status, login, configuration and play. 92 of 145 clientbound and 54 of 69 serverbound play packets are typed. Clients of releases 1.21.4 to 26.3 join through protocol translation at the network edge."
+    ru: "Handshake, status, login, configuration и play. Типизировано 92 из 145 clientbound и 54 из 69 serverbound play-пакетов. Клиенты версий с 1.21.4 по 26.3 заходят через трансляцию протокола на сетевой границе."
   missing:
-    en: "The other play packets travel as raw bytes. The status response names only the targeted protocol, and nothing below 1.21.6 can join."
-    ru: "Остальные play-пакеты идут сырыми байтами. Ответ status называет только целевой протокол, а клиенты старше 1.21.6 зайти не могут."
+    en: "The other play packets travel as raw bytes. The status response names only the targeted protocol, and nothing below 1.21.4 can join."
+    ru: "Остальные play-пакеты идут сырыми байтами. Ответ status называет только целевой протокол, а клиенты старше 1.21.4 зайти не могут."
   state: partial
   issues: [295, 537]
   evidence: "crates/wire/mcrs_minecraft_protocol/src/table.rs; crates/data/protocol/mcrs_minecraft_protocol_clientbound/src/table.rs; crates/data/protocol/mcrs_minecraft_protocol_serverbound/src/table.rs; crates/data/protocol/mcrs_minecraft_protocol_clientbound/tests/it/codec/packet_tables.rs; crates/data/protocol/mcrs_minecraft_protocol_serverbound/tests/it/packet_tables.rs; assets/mcrs/reports/packets.json; crates/data/protocol/mcrs_minecraft_protocol_translation/tests/it/chain.rs; docs/rfd/0059-versions-and-protocol-compatibility.md"

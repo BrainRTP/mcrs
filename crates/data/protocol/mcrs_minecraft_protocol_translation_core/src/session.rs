@@ -4,7 +4,6 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mcrs_minecraft_protocol::Decode;
-use mcrs_minecraft_protocol::VarInt;
 use mcrs_minecraft_protocol::bytes::BytesMut;
 use mcrs_minecraft_protocol::configuration::ClientboundRegistryData;
 use mcrs_minecraft_protocol::frame::Translated;
@@ -13,9 +12,10 @@ use mcrs_minecraft_protocol::{ConnectionState, PacketSide};
 
 use crate::editor::Edits;
 use crate::facts::{ReaderFacts, Tracked, WriterFacts};
+use crate::head::{EntityHead, removed_entities};
 use crate::plan::Plan;
-use crate::remap::Remaps;
-use crate::schema::Schema;
+use crate::remap::{Remap, Remaps};
+use crate::schema::{Domain, Registry, Schema};
 use crate::spawn_info::{SpawnInfo, split_login};
 use crate::translate_error::{MALFORMED, TranslateError};
 use mcrs_minecraft_protocol_clientbound::packet_ids::v778::{
@@ -38,7 +38,6 @@ const NATIVE_LOGIN: i32 = play_clientbound::LOGIN;
 const NATIVE_RESPAWN: i32 = play_clientbound::RESPAWN;
 const NATIVE_ADD_ENTITY: i32 = play_clientbound::ADD_ENTITY;
 const NATIVE_REMOVE_ENTITIES: i32 = play_clientbound::REMOVE_ENTITIES;
-const ADD_ENTITY_UUID_BYTES: usize = 16;
 const NATIVE_LOGIN_ACKNOWLEDGED: i32 = login_serverbound::LOGIN_ACKNOWLEDGED;
 const NATIVE_FINISH_CONFIGURATION_ACKNOWLEDGED: i32 =
     configuration_serverbound::FINISH_CONFIGURATION;
@@ -157,6 +156,7 @@ pub struct HopContext {
     pub down: Remaps,
     pub up: Remaps,
     pub plans: Plans,
+    pub spawned_type: Remap,
 }
 
 impl HopContext {
@@ -168,6 +168,12 @@ impl HopContext {
             down: Remaps::new(newer, older)?,
             up: Remaps::new(older, newer)?,
             plans: Plans::new(newer, older)?,
+            spawned_type: Remap::new(
+                Schema::native(),
+                newer,
+                Domain::Registry(Registry::named("minecraft:entity_type")?),
+            )
+            .ok()?,
         })
     }
 
@@ -375,11 +381,7 @@ impl SessionState {
     }
 
     fn track_entity(&mut self, body: &[u8]) -> Result<(), TranslateError> {
-        let mut input = body;
-        let entity = VarInt::decode(&mut input).map_err(|_| MALFORMED)?.0;
-        input = input.get(ADD_ENTITY_UUID_BYTES..).ok_or(MALFORMED)?;
-        let kind = VarInt::decode(&mut input).map_err(|_| MALFORMED)?.0;
-        let kind = u32::try_from(kind).map_err(|_| MALFORMED)?;
+        let EntityHead { entity, kind, .. } = EntityHead::read(body)?;
         if self.entities.contains_key(&entity) || self.entities.len() < self.entity_cap {
             self.entities.insert(entity, kind);
         } else {
@@ -389,10 +391,7 @@ impl SessionState {
     }
 
     fn untrack_entities(&mut self, body: &[u8]) -> Result<(), TranslateError> {
-        let mut input = body;
-        let count = VarInt::decode(&mut input).map_err(|_| MALFORMED)?.0;
-        for _ in 0..count {
-            let entity = VarInt::decode(&mut input).map_err(|_| MALFORMED)?.0;
+        for entity in removed_entities(body)? {
             self.entities.remove(&entity);
         }
         Ok(())

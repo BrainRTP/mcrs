@@ -25,8 +25,8 @@ use mcrs_minecraft_protocol_translation_core::TranslateError;
 use mcrs_minecraft_protocol_translation_rules::same_key;
 use mcrs_minecraft_protocol_translation_rules::trim_pattern_holder;
 use mcrs_minecraft_protocol_translation_rules::{
-    AdvancementPosition, Component, Count, MissingComponent, RemovalCut, StackForm, StackRules,
-    StackSplice, Stacks, TagForm, mapped_component,
+    AdvancementPosition, Component, Count, MissingComponent, RecipeRules, RemovalCut, StackForm,
+    StackRules, StackSplice, Stacks, TagForm, mapped_component,
 };
 use mcrs_minecraft_protocol_translation_rules::{source_slot_display, target_slot_display};
 use mcrs_minecraft_recipe_key::slot_display_keys::SlotDisplayType;
@@ -39,6 +39,8 @@ const BYPASSED_BY: &str = "bypassed_by";
 const JUKEBOX_SONG: &str = "minecraft:jukebox_song";
 const INSTRUMENT: &str = "minecraft:instrument";
 const TRIM_MATERIAL: &str = "minecraft:trim_material";
+const CHICKEN_VARIANT: &str = "minecraft:chicken_variant";
+const ZOMBIE_NAUTILUS_VARIANT: &str = "minecraft:zombie_nautilus_variant";
 
 const ONE: VarInt = VarInt(1);
 const NONE: VarInt = VarInt(0);
@@ -53,7 +55,9 @@ pub(crate) static RULES: StackRules = StackRules {
     droppable: &[],
     removal_cut: RemovalCut::ByHistory,
     tags: TagForm::Name,
+    displayed: StackForm::Template,
     advancement: AdvancementPosition::InDisplay,
+    recipes: RecipeRules::NATIVE,
     text: |e, field| body::HOVERS.text(e, field),
 };
 
@@ -126,7 +130,7 @@ fn patch<'a>(
 enum Special {
     Holder,
     Reference(&'static str),
-    DamageTypes,
+    EntrySet,
     BlocksAttacks,
 }
 
@@ -173,7 +177,13 @@ impl<'s, 'c, 'a, 'e> Splice<'s, 'c, 'a, 'e> {
             DataComponentType::JukeboxPlayable => Some(Special::Reference(JUKEBOX_SONG)),
             DataComponentType::Instrument => Some(Special::Reference(INSTRUMENT)),
             DataComponentType::ProvidesTrimMaterial => Some(Special::Reference(TRIM_MATERIAL)),
-            DataComponentType::DamageResistant => Some(Special::DamageTypes),
+            DataComponentType::ChickenVariant => Some(Special::Reference(CHICKEN_VARIANT)),
+            DataComponentType::ZombieNautilusVariant => {
+                Some(Special::Reference(ZOMBIE_NAUTILUS_VARIANT))
+            }
+            DataComponentType::DamageResistant | DataComponentType::ProvidesBannerPatterns => {
+                Some(Special::EntrySet)
+            }
             DataComponentType::BlocksAttacks => Some(Special::BlocksAttacks),
             _ => None,
         }
@@ -217,7 +227,7 @@ impl<'s, 'c, 'a, 'e> Splice<'s, 'c, 'a, 'e> {
         Ok((fields, at))
     }
 
-    fn damage_types(
+    fn entry_set(
         &mut self,
         walk: WireCheck<'_>,
         root: NodeId,
@@ -309,6 +319,11 @@ impl<'s, 'c, 'a, 'e> Splice<'s, 'c, 'a, 'e> {
             self.core.remove(start, rest)?;
             return walk.value(entry, input, level, self);
         }
+        let first = match walk.node(entry) {
+            Some(Shape::Entry(_)) => 0,
+            Some(Shape::EntryOrInline { .. }) => 1,
+            _ => return Err(self.core.fail(TranslateError::Internal)),
+        };
         let name = <&[u8]>::decode(input).map_err(|_| ShapeError::Malformed)?;
         let name = core::str::from_utf8(name).map_err(|_| ShapeError::Malformed)?;
         let id = self
@@ -317,7 +332,7 @@ impl<'s, 'c, 'a, 'e> Splice<'s, 'c, 'a, 'e> {
             .iter()
             .find(|keys| keys.registry == registry)
             .and_then(|keys| keys.keys.iter().position(|key| same_key(key, name)))
-            .and_then(|at| at.checked_add(1))
+            .and_then(|at| at.checked_add(first))
             .and_then(|at| i32::try_from(at).ok());
         let Some(id) = id else {
             return Err(self.core.fail(TranslateError::Malformed(Malformed::Stack)));
@@ -414,23 +429,6 @@ impl<'s, 'c, 'a, 'e> Splice<'s, 'c, 'a, 'e> {
         self.core.remove(start, count_end)?;
         self.core.nested(StackForm::Stack, input, level)
     }
-
-    fn predicate(&mut self, id: i32, token: Token<'a>) -> Result<i32, ShapeError> {
-        let source = self.core.source();
-        let from = source
-            .len()
-            .checked_sub(token.at.len())
-            .and_then(|offset| offset.checked_sub(1))
-            .and_then(|offset| source.get(offset..));
-        let Some(from) = from else {
-            return Err(self.core.fail(TranslateError::Internal));
-        };
-        let mut after = token.rest;
-        mcrs_minecraft_nbt::split_wire(&mut after)
-            .map_err(|_| self.core.fail(TranslateError::Malformed(Malformed::Stack)))?;
-        self.core.discard(from, after)?;
-        Ok(id)
-    }
 }
 
 impl<'a> WireSink<'a> for Splice<'_, '_, 'a, '_> {
@@ -443,13 +441,21 @@ impl<'a> WireSink<'a> for Splice<'_, '_, 'a, '_> {
         form: IdForm,
         token: Token<'a>,
     ) -> Result<i32, ShapeError> {
+        self.core.entry(table, id, form, token)
+    }
+
+    fn predicate(
+        &mut self,
+        id: i32,
+        start: &'a [u8],
+        token: Token<'a>,
+    ) -> Result<Patch, ShapeError> {
         if self.hop() == Direction::Down
-            && table == NameTable::DataComponentPredicateType
             && self.core.predicate_key(id) == Some(DataComponentPredicateType::VillagerVariant)
         {
-            return self.predicate(id, token);
+            return Ok(Patch::Drop(id));
         }
-        self.core.entry(table, id, form, token)
+        self.core.predicate(id, start, token)
     }
 
     fn component(&mut self, raw: i32, token: Token<'a>) -> Result<Patch, ShapeError> {
@@ -461,7 +467,7 @@ impl<'a> WireSink<'a> for Splice<'_, '_, 'a, '_> {
         let deferred = u16::try_from(source).ok().is_some_and(|id| {
             matches!(
                 self.special(ComponentType(id)),
-                Some(Special::DamageTypes | Special::BlocksAttacks)
+                Some(Special::EntrySet | Special::BlocksAttacks)
             )
         });
         if deferred {
@@ -493,7 +499,7 @@ impl<'a> WireSink<'a> for Splice<'_, '_, 'a, '_> {
             Some(Special::Reference(registry)) => {
                 self.reference(walk, root, input, level, registry)
             }
-            Some(Special::DamageTypes) => self.damage_types(walk, root, input, level),
+            Some(Special::EntrySet) => self.entry_set(walk, root, input, level),
             Some(Special::BlocksAttacks) => self.blocks_attacks(walk, root, input, level),
             None => walk.value(root, input, level, self),
         }

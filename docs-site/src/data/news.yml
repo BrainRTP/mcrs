@@ -2,18 +2,18 @@
   date: '2026-12-23'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 0ea458c70
-  commits: 124
-  prs: 124
+  to: 22ed9f4ad
+  commits: 125
+  prs: 125
   authors: 4
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
     ru: "Целевая версия теперь релиз 26.4, а сервер по умолчанию проверяет аккаунты в онлайн-режиме; для локальной работы его можно запустить офлайн, а владелец встроенного сервера входит без аккаунта."
     prs: [1259]
     issues: [914]
-  - en: "Vanilla clients of releases 1.21.6 to 26.3 can join the 26.4 server: the network edge translates the protocol step by step, and a Cargo feature sets the oldest release that a build accepts."
-    ru: "Ванильные клиенты версий с 1.21.6 по 26.3 заходят на сервер 26.4: протокол переводится по шагам на сетевой границе, а самую старую версию, которую принимает сборка, задает feature в Cargo."
-    prs: [1316, 1317, 1324, 1326, 1370]
+  - en: "Vanilla clients of releases 1.21.4 to 26.3 can join the 26.4 server: the network edge translates the protocol step by step, and a Cargo feature sets the oldest release that a build accepts."
+    ru: "Ванильные клиенты версий с 1.21.4 по 26.3 заходят на сервер 26.4: протокол переводится по шагам на сетевой границе, а самую старую версию, которую принимает сборка, задает feature в Cargo."
+    prs: [1316, 1317, 1324, 1326, 1370, 1433]
     issues: [538, 539]
   - en: "Fences, glass panes, bars, walls and fence gates connect to their neighbours."
     ru: "Заборы, стеклянные панели, решетки, стены и калитки соединяются с соседними блоками."
@@ -132,6 +132,8 @@
     issues: [1303]
   breaking: []
   all:
+  - pr: 1433
+    title: "feat(translation): join from vanilla clients 1.21.4 and 1.21.5"
   - pr: 1428
     title: "feat(protocol): type the title, team, map, boss bar and sound packets and draw titles and boss bars"
   - pr: 1426

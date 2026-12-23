@@ -29,7 +29,7 @@ sources:
   - pr:1106
 verified:
   snapshot: "26.4"
-  commit: 0ea458c70
+  commit: 22ed9f4ad
   date: 2026-12-23
 ---
 import { fact } from '~/lib/facts.mjs';
@@ -58,7 +58,7 @@ The first command generates a world in memory. The second opens a Java Edition s
 
 ## Join with a vanilla client
 
-Use a vanilla client of the same version, {fact('snapshot')}. A vanilla client of a release from 1.21.6 to 26.3 can join too, because the server translates its protocol.[^538][^539] The server announces itself in the LAN worlds list, and you can also join by the address `localhost:25565`. The server runs in online mode, so the client must be signed in to an account. Set `MCRS_ONLINE_MODE` to `off` to start the server in offline mode.
+Use a vanilla client of the same version, {fact('snapshot')}. A vanilla client of a release from 1.21.4 to 26.3 can join too, because the server translates its protocol.[^538][^539] The server announces itself in the LAN worlds list, and you can also join by the address `localhost:25565`. The server runs in online mode, so the client must be signed in to an account. Set `MCRS_ONLINE_MODE` to `off` to start the server in offline mode.
 
 ## What you can do
 
@@ -78,7 +78,7 @@ The expected console output and a first-run checklist are not written yet. For t
 
 [^388]: <Status issue={388} /> The decision that saves are read at exactly the targeted data version, with no datafixers.
 [^538]: <Status issue={538} /> Translation between the targeted protocol and 26.3 at the network edge.
-[^539]: <Status issue={539} /> Translation steps for every release down to 1.21.6.
+[^539]: <Status issue={539} /> Translation steps for every release down to 1.21.4.
 [^pr624]: <Status pr={624} state="works" /> The server disconnects and saves every player before a shutdown exits.
 [^pr933]: <Status pr={933} state="works" /> The server binary gives operator rights only to the players that `ops.json` or the `op` command names.
 [^1106]: <Status pr={1106} state="works" /> Adds baseline player attacks and knockback.

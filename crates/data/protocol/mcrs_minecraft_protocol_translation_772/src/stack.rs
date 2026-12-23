@@ -13,11 +13,12 @@ use mcrs_minecraft_protocol_layout::Layouts;
 use mcrs_minecraft_protocol_translation_core::Direction;
 use mcrs_minecraft_protocol_translation_core::{Editor, Malformed, TranslateError};
 use mcrs_minecraft_protocol_translation_core::{HopContext, Records, SessionState};
+use mcrs_minecraft_protocol_translation_rules::debug_stick_node;
 use mcrs_minecraft_protocol_translation_rules::same_key;
 use mcrs_minecraft_protocol_translation_rules::slot_display;
 use mcrs_minecraft_protocol_translation_rules::{
-    AdvancementPosition, Count, MissingComponent, RemovalCut, StackRules, StackSplice, Stacks,
-    TagForm, item_packet, item_route, mapped_component, no_prelude,
+    AdvancementPosition, Count, MissingComponent, RecipeRules, RemovalCut, StackForm, StackRules,
+    StackSplice, Stacks, TagForm, item_packet, item_route, mapped_component, no_prelude,
 };
 
 use crate::profile;
@@ -40,7 +41,9 @@ pub(crate) static RULES: StackRules = StackRules {
     droppable: &[],
     removal_cut: RemovalCut::Counted,
     tags: TagForm::Name,
+    displayed: StackForm::Stack,
     advancement: AdvancementPosition::InDisplay,
+    recipes: RecipeRules::NATIVE,
     text: |e, field| HOVERS.text(e, field),
 };
 
@@ -152,7 +155,7 @@ impl<'a> Splice<'_, '_, 'a, '_> {
 
     fn saved_walk(&mut self, node: NodeId, nbt: Token<'a>) -> Result<(), ShapeError> {
         let remaps = self.core.remaps();
-        if saved::debug_stick_node(remaps.from, node) {
+        if debug_stick_node(remaps.from, node) {
             let mut tag = self.core.saved_tag(nbt)?;
             let walked = saved::debug_stick(self.hop(), &mut tag);
             return self.walked_saved(nbt, &tag, &walked);

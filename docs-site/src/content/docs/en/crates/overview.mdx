@@ -312,7 +312,7 @@ sources:
   - crates/data/item/mcrs_minecraft_item_table/src/stack_with_table.rs
 verified:
   snapshot: "26.4"
-  commit: 0ea458c70
+  commit: 22ed9f4ad
   date: 2026-12-23
 ---
 import { fact } from '~/lib/facts.mjs';
@@ -489,6 +489,8 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_protocol_layout` | The byte layout of each packet of a protocol schema of Minecraft: Java Edition as constant tables, a walker that checks a packet body against its layout, and the head sizes of the packets that a translation walk reads | yes | - | - |
 | `mcrs_minecraft_protocol_serverbound` | The serverbound play-state packets of Minecraft: Java Edition and their packet table | yes | - | yes |
 | `mcrs_minecraft_protocol_translation` | Hop selection for Minecraft: Java Edition protocol translation: one variant per compiled hop and the frame transform that dispatches to it | yes | - | - |
+| `mcrs_minecraft_protocol_translation_769` | The translation hop between protocol 770 and protocol 769 of Minecraft: Java Edition, release 1.21.4: the rules of each changed packet in both directions, item stacks, texts, entities, chunks and the data of the hop | yes | - | - |
+| `mcrs_minecraft_protocol_translation_770` | The translation hop between protocol 771 and protocol 770 of Minecraft: Java Edition, release 1.21.5: the rules of each changed packet in both directions, item stacks, texts, entities, chunks and the data of the hop | yes | - | - |
 | `mcrs_minecraft_protocol_translation_771` | The translation hop between protocol 772 and protocol 771 of Minecraft: Java Edition: the rules of each changed packet in both directions, configuration, chunks, entities, particles, item stacks and the data of the hop | yes | - | - |
 | `mcrs_minecraft_protocol_translation_772` | The translation hop between protocol 773 and protocol 772 of Minecraft: Java Edition: the rules of each changed packet in both directions, the code of conduct, substitutes, entity data, the mannequin as an NPC, item stacks and the data of the hop | yes | - | - |
 | `mcrs_minecraft_protocol_translation_773` | The translation hop between protocol 774 and protocol 773 of Minecraft: Java Edition: the rules of each changed packet in both directions, configuration, environment attributes, entities, mount screens, world border, item stacks and the data of the hop | yes | - | - |

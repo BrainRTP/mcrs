@@ -34,6 +34,8 @@ pub(crate) static HOVERS: Hovers = Hovers {
     uuid: any_uuid,
     atlases: &[],
     objects: ObjectContent::Keep,
+    removed_clicks: &[],
+    events: None,
 };
 
 const WOLF_SOUND_VARIANT: &str = "minecraft:wolf_sound_variant";
@@ -54,17 +56,21 @@ const TAG: char = '#';
 
 struct EntrySet {
     component: &'static str,
-    field: &'static str,
+    field: Option<&'static str>,
 }
 
-const ENTRY_SETS: [EntrySet; 2] = [
+const ENTRY_SETS: [EntrySet; 3] = [
     EntrySet {
         component: "minecraft:damage_resistant",
-        field: "types",
+        field: Some("types"),
     },
     EntrySet {
         component: "minecraft:blocks_attacks",
-        field: "bypassed_by",
+        field: Some("bypassed_by"),
+    },
+    EntrySet {
+        component: "minecraft:provides_banner_patterns",
+        field: None,
     },
 ];
 
@@ -283,15 +289,15 @@ fn components_down(item: &str, components: &mut NbtCompound) -> u64 {
 }
 
 fn entry_list(key: &str, value: &NbtTag) -> bool {
-    let (NbtTag::Compound(value), Some(set)) = (
-        value,
-        ENTRY_SETS.iter().find(|set| same_key(set.component, key)),
-    ) else {
+    let Some(set) = ENTRY_SETS.iter().find(|set| same_key(set.component, key)) else {
         return false;
     };
-    value
-        .get(set.field)
-        .is_some_and(|set| !matches!(set, NbtTag::String(tag) if tag.starts_with(TAG)))
+    let entries = match (set.field, value) {
+        (None, value) => Some(value),
+        (Some(field), NbtTag::Compound(value)) => value.get(field),
+        (Some(_), _) => None,
+    };
+    entries.is_some_and(|set| !matches!(set, NbtTag::String(tag) if tag.starts_with(TAG)))
 }
 
 fn predicates_down(predicates: &mut NbtCompound) -> u64 {

@@ -3,7 +3,7 @@ title: Paper и Minestom в терминах mcrs
 description: Таблица соответствий от понятий Paper, Velocity и Minestom к mcrs и Bevy, с состоянием каждой строки.
 sidebar:
   order: 4
-translated_from: 0ea458c70
+translated_from: 22ed9f4ad
 ---
 
 import Status from '~/components/Status.astro';
@@ -96,7 +96,7 @@ import { Aside } from '@astrojs/starlight/components';
 | `proxies.velocity` в Paper, modern forwarding | Поле `forwarding` в `ServerNetworkPlugin` с `ForwardingSecret`. Бинарник читает `MCRS_FORWARDING` и `MCRS_FORWARDING_SECRET` | <Status pr={855} state="works" /> | Что получает игрок и когда бинарник не стартует, описано на странице [Подключения и прокси](/docs/ru/server/connections/#сервер-за-velocity) |
 | `proxies.proxy-protocol` в Paper | Поле `proxy_upstreams` в `ServerNetworkPlugin`. Бинарник читает `MCRS_PROXY_UPSTREAMS`, IP-адреса через запятую | <Status pr={927} state="works" /> | Какие соединения должны прислать заголовок и что сервер из него берет, описано на странице [Подключения и прокси](/docs/ru/server/connections/#адрес-игрока-из-заголовка-proxy) |
 | Online mode, аутентификация Mojang | Бинарник сервера работает в онлайн-режиме, пока `MCRS_ONLINE_MODE` не равен `off`. Он проверяет каждое имя на сервере сессий | <Status pr={1259} state="works" /> | Работают обе формы входа. Что будет при выключенном онлайн-режиме, написано в [Кто может зайти: аккаунты, старые клиенты и лимиты](/docs/ru/server/login/#проверка-игроков-в-онлайн-режиме) |
-| ViaVersion | Трансляция протокола на границе сети: клиенты 1.21.6-26.3 заходят на сервер текущего релиза | <Status pr={1370} state="works" /> | Диапазон задает решение <Status issue={537} />. См. [Кто может зайти: аккаунты, старые клиенты и лимиты](/docs/ru/server/login/#вход-со-старых-клиентов) |
+| ViaVersion | Трансляция протокола на границе сети: клиенты 1.21.4-26.3 заходят на сервер текущего релиза | <Status pr={1370} state="works" /> | Диапазон задает решение <Status issue={537} />. См. [Кто может зайти: аккаунты, старые клиенты и лимиты](/docs/ru/server/login/#вход-со-старых-клиентов) |
 | Каналы plugin messaging, `sendPluginMessage` | `PacketPayload::CustomPayload { channel, data }` на сервере и `register_custom_payload::<P>()` с `CustomPayload<P>` на клиенте | <Status pr={1378} state="works" /> | Ограничения перечислены на странице [Расширение клиента из плагина](/docs/ru/client/extend/#типизированная-нагрузка-для-клиентского-плагина) |
 
 ## Тесты

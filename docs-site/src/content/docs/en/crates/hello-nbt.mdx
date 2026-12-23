@@ -17,7 +17,7 @@ sources:
   - issue:321
 verified:
   snapshot: "26.4"
-  commit: 0ea458c70
+  commit: 22ed9f4ad
   date: 2026-12-23
 ---
 
@@ -36,8 +36,8 @@ Add both crates to your `Cargo.toml` as git dependencies with the same `rev`:
 
 ```toml
 [dependencies]
-mcrs_minecraft_snbt = { git = "https://github.com/PfauLabs/mcrs", rev = "0ea458c70aabb9bc07480026d15ac1bc44a9a553" }
-mcrs_minecraft_nbt = { git = "https://github.com/PfauLabs/mcrs", rev = "0ea458c70aabb9bc07480026d15ac1bc44a9a553" }
+mcrs_minecraft_snbt = { git = "https://github.com/PfauLabs/mcrs", rev = "22ed9f4ad8b76c75d69d4dab0ed6bfd0d924f0fd" }
+mcrs_minecraft_nbt = { git = "https://github.com/PfauLabs/mcrs", rev = "22ed9f4ad8b76c75d69d4dab0ed6bfd0d924f0fd" }
 ```
 
 Always give a `rev`, because there are no releases on crates.io and `main` moves with each game snapshot. The two crates need the same `rev` because the tag types that `mcrs_minecraft_snbt` returns come from `mcrs_minecraft_nbt`.

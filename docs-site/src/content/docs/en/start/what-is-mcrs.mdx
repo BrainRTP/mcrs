@@ -47,7 +47,7 @@ sources:
   - pr:1085
 verified:
   snapshot: "26.4"
-  commit: 0ea458c70
+  commit: 22ed9f4ad
   date: 2026-12-23
 ---
 import { fact } from '~/lib/facts.mjs';
@@ -61,7 +61,7 @@ Read this page first if you play, run servers or write plugins and want to know 
 
 mcrs is a set of {fact('crates')} Rust crates for Minecraft Java Edition. Its mission is to supply the crates that other projects build Minecraft software from; the server and client in this repository are two users of those crates. Both use Bevy ECS. ECS stands for entity component system. In an ECS the world is data in tables and the behaviour is functions called systems. The Bevy scheduler runs systems in parallel when they touch different data.
 
-The project follows one game version at a time. Today that is {fact('snapshot')}, and the value is kept in `assets/minecraft/version.json`. Saves and data of older versions do not load.[^412] Vanilla clients of releases 1.21.6 to 26.3 can still join, because the network edge translates their protocol.[^538][^539]
+The project follows one game version at a time. Today that is {fact('snapshot')}, and the value is kept in `assets/minecraft/version.json`. Saves and data of older versions do not load.[^412] Vanilla clients of releases 1.21.4 to 26.3 can still join, because the network edge translates their protocol.[^538][^539]
 
 The project is in early development.
 
@@ -91,7 +91,7 @@ Next: [Install the tools](/docs/en/start/install/) and [Run a server](/docs/en/s
 
 [^412]: <Status issue={412} /> The decision to target one version at a time, with no backward compatibility.
 [^538]: <Status issue={538} /> Translation between the targeted protocol and 26.3 at the network edge.
-[^539]: <Status issue={539} /> Translation steps for every release down to 1.21.6.
+[^539]: <Status issue={539} /> Translation steps for every release down to 1.21.4.
 [^437]: <Status issue={437} /> The decision that there is no facade or API crate, and the crates and plugins are the public surface.
 [^82]: <Status issue={82} /> Tracks online mode: encryption and session authentication, on the server and in the client.
 [^182]: <Status issue={182} /> The direction for vanilla gameplay and behavior tests on the scaling architecture.

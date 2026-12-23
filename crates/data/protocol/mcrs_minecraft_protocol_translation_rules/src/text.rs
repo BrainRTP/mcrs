@@ -1,30 +1,35 @@
-use crate::chunk::child_mut;
+use crate::chunk::{child_mut, retain_counted};
 use alloc::format;
 use alloc::string::{String, ToString};
 use mcrs_minecraft_item::dialog_field::{
     ACTIONS, BODY, CONTENTS, DESCRIPTION, DIALOG, DIALOGS, DISPLAY, EXIT_ACTION, EXTERNAL_TITLE,
     INPUTS, LABEL, NO, OPTIONS, TITLE, TOOLTIP, YES,
 };
+use mcrs_minecraft_item_shape::NameTable;
 use mcrs_minecraft_nbt_serde::{from_tag, to_nbt_tag};
 use mcrs_minecraft_protocol::Decode;
 use mcrs_minecraft_protocol::nbt::nbt_tag::{NbtCompound, NbtTag};
 use mcrs_minecraft_protocol::nbt::{WireNbt, WireString, split_wire_strings, without_nbt_budget};
 use mcrs_minecraft_protocol::wire::VarInt;
-use mcrs_minecraft_protocol_layout::{KeyTable, LayoutPair};
-use mcrs_minecraft_protocol_translation_core::{Editor, Part, Schema, source_only_sound};
+use mcrs_minecraft_protocol_layout::LayoutPair;
+use mcrs_minecraft_protocol_translation_core::{
+    Direction, Editor, Part, Schema, source_only_sound,
+};
 use mcrs_minecraft_protocol_translation_core::{MALFORMED, TranslateError};
+use mcrs_minecraft_resource::ResourceLocationBuf;
 use mcrs_minecraft_text::field_name::{
     ACTION, ATLAS, CLICK_EVENT, COMPONENTS, EXTRA, HAT, HOVER_EVENT, ID, KEYBIND, NAME, NBT,
     OBJECT, PLAYER, SCORE, SELECTOR, SEPARATOR, SHOW_DIALOG, SHOW_ENTITY, SHOW_ITEM, SHOW_TEXT,
     SPRITE, TEXT, TRANSLATE, TYPE, UUID, VALUE, WITH,
 };
-use mcrs_minecraft_text::{ItemHover, Text};
+use mcrs_minecraft_text::{ItemHover, Text, json_to_text, text_to_json};
 
 const SOUND_ID: &str = "sound_id";
 
 const ITEM: &str = "minecraft:item";
 const SIGNATURE_BYTES: usize = 256;
 const FILTER_PARTIAL: i32 = 2;
+const BLOCK: &str = "minecraft:block";
 const ENTITY_TYPE: &str = "minecraft:entity_type";
 const NAMESPACE: &str = "minecraft:";
 const CHAT_DECORATIONS: usize = 2;
@@ -68,6 +73,8 @@ pub struct Hovers {
     pub uuid: fn(Option<&NbtTag>) -> bool,
     pub atlases: &'static [AtlasSubstitute],
     pub objects: ObjectContent,
+    pub removed_clicks: &'static [&'static str],
+    pub events: Option<fn(&mut NbtCompound, &mut Mapped)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,9 +111,9 @@ struct MappedTag {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Mapped {
-    changed: bool,
-    dropped: u64,
+pub struct Mapped {
+    pub changed: bool,
+    pub dropped: u64,
 }
 
 impl Hovers {
@@ -180,16 +187,24 @@ impl Hovers {
     pub(crate) fn json_text(&self, e: &mut Editor<'_, '_>) -> Result<u64, TranslateError> {
         let field = e.read::<&[u8]>()?;
         let json = core::str::from_utf8(field.value()).map_err(|_| MALFORMED)?;
-        let text: Text<ItemHover> = json.parse().map_err(|_| MALFORMED)?;
-        let mut tag = to_nbt_tag(&text).map_err(|_| TranslateError::Internal)?;
+        let mut tag = if self.events.is_some() {
+            json_to_text(json).ok_or(MALFORMED)?
+        } else {
+            let text: Text<ItemHover> = json.parse().map_err(|_| MALFORMED)?;
+            to_nbt_tag(&text).map_err(|_| TranslateError::Internal)?
+        };
         let mut mapped = Mapped::default();
         self.walk(&mut tag, &mut mapped);
         if !mapped.changed {
             return Ok(0);
         }
-        let json = from_tag::<Text<ItemHover>>(tag)
-            .map_err(|_| TranslateError::Internal)?
-            .to_string();
+        let json = if self.events.is_some() {
+            text_to_json(&tag).map_err(|_| TranslateError::Internal)?
+        } else {
+            from_tag::<Text<ItemHover>>(tag)
+                .map_err(|_| TranslateError::Internal)?
+                .to_string()
+        };
         e.replace(&field, &json.as_bytes())?;
         Ok(mapped.dropped)
     }
@@ -203,7 +218,7 @@ impl Hovers {
         e.bytes(2)?;
         let mut dropped = 0u64;
         if *e.read::<u8>()?.value() != 0 {
-            for _ in 0..e.read::<VarInt>()?.value().0 {
+            for _ in 0..*e.length()?.value() {
                 decoration(e)?;
                 e.bytes(3)?;
                 dropped = dropped.saturating_add(self.optional_text(e)?);
@@ -225,7 +240,7 @@ impl Hovers {
         }
         e.read::<&[u8]>()?;
         e.bytes(16)?;
-        for _ in 0..e.read::<VarInt>()?.value().0 {
+        for _ in 0..*e.length()?.value() {
             if e.read::<VarInt>()?.value().0 == 0 {
                 e.bytes(SIGNATURE_BYTES)?;
             }
@@ -242,7 +257,7 @@ impl Hovers {
         if e.read::<VarInt>()?.value().0 == 0 {
             for _ in 0..CHAT_DECORATIONS {
                 e.read::<&[u8]>()?;
-                for _ in 0..e.read::<VarInt>()?.value().0 {
+                for _ in 0..*e.length()?.value() {
                     e.read::<VarInt>()?;
                 }
                 dropped = dropped.saturating_add(self.next_text(e)?);
@@ -262,25 +277,46 @@ impl Hovers {
                     mapped.dropped = mapped.dropped.saturating_add(1);
                 }
                 let mut removed = false;
+                let mut silenced = false;
                 for (name, child) in &mut text.child_tags {
                     match (name.as_str(), child) {
                         (EXTRA | WITH | SEPARATOR, child) => self.walk(child, mapped),
                         (HOVER_EVENT, NbtTag::Compound(hover)) => {
                             removed |= self.hover(hover, mapped) == HoverItem::Removed;
                         }
-                        (CLICK_EVENT, NbtTag::Compound(click)) => self.click(click, ACTION, mapped),
+                        (CLICK_EVENT, NbtTag::Compound(click)) => {
+                            if self.removes_click(click) {
+                                silenced = true;
+                            } else {
+                                self.click(click, ACTION, mapped);
+                            }
+                        }
                         (ATLAS, NbtTag::String(atlas)) => self.atlas(atlas, mapped),
                         _ => {}
                     }
+                }
+                if silenced {
+                    text.child_tags.retain(|(name, _)| name != CLICK_EVENT);
+                    mapped.changed = true;
+                    mapped.dropped = mapped.dropped.saturating_add(1);
                 }
                 if removed {
                     text.child_tags.retain(|(name, _)| name != HOVER_EVENT);
                     mapped.changed = true;
                     mapped.dropped = mapped.dropped.saturating_add(1);
                 }
+                if let Some(events) = self.events {
+                    events(text, mapped);
+                }
             }
             _ => {}
         }
+    }
+
+    fn removes_click(&self, event: &NbtCompound) -> bool {
+        event
+            .get_string(ACTION)
+            .is_some_and(|action| self.removed_clicks.contains(&bare(action)))
     }
 
     fn atlas(&self, atlas: &mut String, mapped: &mut Mapped) {
@@ -298,6 +334,9 @@ impl Hovers {
     fn marks_rewrite(&self, string: WireString<'_>) -> bool {
         match string {
             WireString::Key(key) if key == ATLAS.as_bytes() => !self.atlases.is_empty(),
+            WireString::Key(key) if key == CLICK_EVENT.as_bytes() => {
+                !self.removed_clicks.is_empty() || self.events.is_some()
+            }
             WireString::Key(key) if OBJECT_KEYS.iter().any(|object| key == object.as_bytes()) => {
                 self.objects == ObjectContent::Literal
             }
@@ -644,24 +683,75 @@ pub fn same_key(known: &str, key: &str) -> bool {
     known.strip_prefix(NAMESPACE).unwrap_or(known) == key.strip_prefix(NAMESPACE).unwrap_or(key)
 }
 
-#[must_use]
-pub fn source_only_in(layouts: Option<LayoutPair>, table: KeyTable, key: &str) -> bool {
-    let Some(pair) = layouts else {
-        return false;
+pub fn filter_debug_stick(
+    table: &[KeySubstitute],
+    direction: Direction,
+    state: &mut NbtTag,
+    mut rename: impl FnMut(&mut String, &mut NbtTag),
+) -> u64 {
+    let NbtTag::Compound(state) = state else {
+        return 0;
     };
-    let (Some(newer), Some(older)) = (pair.newer.keys(table), pair.older.keys(table)) else {
-        return false;
-    };
-    source_only(newer, older, key)
+    retain_counted(&mut state.child_tags, |(block, property)| {
+        rename(block, property);
+        direction == Direction::Up || !source_only_block(table, block)
+    })
 }
 
-pub(crate) fn source_only(newer: &[&str], older: &[&str], key: &str) -> bool {
-    let named = |keys: &[&str]| keys.iter().any(|known| same_key(known, key));
-    named(newer) && !named(older)
+fn source_only_block(table: &[KeySubstitute], block: &str) -> bool {
+    KeySubstitute::rows(table, &full_key(block))
+        .iter()
+        .any(|row| row.registry == BLOCK && row.key != row.substitute)
 }
 
 pub fn substitute_key(table: &[KeySubstitute], key: &mut String) {
     if let Some(row) = KeySubstitute::rows(table, key).first() {
         *key = row.substitute.to_string();
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryChange {
+    Kept,
+    Substituted,
+    Direct,
+}
+
+#[must_use]
+pub fn substitute_entry(
+    table: NameTable,
+    name: &mut NbtTag,
+    keys: &[KeySubstitute],
+    older: Option<Schema>,
+) -> EntryChange {
+    let NbtTag::String(key) = name else {
+        return EntryChange::Kept;
+    };
+    let full = full_key(key);
+    if table == NameTable::SoundEvent && older.is_some_and(|older| source_only_sound(older, &full))
+    {
+        *name = direct_sound(full);
+        return EntryChange::Direct;
+    }
+    let registry = table.registry();
+    let row = KeySubstitute::rows(keys, &full)
+        .iter()
+        .find(|row| registry == row.registry);
+    let Some(row) = row else {
+        return EntryChange::Kept;
+    };
+    *key = row.substitute.to_string();
+    EntryChange::Substituted
+}
+
+#[must_use]
+pub fn full_key(key: &str) -> String {
+    ResourceLocationBuf::read(key).map_or_else(|_| key.to_string(), |name| name.to_string())
+}
+
+#[must_use]
+pub fn substitute_of(table: &[KeySubstitute], key: &str) -> Option<&'static str> {
+    KeySubstitute::rows(table, &full_key(key))
+        .first()
+        .map(|row| row.substitute)
 }

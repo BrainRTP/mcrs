@@ -37,9 +37,12 @@ sources:
   - pr:1324
   - pr:1326
   - pr:1370
+  - docs/spec/translation-769.md
+  - docs/spec/translation-770.md
+  - pr:1433
 verified:
   snapshot: "26.4"
-  commit: 0ea458c70
+  commit: 22ed9f4ad
   date: 2026-12-23
 ---
 import { fact } from '~/lib/facts.mjs';
@@ -60,7 +63,7 @@ Online mode and [forwarding](/docs/en/server/connections/#put-the-server-behind-
 
 ## Join from an older client
 
-A client of any release from 1.21.6 to 26.3 can join a server of the {fact('snapshot')} release. The network edge translates its frames in both directions, one hop for each protocol step, so the game systems of the server see only the native packets. The default feature `oldest-771` of the server binary compiles every hop. Building with `oldest-777`, `oldest-776` and so on down to `oldest-772` keeps fewer hops and admits fewer old clients. A client of an unknown protocol gets a refusal text that names the supported range. The design is in the [versions and protocol compatibility RFD](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0059-versions-and-protocol-compatibility.md), and `docs/spec/translation-771.md` to `translation-777.md` state the rules of each hop.[^pr1324]
+A client of any release from 1.21.4 to 26.3 can join a server of the {fact('snapshot')} release. The network edge translates its frames in both directions, one hop for each protocol step, so the game systems of the server see only the native packets. The default feature `oldest-769` of the server binary compiles every hop. Building with `oldest-777`, `oldest-776` and so on down to `oldest-770` keeps fewer hops and admits fewer old clients. A client of an unknown protocol gets a refusal text that names the supported range. The design is in the [versions and protocol compatibility RFD](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0059-versions-and-protocol-compatibility.md), and `docs/spec/translation-769.md` to `translation-777.md` state the rules of each hop.[^pr1324]
 
 An app that embeds the server can change two parts of the edge. The `disconnect` field of `ServerNetworkPlugin` holds the `DisconnectTexts` that a client sees when a packet is malformed or the server fails inside. The endpoint profile of a protocol and the frame transform and selector traits let a host replace the translation.[^pr1316]
 
@@ -95,7 +98,7 @@ The loopback check reads the client address after a [PROXY header](/docs/en/serv
 [Environment variables](/docs/en/reference/env-vars/#server) lists the values that the variables of the binary accept, and [Server commands](/docs/en/reference/commands/) lists the commands that need operator rights.
 
 [^pr1316]: <Status pr={1316} state="works" /> Adds the endpoint profile, the frame transform seams and the close texts.
-[^pr1324]: <Status pr={1324} state="works" /> Lets clients of 26.3 and, with <Status pr={1326} state="works" /> and <Status pr={1370} state="works" />, of every release down to 1.21.6 join through protocol translation.
+[^pr1324]: <Status pr={1324} state="works" /> Lets clients of 26.3 and, with <Status pr={1326} state="works" /> and <Status pr={1370} state="works" />, of every release down to 1.21.6 join through protocol translation; <Status pr={1433} state="works" /> extends the range to 1.21.4.
 [^pr939]: <Status pr={939} state="works" /> Adds the player limit, the per-address cap, the join rate and the packet rate.
 [^pr1006]: <Status pr={1006} state="works" /> Adds a total NBT budget for each serverbound packet and each stack.
 [^pr933]: <Status pr={933} state="works" /> Gives operator rights to a loopback join only on the local profile.

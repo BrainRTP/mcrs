@@ -46,6 +46,7 @@ impl Edits {
 struct Check {
     start: usize,
     end: usize,
+    scope: Scope,
     shapes: &'static ShapeTable<'static>,
 }
 
@@ -263,9 +264,8 @@ impl<'a, 'e> Editor<'a, 'e> {
     }
 
     pub fn holder_set(&mut self, remap: &Remap) -> Result<(), TranslateError> {
-        match self.read::<VarInt>()?.value.0 {
+        match self.length()?.value {
             0 => self.read::<&[u8]>().map(drop),
-            listed if listed < 0 => Err(MALFORMED),
             listed => (1..listed).try_for_each(|_| self.map_var_int(remap).map(drop)),
         }
     }
@@ -284,6 +284,10 @@ impl<'a, 'e> Editor<'a, 'e> {
         self.edits.checks.push(Check {
             start: field.start,
             end,
+            scope: Scope {
+                from: field.scope.from,
+                to: self.edits.list.len(),
+            },
             shapes,
         });
         Ok(())
@@ -413,8 +417,8 @@ impl<'a, 'e> Editor<'a, 'e> {
             Ok(())
         })?;
         for check in checks.iter() {
-            let from = output_offset(list, check.start)?;
-            let to = output_offset(list, check.end)?;
+            let from = output_offset(list, check.start, check.scope.from)?;
+            let to = output_offset(list, check.end, check.scope.to)?;
             let range = start
                 .checked_add(from)
                 .zip(start.checked_add(to))
@@ -559,9 +563,12 @@ fn apply<'i>(
     emit(Piece::Input(rest))
 }
 
-fn output_offset(list: &[Edit], at: usize) -> Result<usize, TranslateError> {
+fn output_offset(list: &[Edit], at: usize, before: usize) -> Result<usize, TranslateError> {
     let (mut added, mut removed) = (0usize, 0usize);
-    for edit in list.iter().filter(|edit| !edit.absorbed && edit.start < at) {
+    for edit in list.iter().filter(|edit| {
+        let appended = edit.start == at && edit.end == at && edit.added < before;
+        !edit.absorbed && (edit.start < at || appended)
+    }) {
         if at < edit.end {
             return Err(TranslateError::Internal);
         }

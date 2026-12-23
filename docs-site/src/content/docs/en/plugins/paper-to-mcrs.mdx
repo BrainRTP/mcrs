@@ -91,7 +91,7 @@ sources:
   - crates/engine/world/mcrs_minecraft_engine_world/src/server_loop.rs
 verified:
   snapshot: "26.4"
-  commit: 0ea458c70
+  commit: 22ed9f4ad
   date: 2026-12-23
 ---
 
@@ -185,7 +185,7 @@ No row is a drop-in replacement, because mcrs has no Bukkit-like API, as [This i
 | Paper `proxies.velocity`, modern forwarding | The `forwarding` field of `ServerNetworkPlugin` with a `ForwardingSecret`. The binary reads `MCRS_FORWARDING` and `MCRS_FORWARDING_SECRET` | <Status pr={855} state="works" /> | [Connections and proxies](/docs/en/server/connections/#put-the-server-behind-velocity) says what the player gets and when the binary does not start |
 | Paper `proxies.proxy-protocol` | The `proxy_upstreams` field of `ServerNetworkPlugin`. The binary reads `MCRS_PROXY_UPSTREAMS`, IP addresses separated by commas | <Status pr={927} state="works" /> | [Connections and proxies](/docs/en/server/connections/#read-the-player-address-from-a-proxy-header) says which connections must send a header and what the server takes from it |
 | Online mode, Mojang authentication | The server binary runs in online mode unless `MCRS_ONLINE_MODE` is `off`. It checks each name with the session server | <Status pr={1259} state="works" /> | Both login forms work. [Who can join: accounts, old clients and limits](/docs/en/server/login/#check-players-with-online-mode) says what happens with online mode off |
-| ViaVersion | Protocol translation at the network edge: clients of 1.21.6 to 26.3 join a server of the current release | <Status pr={1370} state="works" /> | The range comes from the decision <Status issue={537} />. See [Who can join: accounts, old clients and limits](/docs/en/server/login/#join-from-an-older-client) |
+| ViaVersion | Protocol translation at the network edge: clients of 1.21.4 to 26.3 join a server of the current release | <Status pr={1370} state="works" /> | The range comes from the decision <Status issue={537} />. See [Who can join: accounts, old clients and limits](/docs/en/server/login/#join-from-an-older-client) |
 | Plugin messaging channels, `sendPluginMessage` | `PacketPayload::CustomPayload { channel, data }` on the server and `register_custom_payload::<P>()` with `CustomPayload<P>` on the client | <Status pr={1378} state="works" /> | [Extend the client from a plugin](/docs/en/client/extend/#send-a-typed-payload-to-a-client-plugin) lists the limits |
 
 ## Tests

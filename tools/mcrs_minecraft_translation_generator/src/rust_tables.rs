@@ -8,14 +8,17 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use crate::default_wire;
 use crate::error::TranslationError;
+use crate::hidden_default;
 use crate::remap::{
     BLOCK, Generated, ITEM, PACKET_TABLES, Result, Schema, VersionFile, attach_substitutes,
     bed_states, block_rules, check_hop_complete, empty_sounds, falling_blocks, flowing_fluids,
-    invalid, key_index, key_renames, key_substitutes, packet_ids, read_json, read_schema,
-    source_only_entity_blocks, source_only_sounds,
+    invalid, key_index, key_renames, key_substitutes, older_only_sounds, packet_ids, read_json,
+    read_schema, source_only_entity_blocks, source_only_sounds,
 };
 use mcrs_minecraft_command_tree::ArgumentForm;
+use mcrs_minecraft_keys_generator::default_features;
 use mcrs_minecraft_resource::ResourceLocation;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -89,11 +92,13 @@ const fn id_registry(registry: &'static str, emit: Emit, protocols: &'static [i3
     }
 }
 
-const ID_REGISTRIES: [IdRegistry; 11] = [
+const ID_REGISTRIES: [IdRegistry; 13] = [
+    id_registry("minecraft:cat_variant", Emit::Keys, &[769]),
+    id_registry("minecraft:frog_variant", Emit::Keys, &[769]),
     id_registry(
         "minecraft:command_argument_type",
         Emit::Constants,
-        &[776, 777, 778],
+        &[770, 771, 776, 777, 778],
     ),
     id_registry("minecraft:debug_subscription", Emit::Constants, &[773]),
     id_registry(
@@ -240,7 +245,18 @@ fn registry_id(schema: &Schema, registry: &str, key: &str) -> Result<usize> {
         .ok_or_else(|| invalid(format!("{key}: not in {registry} of {}", schema.protocol)))
 }
 
-fn particle_tables(schemas: &[Schema], forms: &[ParticleRow]) -> Result<String> {
+fn older_registry_id(
+    schema: &Schema,
+    native: &Schema,
+    registry: &str,
+    key: &str,
+) -> Result<Option<usize>> {
+    registry_id(schema, registry, key)
+        .map(Some)
+        .or_else(|_| registry_id(native, registry, key).map(|_| None))
+}
+
+fn particle_tables(schemas: &[Schema], native: &Schema, forms: &[ParticleRow]) -> Result<String> {
     let mut out = String::new();
     let mut previous: Option<(i32, String)> = None;
     for schema in schemas
@@ -252,10 +268,9 @@ fn particle_tables(schemas: &[Schema], forms: &[ParticleRow]) -> Result<String> 
             .iter()
             .filter(|row| row.since.is_none_or(|since| since <= schema.protocol))
         {
-            rows.push((
-                registry_id(schema, PARTICLE_TYPE, &row.name)?,
-                row.form.as_str(),
-            ));
+            if let Some(id) = older_registry_id(schema, native, PARTICLE_TYPE, &row.name)? {
+                rows.push((id, row.form.as_str()));
+            }
         }
         rows.sort_unstable();
         let mut body = String::new();
@@ -287,9 +302,9 @@ fn particle_tables(schemas: &[Schema], forms: &[ParticleRow]) -> Result<String> 
     Ok(out)
 }
 
-fn argument_rows(schema: &Schema, native: bool) -> Result<Vec<(usize, String)>> {
+fn argument_rows(schema: &Schema, native: &Schema) -> Result<Vec<(usize, String)>> {
     let mut rows = Vec::new();
-    if native {
+    if schema.protocol == native.protocol {
         for (id, key) in registry_keys(schema, COMMAND_ARGUMENT_TYPE)?
             .iter()
             .enumerate()
@@ -303,10 +318,9 @@ fn argument_rows(schema: &Schema, native: bool) -> Result<Vec<(usize, String)>> 
         return Ok(rows);
     }
     for row in &OLDER_ARGUMENT_FORMS {
-        rows.push((
-            registry_id(schema, COMMAND_ARGUMENT_TYPE, row.name)?,
-            row.form.to_owned(),
-        ));
+        if let Some(id) = older_registry_id(schema, native, COMMAND_ARGUMENT_TYPE, row.name)? {
+            rows.push((id, row.form.to_owned()));
+        }
     }
     rows.sort_unstable();
     Ok(rows)
@@ -319,7 +333,7 @@ fn form_source(form: ArgumentForm) -> String {
     }
 }
 
-fn command_arguments(schemas: &[Schema], native: i32) -> Result<String> {
+fn command_arguments(schemas: &[Schema], native: &Schema) -> Result<String> {
     let mut out = String::new();
     let mut previous: Option<(i32, String)> = None;
     for schema in schemas {
@@ -330,7 +344,7 @@ fn command_arguments(schemas: &[Schema], native: i32) -> Result<String> {
         let mut body = format!(
             "ArgumentTable {{ count: {count}, resource_location: {resource_location}, rows: &["
         );
-        for (id, form) in argument_rows(schema, protocol == native)? {
+        for (id, form) in argument_rows(schema, native)? {
             writeln!(
                 body,
                 "ArgumentRow {{ id: {id}, form: ArgumentForm::{form} }},"
@@ -359,6 +373,7 @@ fn command_arguments(schemas: &[Schema], native: i32) -> Result<String> {
 }
 
 const DATA_COMPONENT_TYPE: &str = "minecraft:data_component_type";
+const PROVIDES_TRIM_MATERIAL: &str = "minecraft:provides_trim_material";
 const POT_DECORATIONS: &str = "minecraft:pot_decorations";
 const ENTITY_DATA: &str = "minecraft:entity_data";
 const ENTITY_TYPE: &str = "minecraft:entity_type";
@@ -375,6 +390,22 @@ struct DefaultRules {
     holder: BTreeMap<String, String>,
     #[serde(default)]
     words: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    wire: BTreeSet<String>,
+    #[serde(default)]
+    by_key: BTreeSet<String>,
+    #[serde(default)]
+    added: BTreeMap<String, BTreeMap<String, Box<RawValue>>>,
+    #[serde(default)]
+    sound_ids: Vec<String>,
+    #[serde(default = "tabled")]
+    default_tables: bool,
+    #[serde(default)]
+    hidden: BTreeSet<String>,
+}
+
+const fn tabled() -> bool {
+    true
 }
 
 const DEFAULT_MASK_BITS: usize = 128;
@@ -556,8 +587,13 @@ fn compared_components<'a>(
     Ok(compared)
 }
 
+fn wire_value(bytes: &[u8]) -> String {
+    format!("DefaultValue::Wire(&{bytes:?})")
+}
+
 fn default_value(
     rules: &DefaultRules,
+    older: &Schema,
     key: &str,
     old_type: &str,
     mapped: Option<String>,
@@ -569,6 +605,14 @@ fn default_value(
     let words = rules.words.get(old_type);
     Ok(match (mapped, words, holder) {
         (None, _, _) => "DefaultValue::Remove".to_owned(),
+        (Some(text), _, _) if rules.wire.contains(old_type) => {
+            let value = RawValue::from_string(text).map_err(invalid)?;
+            wire_value(&default_wire::wire(older, old_type, &value)?)
+        }
+        (Some(text), _, _) if rules.by_key.contains(old_type) => {
+            let value = RawValue::from_string(text).map_err(invalid)?;
+            wire_value(&default_wire::by_key(&value)?)
+        }
         (Some(text), _, _) if rules.var_int.contains(old_type) => {
             let value: u32 = serde_json::from_str(&text)
                 .map_err(|_| invalid(format!("{key}: {old_type} is not a VarInt")))?;
@@ -596,7 +640,7 @@ fn default_value(
     })
 }
 
-fn default_patches(
+fn default_tables(
     translation: &Path,
     native: &NativeTables<'_>,
     older: &Schema,
@@ -606,10 +650,25 @@ fn default_patches(
         "manifest/defaults/{}-{}.json",
         older.protocol, newer.protocol
     ));
-    if !rules_path.exists() {
-        return Ok(String::new());
+    let mut tables = String::new();
+    if rules_path.exists() {
+        let rules: DefaultRules = read_json(&rules_path)?;
+        if !rules.default_tables {
+            return Ok(tables);
+        }
+        tables = default_patches(translation, native, &rules, older, newer)?;
     }
-    let rules: DefaultRules = read_json(&rules_path)?;
+    tables.push_str(&hover_defaults(translation, native, older, newer)?);
+    Ok(tables)
+}
+
+fn default_patches(
+    translation: &Path,
+    native: &NativeTables<'_>,
+    rules: &DefaultRules,
+    older: &Schema,
+    newer: &Schema,
+) -> Result<String> {
     let read = |schema: &Schema| -> Result<ItemDefaults> {
         read_json(&translation.join(format!("{}/item_defaults.json", schema.protocol)))
     };
@@ -620,7 +679,7 @@ fn default_patches(
         registry_keys(newer, DATA_COMPONENT_TYPE)?,
     );
     let item_index = key_index(old_items);
-    let compared = compared_components(&rules, old_types, new_types)?;
+    let compared = compared_components(rules, old_types, new_types)?;
     let mut rows: Vec<(usize, usize, String)> = Vec::new();
     for key in new_items {
         if rules.substitutes_only && item_index.contains_key(key.as_str()) {
@@ -640,7 +699,7 @@ fn default_patches(
             if mapped.as_deref() == current {
                 continue;
             }
-            let value = default_value(&rules, key, old_type, mapped)?;
+            let value = default_value(rules, older, key, old_type, mapped)?;
             if old_type != new_type {
                 return Err(invalid(format!(
                     "{key}: {old_type} is {new_type} in the native tables"
@@ -651,6 +710,24 @@ fn default_patches(
             rows.push((
                 item_at,
                 component,
+                format!(
+                    "DefaultPatch {{ item: {item_name}, component: {component_name}, value: {value} }},"
+                ),
+            ));
+        }
+    }
+    for (key, components) in &rules.added {
+        for (component, value) in components {
+            let (item_at, item_name) = native.items.pick(key)?;
+            let (_, component_name) = native.components.pick(component)?;
+            let at = old_types
+                .iter()
+                .position(|old| old == component)
+                .ok_or_else(|| invalid(format!("{key}: {component} is not a type")))?;
+            let value = wire_value(&default_wire::wire(older, component, value)?);
+            rows.push((
+                item_at,
+                at,
                 format!(
                     "DefaultPatch {{ item: {item_name}, component: {component_name}, value: {value} }},"
                 ),
@@ -737,13 +814,135 @@ fn hover_defaults(
     ))
 }
 
-fn hop_tables(translation: &Path, older: &Schema, newer: &Schema) -> Result<String> {
-    check_hop_complete(translation, older, newer)?;
+fn oldest_default_hop(root: &Path) -> Result<i32> {
+    default_features(root)?
+        .iter()
+        .find_map(|feature| feature.strip_prefix("oldest-")?.parse().ok())
+        .ok_or_else(|| invalid("the default features of the server name no oldest-<protocol>"))
+}
+
+fn hop_tables(
+    translation: &Path,
+    older: &Schema,
+    newer: &Schema,
+    in_default: bool,
+) -> Result<String> {
+    if in_default {
+        check_hop_complete(translation, older, newer)?;
+    }
     let mut source = key_substitutes(older)?;
     source.push_str(&key_renames(older)?);
     source.push_str(&block_rules(older, newer)?);
     source.push_str(&bed_states(older, newer)?);
+    source.push_str(&sound_ids(translation, older, newer)?);
+    source.push_str(&hidden_defaults(translation, older, newer)?);
+    source.push_str(&trim_ingredients(translation, older, newer)?);
     Ok(source)
+}
+
+fn trim_ingredients(translation: &Path, older: &Schema, newer: &Schema) -> Result<String> {
+    let provides = |schema: &Schema| -> Result<bool> {
+        Ok(registry_keys(schema, DATA_COMPONENT_TYPE)?
+            .iter()
+            .any(|component| component == PROVIDES_TRIM_MATERIAL))
+    };
+    if provides(older)? || !provides(newer)? {
+        return Ok(String::new());
+    }
+    let defaults: ItemDefaults =
+        read_json(&translation.join(format!("{}/item_defaults.json", newer.protocol)))?;
+    let mut ingredients = BTreeMap::new();
+    for item in registry_keys(newer, ITEM)? {
+        let Some(material) = defaults
+            .get(item)
+            .and_then(|listed| listed.get(PROVIDES_TRIM_MATERIAL))
+        else {
+            continue;
+        };
+        let material: String = serde_json::from_str(material.get())
+            .map_err(|source| TranslationError::json(item.as_str(), source))?;
+        if let Some(other) = ingredients.insert(material, item) {
+            return Err(invalid(format!(
+                "{item} and {other} provide the same trim material"
+            )));
+        }
+    }
+    let rows: String = ingredients
+        .iter()
+        .map(|(material, item)| format!("({material:?}, {item:?}),\n"))
+        .collect();
+    Ok(format!(
+        "pub(crate) static TRIM_INGREDIENTS: [(&str, &str); {}] = [\n{rows}];\n",
+        ingredients.len()
+    ))
+}
+
+fn sound_ids(translation: &Path, older: &Schema, newer: &Schema) -> Result<String> {
+    let path = translation.join(format!(
+        "manifest/defaults/{}-{}.json",
+        older.protocol, newer.protocol
+    ));
+    if !path.exists() {
+        return Ok(String::new());
+    }
+    let rules: DefaultRules = read_json(&path)?;
+    if rules.sound_ids.is_empty() {
+        return Ok(String::new());
+    }
+    let id = |key: &str| -> Result<String> {
+        registry_keys(newer, "minecraft:sound_event")?
+            .iter()
+            .position(|known| known == key)
+            .map(|id| id.to_string())
+            .ok_or_else(|| invalid(format!("{key}: no sound of {}", newer.protocol)))
+    };
+    let mut rows = String::new();
+    for key in &rules.sound_ids {
+        writeln!(rows, "SoundIds {{ key: {key:?}, newer: {} }},", id(key)?).map_err(invalid)?;
+    }
+    Ok(format!(
+        "pub(crate) struct SoundIds {{ pub(crate) key: &'static str, pub(crate) newer: u32 }}\n\
+         pub(crate) static SOUND_IDS: [SoundIds; {}] = [\n{rows}];\n",
+        rules.sound_ids.len()
+    ))
+}
+
+fn hidden_defaults(translation: &Path, older: &Schema, newer: &Schema) -> Result<String> {
+    let path = translation.join(format!(
+        "manifest/defaults/{}-{}.json",
+        older.protocol, newer.protocol
+    ));
+    if !path.exists() {
+        return Ok(String::new());
+    }
+    let rules: DefaultRules = read_json(&path)?;
+    if rules.hidden.is_empty() {
+        return Ok(String::new());
+    }
+    let defaults: ItemDefaults =
+        read_json(&translation.join(format!("{}/item_defaults.json", older.protocol)))?;
+    let mut rows = Vec::new();
+    for (id, item) in registry_keys(older, ITEM)?.iter().enumerate() {
+        let listed = defaults
+            .get(item)
+            .ok_or_else(|| invalid(format!("{item}: no default components")))?;
+        for component in &rules.hidden {
+            let Some(value) = listed.get(component) else {
+                continue;
+            };
+            if let Some(value) = hidden_default::source(component, value)? {
+                rows.push(format!(
+                    "HiddenDefault {{ item: {id}, component: {component:?}, value: {value} }},"
+                ));
+            }
+        }
+    }
+    Ok(format!(
+        "use crate::tooltip::{{HiddenDefault, HiddenValue, Modifier}};\n\
+         pub(crate) static HIDDEN_DEFAULTS: [HiddenDefault; {}] = [\n{}\n];\n",
+        rows.len(),
+        rows.join("\n")
+    ))
 }
 
 const DEFAULT_HISTORY_IMPORTS: &str = "use crate::{\n\
@@ -788,8 +987,7 @@ fn item_default_history(
         if hop_crate(root, older).is_none() {
             continue;
         }
-        body.push_str(&default_patches(translation, &tables, older, newer)?);
-        body.push_str(&hover_defaults(translation, &tables, older, newer)?);
+        body.push_str(&default_tables(translation, &tables, older, newer)?);
         protocols.push(older.protocol);
         protocols.push(newer.protocol);
     }
@@ -825,6 +1023,7 @@ fn hop_crate(root: &Path, older: &Schema) -> Option<String> {
 }
 
 fn hop_outputs(root: &Path, translation: &Path, schemas: &[Schema]) -> Result<Vec<Output>> {
+    let oldest_default = oldest_default_hop(root)?;
     let mut outputs = Vec::new();
     for pair in schemas.windows(2) {
         let [older, newer] = pair else {
@@ -835,7 +1034,12 @@ fn hop_outputs(root: &Path, translation: &Path, schemas: &[Schema]) -> Result<Ve
         };
         outputs.push(Output {
             path: format!("{krate}/generated/tables.rs"),
-            bytes: rustfmt(&hop_tables(translation, older, newer)?)?,
+            bytes: rustfmt(&hop_tables(
+                translation,
+                older,
+                newer,
+                older.protocol >= oldest_default,
+            )?)?,
         });
     }
     Ok(outputs)
@@ -989,6 +1193,7 @@ pub fn generate(root: &Path) -> Result<Vec<Output>> {
 
     let mut source = tables_source(&schemas, native, &registries, order.len(), &rows, &out);
     source.push_str(&source_only_sounds(&schemas)?);
+    source.push_str(&older_only_sounds(&schemas)?);
     source.push_str(&flowing_fluids(&schemas)?);
     let mut outputs = vec![
         Output {
@@ -1009,11 +1214,11 @@ pub fn generate(root: &Path) -> Result<Vec<Output>> {
         },
         Output {
             path: format!("{PARTICLE_CRATE}/generated/option_forms.rs"),
-            bytes: rustfmt(&particle_tables(&schemas, &particle_forms)?)?,
+            bytes: rustfmt(&particle_tables(&schemas, native_schema, &particle_forms)?)?,
         },
         Output {
             path: format!("{COMMAND_TREE_CRATE}/generated/command_arguments.rs"),
-            bytes: rustfmt(&command_arguments(&schemas, version.protocol_version)?)?,
+            bytes: rustfmt(&command_arguments(&schemas, native_schema)?)?,
         },
         Output {
             path: ENDPOINT_RELEASES.to_owned(),

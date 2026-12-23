@@ -3,7 +3,7 @@ title: Разбор SNBT в своем проекте
 description: Git-зависимость на mcrs_minecraft_snbt и около пятнадцати строк, которые разбирают строку stringified NBT и пишут ее обратно.
 sidebar:
   order: 2
-translated_from: 0ea458c70
+translated_from: 22ed9f4ad
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -21,8 +21,8 @@ import Status from '~/components/Status.astro';
 
 ```toml
 [dependencies]
-mcrs_minecraft_snbt = { git = "https://github.com/PfauLabs/mcrs", rev = "0ea458c70aabb9bc07480026d15ac1bc44a9a553" }
-mcrs_minecraft_nbt = { git = "https://github.com/PfauLabs/mcrs", rev = "0ea458c70aabb9bc07480026d15ac1bc44a9a553" }
+mcrs_minecraft_snbt = { git = "https://github.com/PfauLabs/mcrs", rev = "22ed9f4ad8b76c75d69d4dab0ed6bfd0d924f0fd" }
+mcrs_minecraft_nbt = { git = "https://github.com/PfauLabs/mcrs", rev = "22ed9f4ad8b76c75d69d4dab0ed6bfd0d924f0fd" }
 ```
 
 Всегда указывайте `rev`, потому что релизов на crates.io нет, а `main` двигается с каждым снапшотом игры. Одинаковый `rev` у двух крейтов нужен потому, что типы тегов, которые возвращает `mcrs_minecraft_snbt`, приходят из `mcrs_minecraft_nbt`.

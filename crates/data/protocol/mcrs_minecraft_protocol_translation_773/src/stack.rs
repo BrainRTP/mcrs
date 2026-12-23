@@ -19,8 +19,8 @@ use mcrs_minecraft_protocol_translation_core::Editor;
 use mcrs_minecraft_protocol_translation_core::TranslateError;
 use mcrs_minecraft_protocol_translation_rules::slot_display;
 use mcrs_minecraft_protocol_translation_rules::{
-    AdvancementPosition, Count, MissingComponent, RemovalCut, StackRules, StackSplice, Stacks,
-    TagForm, mapped_component, no_prelude,
+    AdvancementPosition, Count, MissingComponent, RecipeRules, RemovalCut, StackForm, StackRules,
+    StackSplice, Stacks, TagForm, mapped_component, no_prelude,
 };
 
 use crate::saved::{self};
@@ -41,7 +41,9 @@ pub(crate) static RULES: StackRules = StackRules {
     droppable: &[],
     removal_cut: RemovalCut::ByHistory,
     tags: TagForm::Name,
+    displayed: StackForm::Stack,
     advancement: AdvancementPosition::InDisplay,
+    recipes: RecipeRules::NATIVE,
     text: |e, field| saved::HOVERS.text(e, field),
 };
 
@@ -163,20 +165,9 @@ impl<'s, 'c, 'a, 'e> Splice<'s, 'c, 'a, 'e> {
         walk.fields(tail, input, level, self)
     }
 
-    fn typed_key(&mut self, token: Token<'a>) -> Result<(), ShapeError> {
+    fn typed_key(&mut self, start: &'a [u8], token: Token<'a>) -> Result<(), ShapeError> {
         match self.hop() {
-            Direction::Down => {
-                let source = self.core.source();
-                let from = source
-                    .len()
-                    .checked_sub(token.at.len())
-                    .and_then(|offset| offset.checked_sub(1))
-                    .and_then(|offset| source.get(offset..));
-                let Some(from) = from else {
-                    return Err(self.core.fail(TranslateError::Internal));
-                };
-                self.core.remove(from, token.at)
-            }
+            Direction::Down => self.core.remove(start, token.at),
             Direction::Up => {
                 let at = self.core.field(token.at, token.at)?;
                 self.core.insert(&at, &TYPED)
@@ -195,10 +186,19 @@ impl<'a> WireSink<'a> for Splice<'_, '_, 'a, '_> {
         form: IdForm,
         token: Token<'a>,
     ) -> Result<i32, ShapeError> {
-        if self.block_predicate && table == NameTable::DataComponentPredicateType {
-            self.typed_key(token)?;
-        }
         self.core.entry(table, id, form, token)
+    }
+
+    fn predicate(
+        &mut self,
+        id: i32,
+        start: &'a [u8],
+        token: Token<'a>,
+    ) -> Result<Patch, ShapeError> {
+        if self.block_predicate {
+            self.typed_key(start, token)?;
+        }
+        self.core.predicate(id, start, token)
     }
 
     fn component(&mut self, raw: i32, token: Token<'a>) -> Result<Patch, ShapeError> {
