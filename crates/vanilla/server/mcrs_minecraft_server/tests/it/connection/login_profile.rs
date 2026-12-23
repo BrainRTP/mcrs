@@ -1,13 +1,18 @@
 use bevy_app::App;
 use bevy_ecs::entity::Entity;
-use bevy_ecs::system::{IntoSystem, System};
+use bevy_ecs::message::Messages;
+use bevy_ecs::observer::On;
+use bevy_ecs::resource::Resource;
+use bevy_ecs::system::{IntoSystem, Query, ResMut, System};
 use bytes::BytesMut;
 use mcrs_minecraft_engine_access::{
     BanEntry, BanList, EditBans, EditWhitelist, Whitelist, WhitelistEntry,
 };
 use mcrs_minecraft_engine_bridge::{DimInputs, DisconnectProtocolPlugin, HostAnchorRef};
+use mcrs_minecraft_engine_bus::{OutboundPlayerPacket, PacketTarget};
 use mcrs_minecraft_engine_channel::{JoinPose, JoinPrepared, ShutdownRequest, ToDim};
 use mcrs_minecraft_engine_connection::run_event_loop;
+use mcrs_minecraft_engine_connection::server_side_connection_event::Login;
 use mcrs_minecraft_engine_connection::{ConnectionBuffers, ServerSideConnection};
 use mcrs_minecraft_engine_edge::forget_departures;
 use mcrs_minecraft_engine_entity::Transform;
@@ -36,7 +41,7 @@ use mcrs_minecraft_protocol::configuration::{
 };
 use mcrs_minecraft_protocol::decode::PacketDecoder;
 use mcrs_minecraft_protocol::frame::PacketFrame;
-use mcrs_minecraft_protocol::game::ClientboundDisconnect;
+use mcrs_minecraft_protocol::game::{ClientboundDisconnect, ServerboundConfigurationAcknowledged};
 use mcrs_minecraft_protocol::login::{
     ClientboundLoginDisconnect, ClientboundLoginFinished, CustomQuery, LoginCompression,
     OptionFlags,
@@ -49,11 +54,18 @@ use mcrs_minecraft_protocol::{
     Bounded, CompressionThreshold, Decode, Encode, Packet, RawBytes, VarInt, WritePacket,
 };
 use mcrs_minecraft_protocol::{EndpointProfile, PROTOCOL_26_3, SwitchMode};
-use mcrs_minecraft_text::{ItemHover, Text};
+use mcrs_minecraft_registries::Named;
+use mcrs_minecraft_text::{Color, IntoText, ItemHover, Text};
 use mcrs_minecraft_vanilla_access::AccessPlugin;
+use mcrs_minecraft_vanilla_chat::{
+    JoinAnnouncement, JoinAnnouncerPlugin, LeaveAnnouncement, LeaveAnnouncerPlugin,
+};
+use smallvec::SmallVec;
+use std::slice;
 
+use crate::host_app::session_of;
 use crate::mock_connection;
-use crate::support::dimension_list_with_extra;
+use crate::support::{self, chats, dimension_list_with_extra};
 
 const OPERATOR: Uuid = Uuid::from_u128(0x0bad_cafe_0000_4000_8000_0000_0000_0001);
 
@@ -67,6 +79,7 @@ fn server(host: Option<WorldHost>) -> App {
     app.init_resource::<mcrs_minecraft_engine_connection::BridgeTelemetry>();
     app.init_resource::<mcrs_minecraft_engine_session::PlayerSessionCounter>();
     app.add_message::<InboundPlayerDespawn>();
+    app.add_message::<OutboundPlayerPacket>();
     app.init_resource::<DimInputs>();
     app.add_plugins(DisconnectProtocolPlugin);
     if let Some(host) = host {
@@ -435,7 +448,7 @@ fn second_login_ends_first_session_and_plays_once_player_is_saved() {
         [LoginCompression::ID, ClientboundLoginFinished::ID]
     );
     let first_anchor = anchor(&app, &first);
-    let first_session = app.world().get::<Session>(first_anchor).unwrap().0;
+    let first_session = session_of(&app, first_anchor).unwrap();
     enter_play(&mut app, &mut first);
     app.world_mut()
         .entity_mut(first_anchor)
@@ -479,6 +492,81 @@ fn second_login_ends_first_session_and_plays_once_player_is_saved() {
     );
     assert!(connected(&app, &second));
     assert_eq!(sessions_under(&mut app, STEVE), [anchor(&app, &second)]);
+}
+
+fn announced(app: &mut App) -> Vec<(PacketTarget, mcrs_minecraft_item::Text<Named>)> {
+    app.world_mut()
+        .resource_mut::<Messages<OutboundPlayerPacket>>()
+        .drain()
+        .filter_map(|packet| {
+            let line = chats(slice::from_ref(&packet.data)).pop()?;
+            Some((packet.target, line))
+        })
+        .collect()
+}
+
+fn greet_steve_and_hide_guest(mut join: On<JoinAnnouncement>, profiles: Query<&GameProfile>) {
+    let Ok(profile) = profiles.get(join.entity) else {
+        return;
+    };
+    if profile.id == STEVE {
+        join.message = Some(Text::text("Welcome, Steve"));
+        join.audience = PacketTarget::PlayerSet(SmallVec::new());
+    } else if profile.id == GUEST {
+        join.message = None;
+    }
+}
+
+fn hide_guest_leave(mut leave: On<LeaveAnnouncement>) {
+    if leave.profile.id == GUEST {
+        leave.message = None;
+    }
+}
+
+#[test]
+fn an_observer_changes_or_removes_the_join_and_leave_messages() {
+    let mut app = server(None);
+    app.add_plugins((ConfigurationStatePlugin, PlayerPersistencePlugin));
+    app.insert_resource(dimension_list_with_extra());
+    app.add_plugins((JoinAnnouncerPlugin, LeaveAnnouncerPlugin));
+    app.add_observer(greet_steve_and_hide_guest);
+    app.add_observer(hide_guest_leave);
+    let dim = dimension(&mut app);
+    let alex = Uuid::from_u128(7);
+    let line = |key, name: &str, id| {
+        let text =
+            Text::translate(key, vec![support::player_display_name(name, id)]).color(Color::YELLOW);
+        (PacketTarget::AllPlayers, text)
+    };
+    for (name, id, joined, left) in [
+        (
+            "Alex",
+            alex,
+            Some(line("multiplayer.player.joined", "Alex", alex)),
+            Some(line("multiplayer.player.left", "Alex", alex)),
+        ),
+        (
+            "Steve",
+            STEVE,
+            Some((
+                PacketTarget::PlayerSet(SmallVec::new()),
+                Text::text("Welcome, Steve"),
+            )),
+            Some(line("multiplayer.player.left", "Steve", STEVE)),
+        ),
+        ("Guest", GUEST, None, None),
+    ] {
+        let client = finish_configuration(&mut app, dim, name, id);
+        send(&mut app, &client, &ServerboundFinishConfiguration);
+        assert_eq!(announced(&mut app), Vec::from_iter(joined), "{name} joins");
+
+        app.world_mut()
+            .entity_mut(client.connection)
+            .remove::<ServerSideConnection>();
+        app.world_mut().flush();
+        forget_departures(app.world_mut(), |departing| departing.dim == dim);
+        assert_eq!(announced(&mut app), Vec::from_iter(left), "{name} leaves");
+    }
 }
 
 #[test]
@@ -615,45 +703,44 @@ fn a_second_login_under_a_name_leaves_a_session_that_is_not_yet_in_the_world() {
     );
 }
 
+fn finish_configuration(app: &mut App, dim: Entity, username: &str, id: Uuid) -> Client {
+    let release = EndpointProfile::of(PROTOCOL_26_3).unwrap();
+    let client = connect_in(app, release, ConnectionState::Configuration);
+    app.world_mut().entity_mut(client.connection).insert((
+        GameProfile {
+            id,
+            username: username.to_owned(),
+            properties: Vec::new(),
+        },
+        LoginState::Accepted,
+        ConfigurationStep::Preparing,
+    ));
+    app.world_mut().flush();
+    let anchor = anchor(app, &client);
+    app.world_mut()
+        .get_mut::<SessionPlacement>(anchor)
+        .unwrap()
+        .set(Place::Preparing(dim));
+    let session = session_of(app, anchor).unwrap();
+    app.world_mut().write_message(JoinPrepared {
+        dim,
+        session,
+        pose: JoinPose::At(Transform::IDENTITY),
+    });
+    app.update();
+    client
+}
+
 #[test]
 fn a_session_finishing_configuration_while_another_under_its_id_plays_is_refused() {
     let mut app = server(None);
     app.add_plugins((ConfigurationStatePlugin, PlayerPersistencePlugin));
     app.insert_resource(dimension_list_with_extra());
     let dim = dimension(&mut app);
-    let profile = GameProfile {
-        id: STEVE,
-        username: "Steve".to_owned(),
-        properties: Vec::new(),
-    };
-    let release = EndpointProfile::of(PROTOCOL_26_3).unwrap();
-    let mut clients: Vec<Client> = (0..2)
-        .map(|_| connect_in(&mut app, release, ConnectionState::Configuration))
-        .collect();
-    for client in &clients {
-        app.world_mut().entity_mut(client.connection).insert((
-            profile.clone(),
-            LoginState::Accepted,
-            ConfigurationStep::Preparing,
-        ));
-        app.world_mut().flush();
-        let anchor = app
-            .world()
-            .get::<HostAnchorRef>(client.connection)
-            .unwrap()
-            .0;
-        app.world_mut()
-            .get_mut::<SessionPlacement>(anchor)
-            .unwrap()
-            .set(Place::Preparing(dim));
-        let session = app.world().get::<Session>(anchor).unwrap().0;
-        app.world_mut().write_message(JoinPrepared {
-            dim,
-            session,
-            pose: JoinPose::At(Transform::IDENTITY),
-        });
-    }
-    app.update();
+    let mut clients = [
+        finish_configuration(&mut app, dim, "Steve", STEVE),
+        finish_configuration(&mut app, dim, "Steve", STEVE),
+    ];
     for client in &mut clients {
         assert_eq!(
             ids(&client.received(&mut app)),
@@ -678,6 +765,31 @@ fn a_session_finishing_configuration_while_another_under_its_id_plays_is_refused
         duplicate_login()
     );
     assert!(!connected(&app, &clients[1]));
+}
+
+#[derive(Resource, Default)]
+struct Logins(Vec<Entity>);
+
+#[test]
+fn a_configuration_acknowledgement_without_a_request_ends_the_session() {
+    let mut app = server(None);
+    app.add_plugins((ConfigurationStatePlugin, PlayerPersistencePlugin));
+    app.insert_resource(dimension_list_with_extra());
+    app.init_resource::<Logins>();
+    app.add_observer(|login: On<Login>, mut logins: ResMut<Logins>| logins.0.push(login.entity));
+    let dim = dimension(&mut app);
+    let mut client = finish_configuration(&mut app, dim, "Steve", STEVE);
+    send(&mut app, &client, &ServerboundFinishConfiguration);
+    client.received(&mut app);
+
+    send(&mut app, &client, &ServerboundConfigurationAcknowledged);
+
+    assert_eq!(
+        play_disconnect_reason(&client.received(&mut app)),
+        Text::translate("disconnect.packetError", Vec::new())
+    );
+    assert!(!connected(&app, &client));
+    assert_eq!(app.world().resource::<Logins>().0, [client.connection]);
 }
 
 fn frame<P: Encode + Packet>(packet: &P) -> ReceivedPacket {

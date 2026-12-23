@@ -433,7 +433,7 @@ Use the crate that owns the item. Do not write a second copy.
 - `mcrs_minecraft_engine_column_lifecycle`: The loading, the tickets, the simulation area, the light gate and the trace of a column
 - `mcrs_minecraft_engine_column_streams`: The column streams of a dimension world: the column packets, the light codec, held light and hot tickets
 - `mcrs_minecraft_engine_columns`: The column store of a dimension world: cold and stored columns, column production, column light, the scheduled ticks of the loaded columns and heightmap upkeep
-- `mcrs_minecraft_engine_connection`: The Bevy edge of a server connection: the network plugin, the connection component, the pre-game event loop, the inbound rate, the status publisher and the bridge telemetry
+- `mcrs_minecraft_engine_connection`: The Bevy edge of a server connection: the network plugin, the connection component, the pre-game event loop, the inbound rate, the status publisher, the bridge telemetry, and the events of a login, a join and a leave
 - `mcrs_minecraft_engine_damage`: The hit pipeline of a dimension world in Bevy: the queue of hit requests, the sorted apply step, the counters of the health state and the damage type rules from the registry
 - `mcrs_minecraft_engine_dimension`: The facts of one dimension that a system reads: the dimension components, the list of dimensions, the world seed and save, the game rules, the running dimensions in their vanilla order, the entity ids and births, and the labels and queues of the dimension sub-app
 - `mcrs_minecraft_engine_dimensions`: The chunk generator of each dimension
@@ -501,7 +501,7 @@ Use the crate that owns the item. Do not write a second copy.
 - `mcrs_minecraft_vanilla_attributes`: Vanilla sources of attribute modifiers on the players of a dimension world: the sprint state and creative mode
 - `mcrs_minecraft_vanilla_block_drops`: Vanilla block drops: the loot table of a broken block rolls into item stacks
 - `mcrs_minecraft_vanilla_block_place`: Vanilla block placing in the dimension worlds: a block item used on a block face places its block
-- `mcrs_minecraft_vanilla_chat`: The chat handling of the server as a plugin that a user can replace
+- `mcrs_minecraft_vanilla_chat`: The chat handling of the server and the join and leave lines, as plugins that a user can replace
 - `mcrs_minecraft_vanilla_command`: The vanilla commands execute, gamemode, teleport, summon, kill, damage, attribute, effect, data, fill and forceload, and the command effects they write
 - `mcrs_minecraft_vanilla_command_set`: The vanilla command set and the views of the registries, the mobs and the blocks of a dimension that a vanilla command reads
 - `mcrs_minecraft_vanilla_death`: Vanilla consequences of the death of a player: the drop of its inventory and of the stacks it holds, and the death message

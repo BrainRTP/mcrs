@@ -1,5 +1,5 @@
-use crate::admission_request::request_admission;
-use crate::join_sources::{PreparedJoin, enter_world, place_joins, request_joins};
+use crate::admission_request::request_entry;
+use crate::join_sources::{PreparedJoin, place_joins, request_joins};
 use crate::session_state::{ConfigurationStep, SessionsById, duplicate_login_reason};
 use bevy_app::{App, Plugin, Update};
 use bevy_ecs::change_detection::DetectChangesMut;
@@ -38,7 +38,7 @@ use mcrs_minecraft_protocol::configuration::{
 use mcrs_minecraft_protocol::game::ServerboundConfigurationAcknowledged;
 use mcrs_minecraft_protocol::{EncodedBody, WritePacket};
 use mcrs_minecraft_text::Text;
-use tracing::{debug, info};
+use tracing::debug;
 
 pub struct ConfigurationStatePlugin;
 
@@ -52,8 +52,7 @@ impl Plugin for ConfigurationStatePlugin {
         app.add_observer(on_known_packs_response);
         app.add_observer(on_configuration_ack);
         app.add_observer(begin_entry);
-        app.add_observer(enter_world);
-        app.add_observer(on_game_configuration_ack);
+        app.add_observer(refuse_configuration_ack);
         app.add_message::<JoinPrepared>();
         app.add_systems(
             Update,
@@ -137,17 +136,12 @@ fn on_configuration_enter(
 
 pub fn on_known_packs_response(
     event: On<Received<ServerboundSelectKnownPacks<'static>>>,
-    mut connections: Query<(
-        &mut ServerSideConnection,
-        Option<&mut ConfigurationStep>,
-        Option<&HostAnchorRef>,
-    )>,
-    placements: Query<&SessionPlacement>,
+    mut connections: Query<(&mut ServerSideConnection, Option<&mut ConfigurationStep>)>,
     synced: Res<SyncedRegistries>,
     mut buffers: Local<ConnectionBuffers>,
     mut commands: Commands,
 ) {
-    let Ok((mut con, step, anchor)) = connections.get_mut(event.entity) else {
+    let Ok((mut con, step)) = connections.get_mut(event.entity) else {
         return;
     };
     let Some(packs_response) = event.packet() else {
@@ -175,14 +169,7 @@ pub fn on_known_packs_response(
     }
     writer.write_packet(&EncodedBody::<ClientboundUpdateTags>::new(network.tags()));
 
-    let in_world = anchor
-        .and_then(|&HostAnchorRef(anchor)| placements.get(anchor).ok())
-        .is_some_and(|placement| placement.place().in_world());
-    if in_world {
-        finish(&mut con, &mut buffers, step);
-    } else {
-        step.set_if_neq(ConfigurationStep::Preparing);
-    }
+    step.set_if_neq(ConfigurationStep::Preparing);
 }
 
 fn finish(
@@ -275,8 +262,7 @@ fn begin_entry(
         return;
     };
     let ready = joins.get(own).is_ok_and(|(placement, prepared)| {
-        let place = placement.place();
-        place.in_world() || prepared.is_some_and(|prepared| prepared.is_for(place))
+        prepared.is_some_and(|prepared| prepared.is_for(placement.place()))
     });
     if *step != ConfigurationStep::Acknowledged || !ready {
         return;
@@ -289,18 +275,17 @@ fn begin_entry(
             .remove::<ServerSideConnection>();
         return;
     }
-    request_admission(commands, due.connection, profile.clone());
+    request_entry(commands, due.connection);
 }
 
-fn on_game_configuration_ack(
+fn refuse_configuration_ack(
     event: On<Received<ServerboundConfigurationAcknowledged>>,
-    mut query: Query<(Entity, &mut ConnectionState)>,
+    mut connections: Query<&mut ServerSideConnection>,
+    commands: Commands,
 ) {
-    let Ok((entity, mut state)) = query.get_mut(event.entity) else {
-        return;
-    };
-    info!("Player {:?} acknowledged reconfiguration", entity);
-    state.set_if_neq(ConnectionState::Configuration);
+    if let Ok(mut con) = connections.get_mut(event.entity) {
+        refuse_out_of_step(commands, event.entity, &mut con);
+    }
 }
 
 fn prepare_joins() -> ScheduleConfigs<ScheduleSystem> {

@@ -63,7 +63,9 @@ impl SessionsById<'_, '_> {
     }
 
     pub(crate) fn saving(&self, id: uuid::Uuid) -> bool {
-        self.departing.iter().any(|departing| departing.id == id)
+        self.departing
+            .iter()
+            .any(|departing| departing.profile.id == id)
     }
 
     pub(crate) fn in_world(

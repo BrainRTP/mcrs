@@ -1,5 +1,6 @@
 use bevy_ecs::lifecycle::Insert;
 use bevy_ecs::prelude::{On, Query, Res, ResMut, Resource};
+use mcrs_minecraft_engine_bridge::HostAnchorRef;
 use mcrs_minecraft_engine_connection::ServerSideConnection;
 use mcrs_minecraft_engine_shared::{GameProfile, OpList, OpListEntry};
 use std::net::IpAddr;
@@ -16,7 +17,7 @@ pub(crate) fn is_loopback(address: IpAddr) -> bool {
 }
 
 pub(crate) fn grant_loopback_ops(
-    profile: On<Insert<GameProfile>>,
+    accepted: On<Insert<HostAnchorRef>>,
     profile_setting: Res<ServerProfile>,
     connections: Query<(&ServerSideConnection, &GameProfile)>,
     mut ops: ResMut<OpList>,
@@ -24,7 +25,7 @@ pub(crate) fn grant_loopback_ops(
     if *profile_setting != ServerProfile::Local {
         return;
     }
-    let Ok((connection, profile)) = connections.get(profile.event().entity) else {
+    let Ok((connection, profile)) = connections.get(accepted.event().entity) else {
         return;
     };
     if !is_loopback(connection.remote_addr().ip()) {

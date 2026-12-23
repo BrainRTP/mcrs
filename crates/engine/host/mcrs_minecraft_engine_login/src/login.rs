@@ -7,52 +7,37 @@ use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::schedule::common_conditions::any_with_component;
 use bevy_ecs::schedule::common_conditions::resource_exists;
-use bevy_ecs::system::{Commands, Res, ResMut, SystemParam};
+use bevy_ecs::system::{Commands, Res, ResMut};
 use mcrs_minecraft_engine_connection::{ConnectionBuffers, ServerSideConnection};
 use mcrs_minecraft_engine_packet_events::Received;
-use mcrs_minecraft_network_server::{
-    ForwardingRefusal, ForwardingSecret, TokenBucket, forwarding_query,
-};
+use mcrs_minecraft_network_server::{ForwardingRefusal, ForwardingSecret, forwarding_query};
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::login::{
     ServerboundCustomQueryAnswer, ServerboundHello, ServerboundLoginAcknowledged,
 };
-use mcrs_minecraft_protocol::{CompressionThreshold, WritePacket, uuid};
+use mcrs_minecraft_protocol::{WritePacket, uuid};
 use mcrs_minecraft_session::SessionCall;
 use mcrs_minecraft_text::Text;
-use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
-use std::time::Duration;
+use std::net::SocketAddr;
 
-use crate::admission_request::{AdmissionDue, request_admission};
-pub use crate::admission_request::{AwaitingAdmission, LoginGate, LoginRefusal};
+use crate::admission::{ChatSessionId, JoinBuckets, LoginReplies, refuse_login};
+pub use crate::admission::{JoinLimits, JoinRate, NetworkCompressionThreshold};
+use crate::admission_request::request_auth;
 use crate::login_clock::{LoginStarted, start_login_clock};
 pub use crate::login_settings::{LoginConfigError, LoginSettings};
 use crate::loopback_ops::{ServerProfile, grant_loopback_ops};
 use crate::online_login::{
     HasJoinedLink, OnlineKeys, OnlineLogin, OnlineStart, cancel_has_joined_call,
     complete_has_joined_call, complete_key_exchange, finish_has_joined_calls, finish_key_tasks,
-    handle_key_packet, handle_key_packet_26_3, handle_options_applied, refuse_login,
+    handle_key_packet, handle_key_packet_26_3, handle_options_applied,
 };
-use crate::session_state::{LoginState, SessionsById, duplicate_login_reason};
+use crate::session_state::{LoginState, SessionsById};
 use crate::singleplayer_profile::hello_profile;
 use mcrs_minecraft_engine_tick::BirthClock;
 
 use mcrs_minecraft_engine_bridge::{Departing, HostAnchorRef, SessionBundle};
 use mcrs_minecraft_engine_session::PlayerSessionCounter;
 use mcrs_minecraft_engine_shared::{GameProfile, OpList, WorldHost};
-
-#[derive(Resource, Clone, Copy, Debug)]
-pub struct ChatSessionId(pub uuid::Uuid);
-
-#[derive(Resource, Clone, Copy, Debug)]
-pub struct NetworkCompressionThreshold(pub i32);
-
-impl Default for NetworkCompressionThreshold {
-    fn default() -> Self {
-        Self(256)
-    }
-}
 
 #[derive(Default)]
 pub struct LoginPlugin {
@@ -98,7 +83,6 @@ impl bevy_app::Plugin for LoginPlugin {
         app.add_observer(cancel_has_joined_call);
         app.add_observer(complete_key_exchange);
         app.add_observer(complete_has_joined_call);
-        app.add_observer(admit_awaiting_login);
         app.add_observer(on_login_accepted);
         app.add_observer(grant_loopback_ops);
         app.add_systems(
@@ -131,257 +115,11 @@ fn invalid_player_name_reason() -> Text {
     )
 }
 
-fn server_full_reason() -> Text {
-    Text::translate("multiplayer.disconnect.server_full", Vec::new())
-}
-
-fn too_many_connections_reason() -> Text {
-    Text::text("Too many connections from your address")
-}
-
-fn too_many_logins_reason() -> Text {
-    Text::text("Too many logins from your address. Wait a few seconds and try again.")
-}
-
-#[derive(Resource, Clone, Copy, Debug, PartialEq)]
-pub struct JoinLimits {
-    pub max_players: u32,
-    pub per_ip: Option<u32>,
-    pub join_rate: Option<JoinRate>,
-}
-
-impl Default for JoinLimits {
-    fn default() -> Self {
-        Self {
-            max_players: 20,
-            per_ip: Some(5),
-            join_rate: Some(JoinRate {
-                capacity: 3,
-                period: Duration::from_secs(4),
-            }),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct JoinRate {
-    pub capacity: u32,
-    pub period: Duration,
-}
-
-#[derive(Resource, Default)]
-struct JoinBuckets(HashMap<IpAddr, TokenBucket>);
-
-fn admit_awaiting_login(
-    due: On<AdmissionDue>,
-    mut awaiting: Query<
-        (
-            &mut ServerSideConnection,
-            &AwaitingAdmission,
-            Option<&LoginRefusal>,
-        ),
-        Without<LoginState>,
-    >,
-    mut admission: Admission,
-) {
-    let connection = due.connection;
-    let Ok((mut con, AwaitingAdmission(profile), refusal)) = awaiting.get_mut(connection) else {
-        return;
-    };
-    admission.end_awaiting(connection);
-    if let Some(LoginRefusal(reason)) = refusal {
-        let reason = reason.clone();
-        admission.refuse(connection, &mut con, reason);
-    } else {
-        let profile = profile.clone();
-        admission.admit(connection, &mut con, profile);
-    }
-}
-
-#[derive(SystemParam)]
-pub struct LoginReplies<'w> {
-    session_id: Res<'w, ChatSessionId>,
-    compression: Res<'w, NetworkCompressionThreshold>,
-}
-
-impl LoginReplies<'_> {
-    fn announce_compression(&self, con: &mut ServerSideConnection) {
-        if self.compression.0 >= 0 {
-            con.raw
-                .announce_compression(CompressionThreshold(self.compression.0));
-        }
-    }
-
-    fn finish(&self, con: &mut ServerSideConnection, profile: &GameProfile) {
-        con.raw.finish_login(profile.into(), self.session_id.0);
-    }
-}
-
 #[derive(Resource, Clone, Debug)]
 pub struct ProxyForwarding(pub ForwardingSecret);
 
 #[derive(Component, Debug)]
 pub struct AwaitingForwarding;
-
-#[derive(SystemParam)]
-pub struct Admission<'w, 's> {
-    session_connections: Query<
-        'w,
-        's,
-        (
-            &'static mut ServerSideConnection,
-            &'static ConnectionState,
-            &'static LoginState,
-            &'static GameProfile,
-        ),
-    >,
-    sessions: SessionsById<'w, 's>,
-    replies: LoginReplies<'w>,
-    host: Option<Res<'w, WorldHost>>,
-    limits: Res<'w, JoinLimits>,
-    join_buckets: ResMut<'w, JoinBuckets>,
-    commands: Commands<'w, 's>,
-}
-
-impl Admission<'_, '_> {
-    fn end_connection(&mut self, connection: Entity) {
-        self.commands
-            .entity(connection)
-            .remove::<ServerSideConnection>();
-    }
-
-    fn refuse(&mut self, connection: Entity, con: &mut ServerSideConnection, reason: Text) {
-        refuse_login(self.commands.reborrow(), connection, con, reason);
-    }
-
-    fn await_forwarding(&mut self, connection: Entity) {
-        self.commands.entity(connection).insert(AwaitingForwarding);
-    }
-
-    fn finish_forwarding(&mut self, connection: Entity) {
-        self.commands
-            .entity(connection)
-            .remove::<AwaitingForwarding>();
-    }
-
-    fn hello_profile(&self, username: &str, peer: IpAddr) -> Result<GameProfile, Text> {
-        hello_profile(username, self.host.as_deref(), peer)
-    }
-
-    fn begin_online(
-        &mut self,
-        online: &mut OnlineStart,
-        connection: Entity,
-        con: &mut ServerSideConnection,
-        username: &str,
-    ) -> bool {
-        if !online.required(self.host.as_deref(), username, con.remote_addr().ip()) {
-            return false;
-        }
-        match online.begin(con, username) {
-            Ok(started) => {
-                self.commands.entity(connection).insert(started);
-            }
-            Err(reason) => self.refuse(connection, con, reason),
-        }
-        true
-    }
-
-    fn request_admission(&mut self, connection: Entity, profile: GameProfile) {
-        request_admission(self.commands.reborrow(), connection, profile);
-    }
-
-    fn end_awaiting(&mut self, connection: Entity) {
-        self.commands
-            .entity(connection)
-            .remove::<(AwaitingAdmission, LoginRefusal)>();
-    }
-
-    fn refuse_unexpected_answer(&mut self, connection: Entity) {
-        let Ok((mut con, ..)) = self.session_connections.get_mut(connection) else {
-            return;
-        };
-        con.kick(ForwardingRefusal::UnexpectedAnswer.reason());
-        self.end_connection(connection);
-    }
-
-    fn limit_refusal(&mut self, ip: IpAddr, id: uuid::Uuid) -> Option<Text> {
-        let ip = ip.to_canonical();
-        let joined = || {
-            self.session_connections
-                .iter()
-                .filter(|(.., profile)| profile.id != id)
-        };
-        if joined().count() >= self.limits.max_players as usize {
-            return Some(server_full_reason());
-        }
-        if ip.is_loopback() {
-            return None;
-        }
-        if let Some(cap) = self.limits.per_ip {
-            let from_ip = joined()
-                .filter(|(con, ..)| con.remote_addr().ip().to_canonical() == ip)
-                .count();
-            if from_ip >= cap as usize {
-                return Some(too_many_connections_reason());
-            }
-        }
-        if let Some(rate) = self.limits.join_rate {
-            let refill = 1.0 / rate.period.as_secs_f32();
-            self.join_buckets
-                .0
-                .retain(|_, bucket| !bucket.is_full(rate.capacity, refill));
-            let bucket = self
-                .join_buckets
-                .0
-                .entry(ip)
-                .or_insert_with(|| TokenBucket::new(rate.capacity));
-            if !bucket.consume(rate.capacity, refill) {
-                return Some(too_many_logins_reason());
-            }
-        }
-        None
-    }
-
-    fn admit(&mut self, connection: Entity, con: &mut ServerSideConnection, profile: GameProfile) {
-        if let Some(reason) = self.limit_refusal(con.remote_addr().ip(), profile.id) {
-            tracing::info!(name = %profile.username, "login refused: {reason:?}");
-            self.refuse(connection, con, reason);
-            return;
-        }
-        tracing::debug!(?profile, "login hello");
-        self.replies.announce_compression(con);
-        let mut must_wait = self.sessions.saving(profile.id);
-        for (_, place, other) in self.sessions.of(profile.id) {
-            let other = other.and_then(|entity| {
-                let (con, &state, ..) = self.session_connections.get_mut(entity).ok()?;
-                Some((entity, con, state))
-            });
-            let in_play = matches!(other, Some((_, _, ConnectionState::Game)));
-            if !place.in_world() && !in_play {
-                continue;
-            }
-            must_wait = true;
-            if let Some((other_connection, mut other, _)) = other {
-                tracing::info!(name = %profile.username, "a new login under the same id ends the session");
-                other.kick(duplicate_login_reason());
-                self.commands
-                    .entity(other_connection)
-                    .remove::<ServerSideConnection>();
-            }
-        }
-        if must_wait {
-            self.commands
-                .entity(connection)
-                .insert((profile, LoginState::AwaitingDeparture));
-        } else {
-            self.replies.finish(con, &profile);
-            self.commands
-                .entity(connection)
-                .insert((profile, LoginState::Accepted));
-        }
-    }
-}
 
 pub(crate) fn handle_hello_packet(
     event: On<Received<ServerboundHello<'static>>>,
@@ -395,41 +133,54 @@ pub(crate) fn handle_hello_packet(
     >,
     forwarding: Option<Res<ProxyForwarding>>,
     mut online: OnlineStart,
-    mut admission: Admission,
+    host: Option<Res<WorldHost>>,
+    mut commands: Commands,
 ) {
     let (Ok(mut con), Some(pkt)) = (query.get_mut(event.entity), event.packet()) else {
         return;
     };
     if !is_valid_player_name(&pkt.username) {
         tracing::info!(name = ?pkt.username.0, "login refused: invalid characters in username");
-        admission.refuse(event.entity, &mut con, invalid_player_name_reason());
+        refuse_login(
+            commands,
+            event.entity,
+            &mut con,
+            invalid_player_name_reason(),
+        );
         return;
     }
     if forwarding.is_some() {
         con.raw
             .writer(&mut ConnectionBuffers::default())
             .write_packet(&forwarding_query());
-        admission.await_forwarding(event.entity);
+        commands.entity(event.entity).insert(AwaitingForwarding);
         return;
     }
-    if admission.begin_online(&mut online, event.entity, &mut con, &pkt.username) {
+    let host = host.as_deref();
+    let peer = con.remote_addr().ip();
+    if online.required(host, &pkt.username, peer) {
+        match online.begin(&mut con, &pkt.username) {
+            Ok(started) => {
+                commands.entity(event.entity).insert(started);
+            }
+            Err(reason) => refuse_login(commands, event.entity, &mut con, reason),
+        }
         return;
     }
-    match admission.hello_profile(&pkt.username, con.remote_addr().ip()) {
-        Ok(profile) => admission.request_admission(event.entity, profile),
-        Err(reason) => admission.refuse(event.entity, &mut con, reason),
+    match hello_profile(&pkt.username, host, peer) {
+        Ok(profile) => request_auth(commands, event.entity, profile),
+        Err(reason) => refuse_login(commands, event.entity, &mut con, reason),
     }
 }
 
 pub(crate) fn handle_custom_query_answer(
     event: On<Received<ServerboundCustomQueryAnswer<'static>>>,
-    mut query: Query<(&mut ServerSideConnection, Has<AwaitingForwarding>), Without<LoginState>>,
+    mut query: Query<(&mut ServerSideConnection, Has<AwaitingForwarding>)>,
     forwarding: Option<Res<ProxyForwarding>>,
-    mut admission: Admission,
+    mut commands: Commands,
 ) {
     let connection = event.entity;
     let Ok((mut con, awaiting)) = query.get_mut(connection) else {
-        admission.refuse_unexpected_answer(connection);
         return;
     };
     let checked = match (awaiting, forwarding, event.packet()) {
@@ -440,7 +191,7 @@ pub(crate) fn handle_custom_query_answer(
         Ok(player) => player,
         Err(refusal) => {
             tracing::info!(?refusal, "login refused: forwarding answer");
-            admission.refuse(connection, &mut con, refusal.reason());
+            refuse_login(commands, connection, &mut con, refusal.reason());
             return;
         }
     };
@@ -449,13 +200,13 @@ pub(crate) fn handle_custom_query_answer(
     if con.raw.remote_addr != forwarded {
         con.raw.remote_addr = forwarded;
     }
-    admission.finish_forwarding(connection);
+    commands.entity(connection).remove::<AwaitingForwarding>();
     let profile = GameProfile {
         id: player.id,
         username: player.name,
         properties: player.properties,
     };
-    admission.request_admission(connection, profile);
+    request_auth(commands, connection, profile);
 }
 
 fn slow_login_reason() -> Text {
@@ -494,13 +245,13 @@ fn end_slow_logins(
             continue;
         };
         for (record, departing) in &departing {
-            if departing.id == profile.id {
+            if departing.profile.id == profile.id {
                 tracing::warn!(
                     dim = ?departing.dim,
                     session = ?departing.session,
                     "a dimension never confirmed saving a departed player; no longer waiting for it"
                 );
-                commands.entity(record).despawn();
+                commands.entity(record).try_despawn();
             }
         }
     }
