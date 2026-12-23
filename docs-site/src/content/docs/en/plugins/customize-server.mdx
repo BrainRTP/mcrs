@@ -32,6 +32,8 @@ sources:
   - pr:1082
   - pr:1084
   - pr:1106
+  - pr:1394
+  - crates/vanilla/world/mcrs_minecraft_vanilla_environment_damage/src/drowning_plugin.rs
   - pr:1089
   - crates/engine/host/mcrs_minecraft_engine_server/src/dimension_worlds_plugin.rs
   - crates/engine/core/mcrs_minecraft_engine_shared/src/spawn_position.rs
@@ -41,8 +43,8 @@ sources:
   - crates/vanilla/server/mcrs_minecraft_server/src/vanilla_blocks.rs
 verified:
   snapshot: "26.4"
-  commit: a4cd32cb2
-  date: 2026-12-22
+  commit: 0ea458c70
+  date: 2026-12-23
 ---
 
 import Status from '~/components/Status.astro';
@@ -94,6 +96,7 @@ The group exposes these members separately:
 | `VanillaDeathMessagesPlugin` | vanilla death text and its chat broadcast | write `DeathMessage` in `PlayerDeathSet::Describe`; broadcast your text separately if needed |
 | `VanillaSwingPlugin` | punch and piercing-weapon stab inputs | write `SwingPlayer`; accepted placements and hand drops have their own producers |
 | `VanillaPlayerAttackPlugin` | attack packets becoming damage and knockback | supply your own attack policy[^pr1106] |
+| `VanillaEnvironmentDamagePlugin` | the air supply of a player and drowning damage | push your own hit in `DamageSet::PlayerCollect`[^pr1394] |
 
 Player vitals remain in `VanillaEntityAttributesPlugin`, which installs `PlayerDeathPlugin` alongside the attribute plugins. Replacing the respawn policy keeps health, death packets and the engine's restore mechanism.[^pr1082] Death drops and messages are independent members.[^pr1084] Swing requests use the engine cooldown and observer replication even when your own system writes them.[^pr1064]
 
@@ -138,5 +141,6 @@ Next: [Hook into block placing, breaking and drops](/docs/en/plugins/blocks/).
 [^pr1082]: <Status pr={1082} state="works" /> Separates player vitals from the vanilla respawn policy.
 [^pr1084]: <Status pr={1084} state="works" /> Adds separate group members for death drops and death messages.
 [^pr1064]: <Status pr={1064} state="works" /> Adds the vanilla swing input plugin and the public engine request.
+[^pr1394]: <Status pr={1394} state="works" /> Adds the air supply of a player and drowning damage as a removable plugin.
 [^pr1106]: <Status pr={1106} state="works" /> Adds a removable player attack plugin and the packet damage filter.
 [^pr1089]: <Status pr={1089} state="works" /> Adds local data packs and a join position through plugin settings.

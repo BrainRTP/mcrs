@@ -16,6 +16,8 @@ sources:
   - crates/engine/client/mcrs_minecraft_client_world/src/wheel_input.rs
   - crates/engine/client/mcrs_minecraft_client_world/src/client_world_plugin.rs
   - crates/app/mcrs_minecraft_client/src/input.rs
+  - crates/app/gui/mcrs_minecraft_gui_hud/src/lib.rs
+  - crates/app/mcrs_minecraft_client/src/native.rs
   - crates/app/mcrs_minecraft_client/tests/it/input.rs
   - crates/render/gui/mcrs_minecraft_gui_screen/src/screen_entry.rs
   - crates/render/gui/mcrs_minecraft_gui_screen/src/screen_stack.rs
@@ -38,8 +40,8 @@ sources:
   - pr:1409
 verified:
   snapshot: "26.4"
-  commit: a4cd32cb2
-  date: 2026-12-22
+  commit: 0ea458c70
+  date: 2026-12-23
 ---
 import Status from '~/components/Status.astro';
 import Example from '~/components/Example.astro';
@@ -84,7 +86,7 @@ The [GUI split RFD](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0005-gui
 
 The health HUD draws hearts and food from the local player's `Health`, `FoodLevel` and maximum-health attribute, and the death screen's button requests respawn. [Health and death](/docs/en/client/overview/#health-and-death) lists the display limits; the [crate map](/docs/en/crates/overview/) lists the GUI crates, and the HUD rules are in [`docs/spec/client-health-hud.md`](https://github.com/PfauLabs/mcrs/blob/main/docs/spec/client-health-hud.md).[^1085]
 
-The native client adds the removable `HealthHudPlugin` and `DeathScreenPlugin` from `mcrs_minecraft_gui_hud` and `mcrs_minecraft_gui_in_world`; the browser entry point adds neither yet.[^1085]
+The native client adds the removable `HealthHudPlugin` and `DeathScreenPlugin` from `mcrs_minecraft_gui_hud` and `mcrs_minecraft_gui_in_world`; the browser entry point adds neither yet.[^1085] `mcrs_minecraft_gui_hud` also has `ExperienceHudPlugin`, `AirHudPlugin`, `TitleHudPlugin` and `BossBarHudPlugin`, and the native client adds each of them as its own plugin.
 
 ## Wait for assets in an embedding page
 

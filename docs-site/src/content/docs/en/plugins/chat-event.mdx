@@ -16,8 +16,8 @@ sources:
   - issue:283
 verified:
   snapshot: "26.4"
-  commit: a4cd32cb2
-  date: 2026-12-22
+  commit: 0ea458c70
+  date: 2026-12-23
 ---
 
 import Status from '~/components/Status.astro';
@@ -37,7 +37,7 @@ The server raises `ChatEvent` before it sends a chat line of a player or a messa
 | `player` | the entity of the sender in this dimension world; `None` for the console, for a mob and for a player of another dimension |
 | `sender` | the name that the message shows, and the UUID when the sender is a player |
 | `content` | the message as a `Text`, not a `String`; change it to rewrite the message |
-| `body` | the text that the player typed and its time; `None` when the message does not count as the player's own line, for example `/execute … run say` |
+| `body` | the text that the player typed and its time; `None` when the message does not count as the player's own line, for example `/execute ... run say` |
 | `deliveries` | who gets the message and in which chat type; a chat line has one delivery to all players, and `/msg` has one for each recipient and one for each copy to the sender |
 | `cancelled` | set it to `true` and nobody gets the message |
 

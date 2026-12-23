@@ -23,6 +23,8 @@
 105: { state: wip, title: "Carry the cause of a change through mutating events" }
 106: { state: works }
 107: { state: wip, title: "Status effects on entities" }
+108: { state: partial, title: "Drowning" }
+112: { state: partial, title: "Experience orbs and the experience bar" }
 115: { state: wip, title: "Other players see held items and armour" }
 116: { state: works }
 129: { state: works }
@@ -84,7 +86,7 @@
 238: { state: wip, title: "Villages work: villagers claim beds and workstations and trade" }
 242: { state: wip, title: "Hostile mobs fight and raids run as in vanilla" }
 246: { state: wip, title: "Boss fights as in vanilla" }
-247: { state: wip }
+247: { state: partial }
 249: { state: wip, title: "Minecarts and boats carry passengers as in vanilla" }
 265: { state: wip, title: "Load test instances, environments and structures from a separate test pack" }
 266: { state: wip, title: "Run one dimension headless with a fixed seed, no player and an area kept ticking" }
@@ -286,3 +288,6 @@
 1303: { state: works }
 1304: { state: works }
 1319: { state: works }
+1416: { state: works }
+1417: { state: works }
+1427: { state: wip, title: "Client: draw displays, item frames and armor stands" }

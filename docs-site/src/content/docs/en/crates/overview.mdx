@@ -312,8 +312,8 @@ sources:
   - crates/data/item/mcrs_minecraft_item_table/src/stack_with_table.rs
 verified:
   snapshot: "26.4"
-  commit: a4cd32cb2
-  date: 2026-12-22
+  commit: 0ea458c70
+  date: 2026-12-23
 ---
 import { fact } from '~/lib/facts.mjs';
 
@@ -383,7 +383,7 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 |---|---|---|---|---|
 | `mcrs_minecraft_cipher` | The AES-128 CFB8 stream cipher of the connection and the key and initial vector of one direction | yes | yes | - |
 | `mcrs_minecraft_codec` | Serde helpers for the data pack and NBT: bounded numbers, compact lists, colours, flags, lenient readers, object-only values, values of either of two forms and the default checks | yes | - | - |
-| `mcrs_minecraft_core` | Directions and axes, cave surfaces, rotation and mirror, heightmap names, codec helpers such as is_default, and the game version | yes | - | - |
+| `mcrs_minecraft_core` | Directions and axes, cave surfaces, rotation and mirror, heightmap names, the difficulty and its settings, codec helpers such as is_default, and the game version | yes | - | - |
 | `mcrs_minecraft_fixtures` | Oracle fixtures by name, checked against the corpus version | yes | - | - |
 | `mcrs_minecraft_key_exchange` | The login key exchange of both forms on the server and the client side: the key pairs, the exchanges and the cipher keys they establish | yes | yes | - |
 | `mcrs_minecraft_lang` | A language file of the game: translation patterns by key, and the strict parser of their placeholders | yes | - | - |
@@ -427,6 +427,7 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_block_entity` | Block entities in the typed shape the save, the chunk packet and the anvil reader share | yes | - | - |
 | `mcrs_minecraft_block_key` | The keys of the block, fluid and block entity registries and of their tags | yes | - | - |
 | `mcrs_minecraft_block_predicate` | Block states, block predicates and block state providers as data packs write them | yes | - | - |
+| `mcrs_minecraft_boss_bar` | The parts of a boss bar: id, name, progress, look and flags, with the wire codecs of the look and the flags | yes | - | - |
 | `mcrs_minecraft_chunk` | Chunk storage: PalettedContainer, voxel palettes, section light storage and nibbles, column heights, and the chunk status keys | yes | - | - |
 | `mcrs_minecraft_chunk_key` | The keys of the chunk status registry | yes | - | - |
 | `mcrs_minecraft_client_column` | The column of a Minecraft client: the decode of a chunk packet into sections, light and signs, and the changes that later packets apply | yes | - | - |
@@ -439,10 +440,11 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_dimension_key` | The keys of the dimension, dimension type and chunk generator registries | yes | - | - |
 | `mcrs_minecraft_enchantment` | The enchantment file, its cost and its level-based values | yes | - | yes |
 | `mcrs_minecraft_enchantment_key` | The keys of the enchantment registries | yes | - | - |
-| `mcrs_minecraft_entity` | The value types of the entity domain registries and the type data table of the entity types | yes | - | - |
+| `mcrs_minecraft_entity` | The value types of the entity domain registries | yes | - | - |
 | `mcrs_minecraft_entity_attribute` | The attribute instances of an entity: the set of instances, their edits and changes, the saved form and the wire snapshot | yes | - | - |
 | `mcrs_minecraft_entity_data_key` | The keys of the entity variant, damage type, villager and spawn condition type registries | yes | - | - |
 | `mcrs_minecraft_entity_key` | The keys of an entity without the physics kernel: its id, its UUID as its order key, the sources of a new UUID, its keyed random stream and the tile that holds it | yes | yes | - |
+| `mcrs_minecraft_entity_kind` | The kinds of the entity types and the values of an entity type | yes | - | - |
 | `mcrs_minecraft_entity_type_key` | The keys of the entity type registry and of its tags | yes | - | - |
 | `mcrs_minecraft_environment` | Environment timelines and world clocks | yes | - | - |
 | `mcrs_minecraft_environment_attribute` | Environment attributes, their values and their modifiers | yes | - | - |
@@ -508,10 +510,11 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_resource_pack` | The files of a resource pack, its PNG decoder and the missing texture, with no Bevy | yes | - | - |
 | `mcrs_minecraft_save` | The files of a world save other than its regions: the level, its world generation settings and each player's file | yes | - | - |
 | `mcrs_minecraft_scheduled_tick` | Scheduled block and fluid ticks: tick kinds, urgency, pending ticks and the scheduling view over a volume | yes | - | - |
-| `mcrs_minecraft_sound` | Sound events | yes | - | - |
+| `mcrs_minecraft_sound` | Sound events, sound categories and sound positions | yes | - | - |
 | `mcrs_minecraft_sound_key` | The keys of the sound event registry and the block sound set registry | yes | - | - |
 | `mcrs_minecraft_static_registry` | The StaticEntry trait and the helpers that number the entries of a static registry by protocol id | yes | - | - |
 | `mcrs_minecraft_structure_piece` | The saved form of a structure piece: the piece tags of the chunk record, their registry of piece types and its keys | yes | - | yes |
+| `mcrs_minecraft_team` | The collision rule, the name tag visibility, the options and the settings of a team, and the team packet action, with their wire codecs | yes | - | - |
 | `mcrs_minecraft_trim` | The values of the trim material and trim pattern registries | yes | - | - |
 | `mcrs_minecraft_value_provider` | Int, float and height providers and their codecs | yes | - | - |
 | `mcrs_minecraft_value_provider_key` | The keys of the int, float and height provider type registries | yes | - | - |
@@ -563,11 +566,12 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_creative_content` | The tab lists and the search list of the creative screen, built from the creative report and the session | yes | - | - |
 | `mcrs_minecraft_creative_geometry` | The geometry of the creative inventory screen as data: the window, the tabs, the scroll bar and the entry under the pointer | yes | - | - |
 | `mcrs_minecraft_creative_report` | The creative report: the stacks of each items tab of the creative screen and the feature flags of each item | yes | - | - |
-| `mcrs_minecraft_damage` | The hit procedure of a living entity without Bevy: the damage cooldown, the reductions, the absorption, the health change, the start of the death, the hit record | yes | yes | - |
+| `mcrs_minecraft_damage` | The hit procedure of a living entity without Bevy: the damage cooldown, the reductions, the absorption, the health change, the start of the death, the hit record, the air supply | yes | yes | - |
 | `mcrs_minecraft_edit_box` | The edit box of the client GUI without rendering: text, cursor, selection, key input and the parts a renderer draws | yes | yes | - |
 | `mcrs_minecraft_entity_tick` | The move procedure, the travel step, the block effects and the tick of an entity that is not a player | yes | - | - |
 | `mcrs_minecraft_entity_visual` | The state of an entity that a client tracks: placement and interpolation, age, head and body yaw, walk, hurt and death, entity data, equipment and pose ticks, and the tick that advances them | yes | - | - |
 | `mcrs_minecraft_entity_visual_frame` | The values of one frame of an entity and the state that only a drawing host holds: light, bed, tick velocity and name tag | yes | - | - |
+| `mcrs_minecraft_experience` | The experience of a player without Bevy: the level, the progress and the total, and the points that a level needs, shared by the server and the client | yes | yes | - |
 | `mcrs_minecraft_falling_block` | The rules of a falling block: which blocks fall, the start, the tick and the landing | yes | - | - |
 | `mcrs_minecraft_goals` | The goal machinery of a mob without Bevy: the goal selector with its control flags, the goal specs, keyed random values and the path track | yes | yes | - |
 | `mcrs_minecraft_gui_geometry` | The integer geometry of the client GUI: points, rectangles, extents, alignment and the standard sizes | yes | yes | - |
@@ -658,6 +662,7 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_engine_dimensions` | The chunk generator of each dimension | - | - | - |
 | `mcrs_minecraft_engine_edge` | The muxer side of the network edge: the link to the muxer stage, dimension outputs and lifecycle, departures, entity replication and column views | - | - | - |
 | `mcrs_minecraft_engine_entity` | The components that the server and the client both hold for an entity: transform, rotation, velocity, the player marker, the riding relation and the dimension change request | - | - | - |
+| `mcrs_minecraft_engine_entity_data` | The kind of an entity type, the synced values of a still entity as Bevy components and the table that binds each value to its entry on the wire | - | - | - |
 | `mcrs_minecraft_engine_entity_motion` | The motion of the moving entities that are not living, such as items and falling blocks, as Bevy components: one parallel pass with the physics kernel | - | - | - |
 | `mcrs_minecraft_engine_entity_motion_replication` | The replication of the moving entities, such as mobs, items and falling blocks: their network ids and their tile events for the muxer | - | - | - |
 | `mcrs_minecraft_engine_entity_motion_state` | The motion of a moving entity as other crates read it and write it: the motion components, the body requests, the step outcome, the movers of a tick and the sets of the motion pass | - | - | - |
@@ -685,7 +690,7 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_engine_section` | The storage of sections and columns, and the world views | - | - | - |
 | `mcrs_minecraft_engine_server` | The server assembly of the engine without vanilla behaviour: the core, the dimension worlds, the network plugin and the server loop | - | - | - |
 | `mcrs_minecraft_engine_session` | The session of a player, its chunk view and the area of interest | - | - | - |
-| `mcrs_minecraft_engine_shared` | The vocabulary that the host and the dimensions share: the inbound player messages, the player values, the op list, the persisted component registry, the background writer and the server edits | - | - | - |
+| `mcrs_minecraft_engine_shared` | The vocabulary that the host and the dimensions share: the inbound player messages, the player values, the op list, the persisted component registry, the background writer, the server edits with the world difficulty, and the encoded command trees | - | - | - |
 | `mcrs_minecraft_engine_slot_gate` | The slot gates and the slot policy of a holder: the limit and the take and place filters of each slot | - | - | - |
 | `mcrs_minecraft_engine_slots` | The slot table of a holder: its slots, the position of a slot, the message of a change, the selected slot and the relation that fills a slot | - | - | - |
 | `mcrs_minecraft_engine_tick` | The tick sets, the tick pace, the game pause and the birth clock | - | - | - |
@@ -714,6 +719,7 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_vanilla_command` | The vanilla commands execute, gamemode, teleport, summon, kill, damage, attribute, effect, data, fill and forceload, and the command effects they write | - | - | - |
 | `mcrs_minecraft_vanilla_command_set` | The vanilla command set and the views of the registries, the mobs and the blocks of a dimension that a vanilla command reads | - | - | - |
 | `mcrs_minecraft_vanilla_death` | Vanilla consequences of the death of a player: the drop of its inventory and of the stacks it holds, and the death message | - | - | - |
+| `mcrs_minecraft_vanilla_environment_damage` | Vanilla environmental damage in dimension worlds: player air supply and drowning | - | - | - |
 | `mcrs_minecraft_vanilla_falling_block` | The vanilla falling block: a requested fall moves with the motion pass and lands as a block or an item | - | - | - |
 | `mcrs_minecraft_vanilla_inventory` | The gameplay of the player inventory: the hand actions, the close and the drops | - | - | - |
 | `mcrs_minecraft_vanilla_inventory_persistence` | The persistence of the player inventory: the player file, the ender items, the carried stacks and the close at a departure | - | - | - |
@@ -787,11 +793,12 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_client_sky` | The sky of a Minecraft client: the sky environment of the dimension, its frame values, and the celestial and cloud textures | - | - | - |
 | `mcrs_minecraft_client_terrain` | The terrain stream of a Minecraft client | - | - | - |
 | `mcrs_minecraft_console` | The server console: command lines from the standard input, run as the server, and their answers in the log in English | - | - | - |
+| `mcrs_minecraft_gui_chat` | The chat of a Minecraft client over a world: the log, the overlay, the chat screen and the command suggestions | - | - | - |
 | `mcrs_minecraft_gui_container` | The container screens of a Minecraft client: the survival inventory and the chest menus, their clicks, gestures, item tooltips and backgrounds | - | - | - |
 | `mcrs_minecraft_gui_creative` | The creative screen of a Minecraft client: its tabs, search, scroller, clicks and item tooltips | - | - | - |
 | `mcrs_minecraft_gui_debug` | The F3 debug screen of a Minecraft client, its overlay toggle, the chunk map and the light levels view | - | - | - |
 | `mcrs_minecraft_gui_figure` | The player figure of a Minecraft inventory screen: its entity, its pose and its projection into the GUI | - | - | - |
-| `mcrs_minecraft_gui_hud` | The HUD of a Minecraft client over a world: hotbar, crosshair, health, game mode switcher and chat | - | - | - |
+| `mcrs_minecraft_gui_hud` | The HUD of a Minecraft client over a world: hotbar, crosshair, health, titles, boss bars and game mode switcher | - | - | - |
 | `mcrs_minecraft_gui_in_world` | The screens over a running world of a Minecraft client: the pause menu, the pause overlay and the death screen | - | - | - |
 | `mcrs_minecraft_gui_options` | The options screens of a Minecraft client: the options, video, accessibility, controls and mouse settings | - | - | - |
 | `mcrs_minecraft_gui_session` | The screens that follow the session of a Minecraft client: the title, the connection loss, the level loading and the message screens | - | - | - |

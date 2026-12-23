@@ -157,6 +157,7 @@ sources:
   - docs/spec/chunk-data.md
   - docs/spec/client-debug-keys.md
   - docs/spec/client-effects.md
+  - docs/spec/client-experience-hud.md
   - docs/spec/client-medium-fog.md
   - docs/spec/client-weather-time.md
   - docs/spec/command-clear.md
@@ -183,6 +184,7 @@ sources:
   - docs/spec/pick-block.md
   - docs/spec/server-console.md
   - docs/spec/spectator-camera.md
+  - docs/spec/still-entity-data.md
   - docs/spec/translation-771.md
   - docs/spec/translation-772.md
   - docs/spec/translation-773.md
@@ -197,8 +199,8 @@ sources:
   - docs/spec/worldgen-terrain.md
 verified:
   snapshot: "26.4"
-  commit: a4cd32cb2
-  date: 2026-12-22
+  commit: 0ea458c70
+  date: 2026-12-23
 ---
 import { fact } from '~/lib/facts.mjs';
 
@@ -255,7 +257,8 @@ A rule id such as `CMD-TP-013` has a domain prefix, a topic and a number. Tests 
 | Server dialogs | `dialog.md` | `DLG-*` |
 | Title, team, map and boss bar packets | `display-packets.md` | `DISP-*` |
 | Client: titles and boss bars on the screen | `client-title.md`, `client-boss-bar.md` | `CTTL-*`, `CBAR-*` |
-| Client: health, food and air HUD | `client-health-hud.md`, `client-air-hud.md` | `CHH-*`, `CAH-*` |
+| Client: health, food, air and experience HUD | `client-health-hud.md`, `client-air-hud.md`, `client-experience-hud.md` | `CHH-*`, `CAH-*`, `CXH-*` |
+| Still entities: displays, interactions, item frames and armor stands | `still-entity-data.md` | `SED-*` |
 | Client: inventory, container screens, creative inventory | `client-inventory.md`, `client-container-screen.md`, `client-creative-inventory.md` | `CINV-*`, `CCS-*`, `CCI-*` |
 | Block models and light | `block-model-resolution.md`, `block-face-bake.md`, `block-entity-models.md`, `block-smooth-light.md`, `client-sign-text.md` | `BMR`, `BFB`, `BEM`, `BSL`, `SIGN` |
 | Client: item models | `item-model.md` | `IMD-*` |

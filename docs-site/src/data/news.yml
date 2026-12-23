@@ -1,10 +1,10 @@
-- id: '2026-12-22'
-  date: '2026-12-22'
+- id: '2026-12-23'
+  date: '2026-12-23'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: a4cd32cb2
-  commits: 114
-  prs: 114
+  to: 0ea458c70
+  commits: 124
+  prs: 124
   authors: 4
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -32,9 +32,17 @@
     ru: "Команда execute проверяет предикаты по имени или заданные на месте, и появилась команда environmentattribute."
     prs: [1259]
     issues: []
-  - en: "The client shows the health HUD, a crosshair and a death screen; a dead player cannot act in the world until the respawn."
-    ru: "Клиент показывает здоровье, прицел и экран смерти; мертвый игрок не может действовать в мире до возрождения."
-    prs: [1209, 1348]
+  - en: "The say, me, msg, kick and stop commands work, signed chat commands are accepted, and one cancellable ChatEvent covers chat lines and the messages of say, me and msg; it replaces PlayerChatEvent."
+    ru: "Работают команды say, me, msg, kick и stop, сервер принимает подписанные команды чата, а одно отменяемое событие ChatEvent охватывает строки чата и сообщения say, me и msg; оно заменяет PlayerChatEvent."
+    prs: [1347]
+    issues: []
+  - en: "The world has a difficulty that the difficulty command and a request of a client change; the server binary applies MCRS_DIFFICULTY, easy by default, at every start, and the integrated server keeps the saved value."
+    ru: "У мира появилась сложность: ее меняют команда difficulty и запрос клиента; бинарник сервера при каждом запуске применяет MCRS_DIFFICULTY, по умолчанию easy, а встроенный сервер берет сложность из сохранения."
+    prs: [1339]
+    issues: []
+  - en: "The client shows the health HUD, air bubbles, an experience bar, a crosshair and a death screen; a dead player cannot act in the world until the respawn."
+    ru: "Клиент показывает здоровье, пузырьки воздуха, полосу опыта, прицел и экран смерти; мертвый игрок не может действовать в мире до возрождения."
+    prs: [1209, 1348, 1367, 1382]
     issues: [1196]
   - en: "Item tooltips show enchantment lines, F3+H toggles advanced tooltips, italic text is drawn, and keybind text shows the default key of its binding."
     ru: "В подсказках предметов видны строки зачарований, F3+H включает расширенные подсказки, курсив рисуется, а текст keybind показывает клавишу по умолчанию."
@@ -61,14 +69,14 @@
     ru: "Веб-клиент читает ванильные ассеты из jar клиента по диапазонам, скачивает только нужные и сообщает о ходе загрузки."
     prs: [1283, 1291]
     issues: []
-  - en: "An accepted teleport keeps the rotation the client sent, a non-finite accept disconnects the client, and broadcast packets reach only connections in the game state."
-    ru: "После подтвержденного телепорта сохраняется поворот, который прислал клиент, подтверждение с нечисловыми значениями отключает клиента, а широковещательные пакеты уходят только соединениям в игровом состоянии."
-    prs: [1305, 1313]
-    issues: []
   - en: "A sword attack on the ground also sweeps nearby mobs, an attack while the player falls deals a critical hit, and attacks add food exhaustion; attack sounds and sweep particles are still missing."
     ru: "Удар мечом на земле задевает соседних мобов размашистым ударом, удар в падении наносит критический урон, а атаки добавляют истощение; звуков атаки и частиц размашистого удара пока нет."
     prs: [1396]
     issues: []
+  - en: "A player under water loses air and then takes drowning damage, the client gets the air supply, and the game rules fall_damage, fire_damage, drowning_damage and freeze_damage switch those hits off for players."
+    ru: "Игрок под водой теряет воздух и затем получает урон от утопления, клиент получает запас воздуха, а игровые правила fall_damage, fire_damage, drowning_damage и freeze_damage отключают такие удары по игрокам."
+    prs: [1394]
+    issues: [108]
   - en: "The client stays on the Joining world screen until the columns around the player are loaded and lit, and MCRS_JOIN_DISTANCE sets how many columns the server waits for, from 0 to 32 with a default of 3."
     ru: "Клиент остается на экране Joining world, пока колонки вокруг игрока не загружены и не освещены, а MCRS_JOIN_DISTANCE задает, скольких колонок сервер ждет: от 0 до 32, по умолчанию 3."
     prs: [1371]
@@ -77,6 +85,10 @@
     ru: "Игрок в креативе, который вышел в полете, после входа снова летит, а плагин меняет режим игры игрока событием ChangeGameMode."
     prs: [1390]
     issues: [1214]
+  - en: "A plugin can place entities without physics or AI, such as displays, item frames and armor stands: it builds them from components and changes a value with insert; the mcrs client does not draw them yet."
+    ru: "Плагин может ставить сущности без физики и ИИ, например дисплеи, рамки и стойки для брони: собирает их из компонентов и меняет значение через insert; клиент mcrs их пока не рисует."
+    prs: [1426]
+    issues: [1416]
   - en: "A program that builds the client can pass resource packs that load above the vanilla pack, and a broken file of a pack affects only what that file gives."
     ru: "Программа, которая собирает клиент, может передать ресурс-паки, и они загружаются поверх ванильного пака, а сломанный файл пака влияет только на то, что этот файл дает."
     prs: [1380]
@@ -106,10 +118,10 @@
     ru: "Плагин регистрирует сохраняемый компонент один раз, в главном приложении; хост копирует список кодеков в каждое измерение, а add_persistence_plugin удален."
     prs: [1372]
     issues: [1304]
-  - en: "Custom payloads of the play state are typed on the server and on the client, and the network layer has an endpoint profile for each admitted protocol with seams for frame transforms."
-    ru: "Custom payload игрового состояния типизирован на сервере и на клиенте, а в сетевом слое появились профиль конечной точки для каждого допустимого протокола и точки для преобразования кадров."
-    prs: [1316, 1378]
-    issues: [1301]
+  - en: "Custom payloads of the play state and the title, team, map, boss bar and sound packets are typed, and the client draws titles and boss bars."
+    ru: "Custom payload игрового состояния и пакеты title, team, map, boss bar и sound типизированы, а клиент рисует заголовки и боссбары."
+    prs: [1378, 1428]
+    issues: [1301, 1417]
   - en: "The packet, connection and login crates return their own error types instead of anyhow, so a caller can match on a failure, and a check keeps anyhow out of the dependencies of library crates."
     ru: "Крейты пакетов, соединения и логина возвращают собственные типы ошибок вместо anyhow, так что вызывающий код разбирает сбой через match, а проверка не пускает anyhow в зависимости библиотечных крейтов."
     prs: [1422]
@@ -118,18 +130,24 @@
     ru: "Клиентский плагин может забрать щелчки колеса мыши до прокрутки хотбара, а период кадра без окна задается полем OffscreenPlugin или переменной MCRS_OFFSCREEN_FPS."
     prs: [1373, 1409]
     issues: [1303]
-  - en: "The lint step runs korsai instead of deslop-please, the ECS lint driver runs through kiln, and the checks workflow is restructured."
-    ru: "Линт запускает korsai вместо deslop-please, драйвер проверок ECS работает через kiln, а workflow проверок перестроен."
-    prs: [1257, 1306, 1360, 1400]
-    issues: []
   breaking: []
   all:
+  - pr: 1428
+    title: "feat(protocol): type the title, team, map, boss bar and sound packets and draw titles and boss bars"
+  - pr: 1426
+    title: "feat(entity)!: let a plugin own still entities built from components"
+  - pr: 1425
+    title: "fix(command): deliver the kill of a player in another dimension"
   - pr: 1422
     title: "refactor!: return typed errors from the packet and login crates"
   - pr: 1415
     title: "feat(command): let summon spawn a warden"
   - pr: 1409
     title: "feat(client): let plugins intercept the mouse wheel"
+  - pr: 1406
+    title: "perf(entity-view): skip per-frame input updates for tick-rate and stopped entities"
+  - pr: 1405
+    title: "feat(entity-gpu): support Molang variables, random numbers, state channels and clip delays"
   - pr: 1402
     title: "fix(client-jar): report unreadable launcher settings instead of skipping them silently"
   - pr: 1401
@@ -142,6 +160,8 @@
     title: "fix(network,recorder): remove TCP timing races in RawConnection::flush and tee tests"
   - pr: 1396
     title: "feat(player-attack): implement sweep attacks, crits, player KB, and exhaustion"
+  - pr: 1394
+    title: "feat(drowning): implement server air supply and drowning damage"
   - pr: 1393
     title: "fix(mcp): report exited and zombie clients in client_state and wait"
   - pr: 1392
@@ -158,6 +178,8 @@
     title: "feat(gui): draw italic text"
   - pr: 1384
     title: "feat(client): add F1 guard, F3+A/D/N/P chords, and chord movement suppression"
+  - pr: 1382
+    title: "feat(hud): render air supply bubbles from synced air and eyes_in_water"
   - pr: 1380
     title: "feat(assets): load resource packs above the vanilla pack"
   - pr: 1379
@@ -176,6 +198,8 @@
     title: "feat(translation): join from vanilla clients 1.21.6 to 26.3 through hops as rules"
   - pr: 1369
     title: "docs(spec): add client-air-hud and entity-fluids specs and confirm drowning/pose rules"
+  - pr: 1367
+    title: "feat(hud): render experience bar and level number from set_experience"
   - pr: 1366
     title: "feat(client): sync weather and clock state from network packets"
   - pr: 1365
@@ -208,6 +232,8 @@
     title: "docs(spec): owner login, guest fallback and two difficulty sets in one tick"
   - pr: 1348
     title: "feat(hud): client health HUD on the owned health components"
+  - pr: 1347
+    title: "feat(chat)!: signed chat commands with say, msg, me, kick and stop"
   - pr: 1345
     title: "feat(fog): rain, void and medium fog with status effects and the effect command"
   - pr: 1344
@@ -220,6 +246,8 @@
     title: "perf(world): one column lifecycle state and a split tick pace"
   - pr: 1340
     title: "docs(spec): item_stack argument, clear command, component wire forms and command error trees"
+  - pr: 1339
+    title: "feat(world): difficulty state, requests and the level packets of a dimension change"
   - pr: 1338
     title: "docs(rfd): move command grammars to the wire layer"
   - pr: 1337

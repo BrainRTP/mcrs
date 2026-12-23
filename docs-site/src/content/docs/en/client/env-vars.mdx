@@ -27,6 +27,8 @@ sources:
   - crates/app/mcrs_minecraft_client/Cargo.toml
   - crates/engine/client/mcrs_minecraft_client_session/src/registries.rs
   - pr:1057
+  - crates/engine/host/mcrs_minecraft_engine_login/src/singleplayer_profile.rs
+  - pr:1339
   - crates/engine/client/mcrs_minecraft_client_connection/src/join.rs
   - crates/app/client/mcrs_minecraft_client_dev/src/dev_join_menu.rs
   - crates/app/gui/mcrs_minecraft_gui_creative/src/creative_tab_content.rs
@@ -35,8 +37,8 @@ sources:
   - crates/app/mcrs_minecraft_server_settings/src/server_settings.rs
 verified:
   snapshot: "26.4"
-  commit: a4cd32cb2
-  date: 2026-12-22
+  commit: 0ea458c70
+  date: 2026-12-23
 ---
 import Status from '~/components/Status.astro';
 
@@ -61,7 +63,7 @@ A native client built with `singleplayer` has an integrated server. It applies `
 | `MCRS_VIEW` | `32` | Render distance in columns, 2 to 96. Wins over the options file. | `config.rs` |
 | `MCRS_OPTIONS` | `options.json` in the game directory | Path to a JSON file with `fov`, `fov_effect_scale`, `smooth_light`, `clouds`, `brightness`, `view_distance`, `gui_scale`, `sensitivity`, `vsync`, `fullscreen`, `max_framerate`, `improved_transparency`, `improved_fog`, `simulation_distance`, `menu_background_blur`, `operator_items_tab`, `advanced_tooltips`, `pause_on_lost_focus` (on), `save_unsent_chats` (off), `auto_suggest_commands` (on), `text_background_opacity` (0 to 1, default 0.5) and `text_background` (`chat` or `everywhere`, default `chat`). A missing field takes its default. Unknown fields are an error. Without the variable, the client reads `options.json` in the game directory if it exists. The native client writes the options you change in the menus back to the file. The file keeps its own values for `MCRS_VIEW`, `MCRS_VSYNC` and `MCRS_FULLSCREEN` (and the windowed mode that `MCRS_RESOLUTION` forces): the variable applies to the session, and an option you change in a menu replaces the stored value. | `options.rs` |
 | `MCRS_FULLSCREEN` | options file (off) | Take over a whole display. Wins over the options file. Ignored when `MCRS_RESOLUTION` is set. | `config.rs` |
-| `MCRS_OPEN_TO_LAN` | off | The integrated server listens on every interface and announces itself. There is no authentication, so anyone on the network can join under any name. | `config.rs` |
+| `MCRS_OPEN_TO_LAN` | off | The integrated server listens on every interface and announces itself. There is no authentication, so anyone on the network can join under any name except the name of the host: the server refuses a login under that name from another machine. | `config.rs` |
 | `MCRS_GUI_SCALE` | options file (`0`, auto) | Fixed GUI scale. Wins over the options file and the menu. | `config.rs` |
 | `MCRS_HISTORY` | `command_history.txt` in the game directory | File that keeps the command history. | `config.rs` |
 | `MCRS_VSYNC` | options file (off) | Vertical sync. Wins over the options file at startup. | `config.rs` |

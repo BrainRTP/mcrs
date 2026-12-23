@@ -16,6 +16,9 @@ sources:
   - crates/vanilla/player/mcrs_minecraft_vanilla_chat/src/chat_plugin.rs
   - crates/vanilla/player/mcrs_minecraft_vanilla_chat/src/chat_event.rs
   - crates/engine/command/mcrs_minecraft_command_engine/src/command_event.rs
+  - examples/hologram/src/hologram_plugin.rs
+  - docs/rfd/0067-plugin-owned-entities.md
+  - pr:1426
   - issue:437
   - issue:180
   - issue:279
@@ -36,8 +39,8 @@ sources:
   - issue:412
 verified:
   snapshot: "26.4"
-  commit: a4cd32cb2
-  date: 2026-12-22
+  commit: 0ea458c70
+  date: 2026-12-23
 ---
 import { fact } from '~/lib/facts.mjs';
 
@@ -65,6 +68,7 @@ The table lists what your code can already do, with the issue or the pull reques
 | Vanilla gameplay as removable plugins | Done | <Status issue={282} /> |
 | Intercept and cancel a chat line | `ChatEvent`, which an observer can cancel. `CommandEvent` does the same for a command line | <Status pr={636} state="works" /> |
 | Register your own command | `add_command` with a typed command tree | <Status pr={579} state="works" /> |
+| Place an entity without physics or AI: a display, an item frame, an armor stand | Spawn it from components: a kind such as `TextDisplay`, `still_body` and one component for each value. The example `examples/hologram` shows it | <Status pr={1426} state="works" /> |
 | Query mobs in your own system | Mobs are Bevy entities with motion and attributes; a mob with supported AI rules has the optional AI component `MobAiState` | <Status pr={1077} state="works" /> |
 | Change damage and respawn rules | Filter `PendingHits`, read `Damaged` and `Died`, or write `RespawnRequest`; see [Handle damage, death and respawn](/docs/en/plugins/damage-and-death/) | <Status pr={1082} state="works" /> |
 

@@ -32,6 +32,12 @@ sources:
   - crates/rules/command/mcrs_minecraft_command/src/command_level.rs
   - crates/vanilla/player/mcrs_minecraft_vanilla_chat/src/chat_event.rs
   - crates/vanilla/server/mcrs_minecraft_server/tests/it/host_app/mod.rs
+  - examples/hologram/src/hologram_plugin.rs
+  - examples/hologram/README.md
+  - docs/rfd/0067-plugin-owned-entities.md
+  - crates/data/protocol/mcrs_minecraft_protocol_clientbound/src/table.rs
+  - pr:1426
+  - pr:1428
   - issue:437
   - issue:159
   - pr:855
@@ -85,8 +91,8 @@ sources:
   - crates/engine/world/mcrs_minecraft_engine_world/src/server_loop.rs
 verified:
   snapshot: "26.4"
-  commit: a4cd32cb2
-  date: 2026-12-22
+  commit: 0ea458c70
+  date: 2026-12-23
 ---
 
 import Status from '~/components/Status.astro';
@@ -150,7 +156,8 @@ No row is a drop-in replacement, because mcrs has no Bukkit-like API, as [This i
 | Minestom `Instance` | A dimension world (a sub-app) | <Status issue={280} /> | Add plugins with `add_dimension_plugin`, not `add_plugins` |
 | `ChunkGenerator` | A replaceable chunk source | <Status issue={281} /> | Today the generator is the vanilla one |
 | Saving the world, `world.save()` | No call. The server writes changed chunks to the region files on an autosave every 6000 ticks and on a clean shutdown | <Status state="works" /> | Saving is not a method that a plugin calls |
-| Boss bar | None | <Status issue={247} /> | |
+| Boss bar | No boss bar object. A plugin sends the typed packet `ClientboundBossEvent` itself, with the values of `mcrs_minecraft_boss_bar` | <Status issue={247} /> | The server keeps no boss bar and does not decide who sees one |
+| `World.spawn` of a `TextDisplay`, an `ItemFrame` or an `ArmorStand` | `commands.spawn((TextDisplay, still_body(uuid, position, orientation), DisplayText(text)))` in a dimension world | <Status pr={1426} state="works" /> | Each value is one component of `mcrs_minecraft_engine_entity_data`: `insert` changes it and `despawn` removes the entity. The entity is not saved, so the plugin spawns it again after a restart. The example `examples/hologram` spawns one of each kind |
 | Scoreboard | None. Only the planned owner of global state names scoreboards | <Status issue={154} /> | There is no scoreboard issue, and we found no code |
 
 ## Commands and permissions

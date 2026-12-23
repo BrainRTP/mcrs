@@ -6,7 +6,7 @@ sidebar:
 kind: reference
 audience: [player, observer, rust]
 stability: changing
-tracking: [29, 132, 133, 135, 136, 137, 337, 338, 341, 342, 344, 521, 966, 1300]
+tracking: [29, 112, 132, 133, 135, 136, 137, 337, 338, 341, 342, 344, 521, 966, 1300, 1427]
 sources:
   - crates/app/mcrs_minecraft_client/src/vanilla.rs
   - crates/render/model/mcrs_minecraft_resource_set/src/resource_set.rs
@@ -60,6 +60,22 @@ sources:
   - crates/engine/client/mcrs_minecraft_client_world/src/request_respawn.rs
   - crates/engine/client/mcrs_minecraft_client_player/src/respawn_screen.rs
   - crates/app/gui/mcrs_minecraft_gui_hud/src/health_hud.rs
+  - crates/app/gui/mcrs_minecraft_gui_hud/src/air_hud.rs
+  - crates/app/gui/mcrs_minecraft_gui_hud/src/experience_hud.rs
+  - crates/app/gui/mcrs_minecraft_gui_hud/src/title_hud.rs
+  - crates/app/gui/mcrs_minecraft_gui_hud/src/boss_bar_hud.rs
+  - crates/engine/client/mcrs_minecraft_client_world/src/boss_bars.rs
+  - crates/app/mcrs_minecraft_client/src/native.rs
+  - docs/spec/client-air-hud.md
+  - docs/spec/client-experience-hud.md
+  - docs/spec/client-title.md
+  - docs/spec/client-boss-bar.md
+  - pr:1367
+  - pr:1382
+  - pr:1428
+  - pr:1426
+  - issue:112
+  - issue:1427
   - crates/app/gui/mcrs_minecraft_gui_in_world/src/death_screen_plugin.rs
   - crates/app/gui/mcrs_minecraft_gui_in_world/src/death_screen.rs
   - crates/vanilla/player/mcrs_minecraft_vanilla_respawn/src/spawn_site.rs
@@ -110,8 +126,8 @@ sources:
   - pr:1187
 verified:
   snapshot: "26.4"
-  commit: a4cd32cb2
-  date: 2026-12-22
+  commit: 0ea458c70
+  date: 2026-12-23
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -149,7 +165,8 @@ mcrs has its own client, written in Rust on Bevy and wgpu. You can explore world
 | Creative inventory | <Status issue={131} />. E opens the creative screen in creative mode. It has tabs, a scrollable item grid, text and tag search, the hotbar row, a survival inventory tab with the player figure and a destroy slot. Clicks take, place, clone, destroy and drop stacks |
 | Game mode switcher | F3+F4 shows the four game modes with their item icons |
 | Hotbar | Works. The mouse wheel and the keys 1 to 9 select a slot, and spectator mode shows no hotbar |
-| Health and food HUD | The native client draws hearts and a food bar in survival and adventure modes. The hearts follow health and maximum health received from the server |
+| Health, food, air and experience HUD | The native client draws hearts and a food bar in survival and adventure modes. The hearts follow health and maximum health received from the server. Air bubbles show while the eyes are under water and while the air supply refills. The experience bar and the level number follow the `set_experience` packet. The mcrs server does not send that packet, so there the bar stays empty (<Status issue={112} />) |
+| Titles and boss bars | The native client draws a title and a subtitle with their fade and backdrop, and the boss bars that a server sends. The flags of a boss bar darken the fog and the light and turn on the dense fog; the boss music does not play. The mcrs server itself sends no title and no boss bar[^pr1428] |
 | Death screen | The native client shows the server's death message and buttons to request respawn or leave for the title screen. Both buttons wait 20 ticks before they become active |
 | Pause menu and option screens | Works in the native client. Escape opens the pause menu. In a world that the client hosts, the world stops while the pause menu or an options screen is open, unless `MCRS_OPEN_TO_LAN` is on. The video settings change the render distance, the frame limit, vsync and fullscreen while the client runs, and the client keeps the options in `options.json` in the game directory |
 | Joining the mcrs server or an embedded one | Works. A vanilla client of the same snapshot can also join the mcrs server in offline mode |
@@ -183,6 +200,7 @@ mcrs has its own client, written in Rust on Bevy and wgpu. You can explore world
 | Creative session settings | The client assumes only the `minecraft:vanilla` feature flag (<Status issue={1031} />). The operator tab option has no button in Controls (<Status issue={1033} />); [Client variables](/docs/en/client/env-vars/) describes the file setting |
 | Item icons | Special models such as chests and shields draw no icon. An icon holds at most 4 layers and 4 tints in a layer; for an item model of a resource pack above either limit the client logs a warning with the model name, and the icon does not hold the model whole (<Status issue={1039} />). Dynamic icons such as clocks and compasses do not refresh while their slot stays unchanged (<Status issue={1036} />) |
 | Item tooltips | The advanced component count can be low (<Status issue={1023} />). Disabled-item warnings and map summaries are not filled in yet, and creative stew tooltips do not list effects |
+| Displays, item frames and armor stands | <Status issue={1427} />. The client does not draw them, and it cannot aim at an item frame |
 | A web build | <Status issue={344} />. Chrome draws the world over WebGPU and over WebGL2. On WebGL2 the browser draws no mobs, and the CPU and GPU times of the web build are not measured yet |
 
 If the player's creative ability changes while the inventory is open, the client replaces the screen and clears its pending gestures and queued input.[^1187]
@@ -244,4 +262,5 @@ The server and its world rules are on [Worlds and saves](/docs/en/server/worlds/
 [^1106]: <Status pr={1106} state="works" /> Adds baseline entity attacks and records the remaining combat, client-knowledge and reach work.
 [^1187]: <Status pr={1187} state="works" /> Replaces the open inventory screen when the creative ability changes.
 [^966]: <Status issue={966} /> Shows the weather and the advance of time that the server sends.
+[^pr1428]: <Status pr={1428} state="works" /> Types the title, team, map, boss bar and sound packets, and draws titles and boss bars in the client.
 [^1384]: <Status pr={1384} state="works" /> Adds the F1 guard, the F3 chords A, D, N and P, and the suppression of chord keys for movement.

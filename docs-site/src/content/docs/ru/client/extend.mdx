@@ -3,7 +3,7 @@ title: Расширение клиента из плагина
 description: Как получить типизированное сообщение от серверного плагина, занять колесо мыши, открыть экран и дождаться ассетов в клиентском плагине.
 sidebar:
   order: 5
-translated_from: a4cd32cb2
+translated_from: 0ea458c70
 ---
 import Status from '~/components/Status.astro';
 import Example from '~/components/Example.astro';
@@ -48,7 +48,7 @@ import Example from '~/components/Example.astro';
 
 HUD рисует сердца и полоску еды по `Health`, `FoodLevel` и атрибуту максимального здоровья локального игрока, а кнопка экрана смерти запрашивает возрождение. Ограничения отображения описаны в разделе [Здоровье и смерть](/docs/ru/client/overview/#здоровье-и-смерть), крейты GUI перечислены в [карте крейтов](/docs/ru/crates/overview/), а правила HUD лежат в [спецификации здоровья на HUD](https://github.com/PfauLabs/mcrs/blob/main/docs/spec/client-health-hud.md).[^1085]
 
-Нативный клиент добавляет отключаемые `HealthHudPlugin` и `DeathScreenPlugin` из `mcrs_minecraft_gui_hud` и `mcrs_minecraft_gui_in_world`; браузерная точка входа пока не добавляет ни один из них.[^1085]
+Нативный клиент добавляет отключаемые `HealthHudPlugin` и `DeathScreenPlugin` из `mcrs_minecraft_gui_hud` и `mcrs_minecraft_gui_in_world`; браузерная точка входа пока не добавляет ни один из них.[^1085] В `mcrs_minecraft_gui_hud` есть еще `ExperienceHudPlugin`, `AirHudPlugin`, `TitleHudPlugin` и `BossBarHudPlugin`, и нативный клиент добавляет каждый отдельным плагином.
 
 ## Ожидание ассетов на встраивающей странице
 
