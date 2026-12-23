@@ -1,11 +1,13 @@
 use std::fmt::Write;
+use std::ops::Range;
 
 use glam::Vec3;
 use mcrs_minecraft_entity_animation::{
-    AnimateEntry, AnimateTarget, Channel, ChannelKind, Clip, EntityQuery, Keyframe, LerpMode,
-    LoopMode, Rig, TimeUpdate, VectorValue,
+    AnimateEntry, Channel, ChannelKind, Clip, EntityQuery, Keyframe, LerpMode, LoopMode, Rig,
+    ScopeRate, TimeUpdate, VectorValue,
 };
 use mcrs_minecraft_entity_model::BakedGeometry;
+use mcrs_minecraft_pack_file::FieldPath;
 use mcrs_molang::{Expression, QuerySlot, Rate, VariableSlot};
 use mcrs_molang_gpu::{ChannelClass, InputRange, PureInput, PureProgram};
 
@@ -56,6 +58,14 @@ pub(crate) struct StateChannel {
     pub(crate) axes: [Option<usize>; 3],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BlendInput {
+    pub(crate) controller: usize,
+    pub(crate) state: usize,
+    pub(crate) outgoing: usize,
+    pub(crate) incoming: usize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ModelRest {
     pub(crate) model: u16,
@@ -69,6 +79,7 @@ pub struct InputLayout {
     pub queries: Vec<QueryInput>,
     pub(crate) variables: Vec<VariableInput>,
     pub(crate) channels: Vec<StateChannel>,
+    pub(crate) blends: Vec<BlendInput>,
     pub(crate) rest: Vec<ModelRest>,
 }
 
@@ -82,11 +93,22 @@ impl InputLayout {
     }
 
     #[must_use]
-    pub fn needs_frame_update(&self, rig: &Rig) -> bool {
+    pub(crate) fn rate(&self, rig: &Rig) -> ScopeRate {
+        if !self.is_used() {
+            ScopeRate::Change
+        } else if self.needs_frame_update(rig) {
+            ScopeRate::Frame
+        } else {
+            ScopeRate::Tick
+        }
+    }
+
+    fn needs_frame_update(&self, rig: &Rig) -> bool {
         self.variables
             .iter()
             .any(|input| !rig.variable_changes_only_on_ticks(input.slot))
             || !self.channels.is_empty()
+            || !rig.controllers_change_only_on_ticks()
             || self.entries.len() != rig.animate.len()
             || rig
                 .animate
@@ -149,11 +171,40 @@ pub struct PoseProgram {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PoseProgramError(pub String);
+pub struct PoseProgramError {
+    pub context: String,
+    pub problem: PoseProblem,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PoseProblem {
+    UnsupportedInput,
+    CpuChannel,
+    UnknownQuery,
+    UnknownVariable,
+}
+
+impl PoseProgramError {
+    fn new(context: FieldPath<'_>, problem: PoseProblem) -> Self {
+        Self {
+            context: context.to_string(),
+            problem,
+        }
+    }
+}
 
 impl std::fmt::Display for PoseProgramError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
+        let problem = match self.problem {
+            PoseProblem::UnsupportedInput => "a channel reads an unsupported input",
+            PoseProblem::CpuChannel => {
+                "a channel runs on the CPU, which the GPU pose cannot read here"
+            }
+            PoseProblem::UnknownQuery => "a query that is not a pose input",
+            PoseProblem::UnknownVariable => "a variable that is not a pose input",
+        };
+        write!(formatter, "{}: {problem}", self.context)
     }
 }
 
@@ -209,18 +260,7 @@ impl PoseProgram {
             next_function: 0,
             reads_rest: false,
         };
-        for (index, entry) in rig.animate.iter().enumerate() {
-            let AnimateTarget::Clip(clip) = entry.target else {
-                continue;
-            };
-            let Some(clip) = rig.clips.get(clip) else {
-                continue;
-            };
-            let Some(layout) = inputs.entries.get(index) else {
-                continue;
-            };
-            generator.entry(index, &entry.weight, clip, layout)?;
-        }
+        generator.play(0..rig.animate.len(), 0)?;
         let mut wgsl = format!("const READS_REST: bool = {};\n", generator.reads_rest);
         wgsl.push_str(&generator.functions);
         wgsl.push_str("fn pose_offsets(ctx: PoseContext) {\n");
@@ -471,8 +511,8 @@ fn assign_layout(
             time: ClipTime::Unread,
             sampled: Vec::new(),
         };
-        if let (Some(plan), AnimateTarget::Clip(clip_id)) = (plan, entry.target)
-            && let Some(clip) = rig.clips.get(clip_id)
+        if let Some(plan) = plan
+            && let Some(clip) = entry_clip(rig, entry)
         {
             if needs_input {
                 inputs.weight = Some(values);
@@ -525,6 +565,15 @@ fn assign_layout(
             axes,
         });
     }
+    for controller in blended_controllers(rig) {
+        layout.blends.push(BlendInput {
+            controller,
+            state: values,
+            outgoing: values + 1,
+            incoming: values + 2,
+        });
+        values += 3;
+    }
     for channel in &layout.channels {
         mark_sampled(rig, channel, &mut layout.entries);
     }
@@ -542,10 +591,7 @@ fn assign_layout(
 }
 
 fn entry_clip<'a>(rig: &'a Rig, entry: &AnimateEntry) -> Option<&'a Clip> {
-    match entry.target {
-        AnimateTarget::Clip(clip) => rig.clips.get(clip),
-        _ => None,
-    }
+    rig.clips.get(entry.clip)
 }
 
 fn mark_sampled(rig: &Rig, state: &StateChannel, entries: &mut [EntryInputs]) {
@@ -601,11 +647,39 @@ fn rest_rotations(rig: &Rig, geometry: &BakedGeometry) -> Vec<Option<Vec3>> {
         .collect()
 }
 
-fn has_constant_weight(weight: &Expression, blend: &Expression) -> bool {
-    weight
-        .as_constant()
-        .zip(blend.as_constant())
-        .is_some_and(|(weight, blend)| (weight.as_number() * blend.as_number()).is_finite())
+fn shader_weight_bound(
+    rig: &Rig,
+    weight: &Expression,
+    written_in_channels: &[VariableSlot],
+) -> Option<f32> {
+    match classify_expr(rig, weight, written_in_channels) {
+        ExprClass::Constant => weight.as_constant().map(|value| value.as_number().abs()),
+        ExprClass::Pure(program)
+            if !reads_input_record(rig, &program) && !reads_anim_time(rig, &program) =>
+        {
+            let bound = program.result().largest_magnitude();
+            (bound <= SAMPLE_LIMIT).then_some(bound)
+        }
+        ExprClass::Pure(_) | ExprClass::State => None,
+    }
+}
+
+fn is_shader_weight(
+    rig: &Rig,
+    weight: &Expression,
+    blend: &Expression,
+    written_in_channels: &[VariableSlot],
+) -> bool {
+    shader_weight_bound(rig, weight, written_in_channels)
+        .zip(shader_weight_bound(rig, blend, written_in_channels))
+        .is_some_and(|(weight, blend)| (weight * blend).is_finite())
+}
+
+fn needs_start_time(entry: &AnimateEntry, clip: &Clip, reads_time: bool) -> bool {
+    let ends = clip.loop_mode == LoopMode::Once && clip.length > 0.0;
+    entry.weight.as_constant().is_none()
+        && clip.time_update == TimeUpdate::Clock
+        && (reads_time || ends)
 }
 
 fn input_layout(
@@ -652,8 +726,11 @@ fn input_layout(
             written_in_channels,
             &mut scan,
         );
-        needs_input |=
-            !has_constant_weight(&entry.weight, &clip.blend_weight) || has_start_delay || cpu_time;
+        needs_input |= entry.state.is_some()
+            || !is_shader_weight(rig, &entry.weight, &clip.blend_weight, written_in_channels)
+            || needs_start_time(entry, clip, reads_time)
+            || has_start_delay
+            || cpu_time;
         plans.push(Some(EntryPlan {
             cpu_time,
             reads_time,
@@ -688,7 +765,178 @@ fn literal(value: f32) -> String {
     format!("bitcast<f32>({:#010x}u)", value.to_bits())
 }
 
+fn controller_entries(rig: &Rig, controller: usize) -> Range<usize> {
+    let mut states = (0..).map_while(|state| rig.state_entries(controller, state));
+    let Some(first) = states.next() else {
+        return 0..0;
+    };
+    let end = states.last().map_or(first.end, |last| last.end);
+    first.start..end
+}
+
+fn blended_controllers(rig: &Rig) -> impl Iterator<Item = usize> {
+    (0..rig.controller_count()).filter(|&controller| {
+        !rig.fade_is_weighted_sum(controller) && !controller_entries(rig, controller).is_empty()
+    })
+}
+
+struct SavedBones {
+    palettes: Vec<usize>,
+}
+
+impl SavedBones {
+    const CHANNELS: [(&'static str, &'static str); 3] =
+        [("rotation", "r"), ("position", "p"), ("scale", "s")];
+
+    fn each(&self, mut line: impl FnMut(&str, &str, usize, usize)) {
+        for (slot, &palette) in self.palettes.iter().enumerate() {
+            for (name, short) in Self::CHANNELS {
+                line(name, short, slot, palette);
+            }
+        }
+    }
+}
+
 impl Generator<'_> {
+    fn play(&mut self, entries: Range<usize>, first_nested: usize) -> Result<(), PoseProgramError> {
+        let mut at = entries.start;
+        while at < entries.end {
+            let blended = blended_controllers(self.rig)
+                .filter(|&controller| controller >= first_nested)
+                .find(|&controller| controller_entries(self.rig, controller).contains(&at));
+            if let Some(controller) = blended {
+                self.blend(controller)?;
+                at = controller_entries(self.rig, controller).end;
+                continue;
+            }
+            let rig = self.rig;
+            let inputs = self.inputs;
+            if let (Some(entry), Some(layout)) = (rig.animate.get(at), inputs.entries.get(at))
+                && let Some(clip) = entry_clip(rig, entry)
+            {
+                self.entry(at, &entry.weight, clip, layout)?;
+            }
+            at += 1;
+        }
+        Ok(())
+    }
+
+    fn saved_bones(&self, controller: usize) -> SavedBones {
+        let mut palettes = Vec::new();
+        let clips = controller_entries(self.rig, controller)
+            .filter_map(|entry| entry_clip(self.rig, self.rig.animate.get(entry)?));
+        for clip in clips {
+            for bone in &clip.bones {
+                let changes = clip.override_previous
+                    || ChannelKind::of(bone)
+                        .into_iter()
+                        .any(|(_, channel)| channel.is_some_and(|c| !c.keyframes.is_empty()));
+                if let Some(&palette) = self.palette_of_bone.get(bone.bone)
+                    && changes
+                    && !palettes.contains(&palette)
+                {
+                    palettes.push(palette);
+                }
+            }
+        }
+        SavedBones { palettes }
+    }
+
+    fn blend(&mut self, controller: usize) -> Result<(), PoseProgramError> {
+        let inputs = self.inputs;
+        let Some(input) = inputs
+            .blends
+            .iter()
+            .find(|input| input.controller == controller)
+        else {
+            return Ok(());
+        };
+        let saved = self.saved_bones(controller);
+        let count = saved.palettes.len();
+        let _ = writeln!(
+            self.body,
+            "    {{\n    let state_in = u32(input_value(ctx, {}u));\n    let state_out = u32(input_value(ctx, {}u));",
+            input.state, input.outgoing
+        );
+        if count > 0 {
+            for (name, short) in SavedBones::CHANNELS {
+                let values: Vec<String> = saved
+                    .palettes
+                    .iter()
+                    .map(|palette| format!("{name}[{palette}]"))
+                    .collect();
+                let _ = writeln!(
+                    self.body,
+                    "    let base_{short} = array<vec3<f32>, {count}>({});\n    var in_{short} = base_{short};\n    var out_{short} = base_{short};",
+                    values.join(", ")
+                );
+            }
+        }
+        let states = (0..).map_while(|state| self.rig.state_entries(controller, state));
+        for (state, entries) in states.enumerate() {
+            if entries.is_empty() {
+                continue;
+            }
+            let id = state + 1;
+            let _ = writeln!(
+                self.body,
+                "    if (state_in == {id}u || state_out == {id}u) {{"
+            );
+            saved.each(|name, short, slot, palette| {
+                let _ = writeln!(self.body, "    {name}[{palette}] = base_{short}[{slot}];");
+            });
+            self.play(entries, controller + 1)?;
+            if count > 0 {
+                let _ = writeln!(self.body, "    if (state_out == {id}u) {{");
+                saved.each(|name, short, slot, palette| {
+                    let _ = writeln!(self.body, "    out_{short}[{slot}] = {name}[{palette}];");
+                });
+                self.body.push_str("    } else {\n");
+                saved.each(|name, short, slot, palette| {
+                    let _ = writeln!(self.body, "    in_{short}[{slot}] = {name}[{palette}];");
+                });
+                self.body.push_str("    }\n");
+            }
+            self.body.push_str("    }\n");
+        }
+        if count > 0 {
+            self.fade(controller, input, &saved);
+        }
+        self.body.push_str("    }\n");
+        Ok(())
+    }
+
+    fn fade(&mut self, controller: usize, input: &BlendInput, saved: &SavedBones) {
+        let shortest: Vec<String> = (0..)
+            .map_while(|state| Some((state, self.rig.state_entries(controller, state)?)))
+            .filter(|(state, _)| self.rig.fades_by_shortest_path(controller, *state))
+            .map(|(state, _)| format!("state_out == {}u", state + 1))
+            .collect();
+        let _ = writeln!(
+            self.body,
+            "    if (state_out != 0u) {{\n    let blend = input_value(ctx, {}u);",
+            input.incoming
+        );
+        if !shortest.is_empty() {
+            let _ = writeln!(self.body, "    let shortest = {};", shortest.join(" || "));
+        }
+        saved.each(|name, short, slot, palette| {
+            let turn = format!("(in_{short}[{slot}] - out_{short}[{slot}])");
+            let turn = if name == "rotation" && !shortest.is_empty() {
+                format!(
+                    "select({turn}, {turn} - 360.0 * floor(({turn} + 180.0) / 360.0), shortest)"
+                )
+            } else {
+                turn
+            };
+            let _ = writeln!(
+                self.body,
+                "    {name}[{palette}] = out_{short}[{slot}] + blend * {turn};"
+            );
+        });
+        self.body.push_str("    }\n");
+    }
+
     fn entry(
         &mut self,
         entry_index: usize,
@@ -696,12 +944,13 @@ impl Generator<'_> {
         clip: &Clip,
         layout: &EntryInputs,
     ) -> Result<(), PoseProgramError> {
+        let context = FieldPath::root(&clip.identifier);
         let body = &mut String::new();
         let weight = if let Some(value) = layout.weight {
             format!("input_value(ctx, {value}u)")
         } else {
-            let entry = self.scalar(weight, "0.0", "0.0", &clip.identifier)?;
-            let blend = self.scalar(&clip.blend_weight, "0.0", "0.0", &clip.identifier)?;
+            let entry = self.scalar(weight, "0.0", "0.0", context)?;
+            let blend = self.scalar(&clip.blend_weight, "0.0", "0.0", context)?;
             format!("({entry}) * ({blend})")
         };
         let _ = writeln!(body, "    // {}", clip.identifier);
@@ -713,7 +962,7 @@ impl Generator<'_> {
                 format!("(ctx.clock - input_value(ctx, {value}u)) / 20.0")
             }
             (ClipTime::Expression, TimeUpdate::Expression(expression)) => {
-                self.scalar(expression, "0.0", "0.0", &clip.identifier)?
+                self.scalar(expression, "0.0", "0.0", context)?
             }
             (ClipTime::Unread, _) => "0.0".to_owned(),
             (ClipTime::Clock | ClipTime::Expression, _) => "ctx.clock / 20.0".to_owned(),
@@ -769,8 +1018,8 @@ impl Generator<'_> {
                     }
                 };
                 let axes = self.inputs.state_axes(entry_index, bone_index, kind);
-                let context = format!("{}/{name}", clip.identifier);
-                let sample = self.sample(channel, axes, &this, &context)?;
+                let context = context.child(name);
+                let sample = self.sample(channel, axes, &this, context)?;
                 let _ = writeln!(body, "    {{\n{sample}");
                 let apply = match kind {
                     ChannelKind::Scale => format!(
@@ -796,7 +1045,7 @@ impl Generator<'_> {
         channel: &Channel,
         state_axes: [Option<usize>; 3],
         this: &impl Fn(usize) -> String,
-        context: &str,
+        context: FieldPath<'_>,
     ) -> Result<String, PoseProgramError> {
         if let [Some(x), Some(y), Some(z)] = state_axes {
             return Ok(format!(
@@ -886,7 +1135,7 @@ impl Generator<'_> {
         expression: &Expression,
         this: &str,
         time: &str,
-        context: &str,
+        context: FieldPath<'_>,
     ) -> Result<String, PoseProgramError> {
         match expression {
             Expression::Constant(value) => Ok(literal(value.as_number())),
@@ -908,9 +1157,10 @@ impl Generator<'_> {
                                 PureInput::Query(slot) => self.query(*slot, time, context)?,
                                 PureInput::Variable(slot) => self.variable(*slot, context)?,
                                 _ => {
-                                    return Err(PoseProgramError(format!(
-                                        "{context}: a channel reads an unsupported input"
-                                    )));
+                                    return Err(PoseProgramError::new(
+                                        context,
+                                        PoseProblem::UnsupportedInput,
+                                    ));
                                 }
                             };
                             let _ = write!(call, ", {argument}");
@@ -918,9 +1168,9 @@ impl Generator<'_> {
                         call.push(')');
                         Ok(call)
                     }
-                    ExprClass::State => Err(PoseProgramError(format!(
-                        "{context}: a channel runs on the CPU, which the GPU pose cannot read here"
-                    ))),
+                    ExprClass::State => {
+                        Err(PoseProgramError::new(context, PoseProblem::CpuChannel))
+                    }
                 }
             }
         }
@@ -930,7 +1180,7 @@ impl Generator<'_> {
         &self,
         slot: QuerySlot,
         time: &str,
-        context: &str,
+        context: FieldPath<'_>,
     ) -> Result<String, PoseProgramError> {
         let query = self.rig.slot_query(slot);
         if query == Some(EntityQuery::AnimTime) {
@@ -942,16 +1192,18 @@ impl Generator<'_> {
         self.inputs
             .query_value(slot)
             .map(|value| format!("input_value(ctx, {value}u)"))
-            .ok_or_else(|| PoseProgramError(format!("{context}: a query that is not a pose input")))
+            .ok_or_else(|| PoseProgramError::new(context, PoseProblem::UnknownQuery))
     }
 
-    fn variable(&self, slot: VariableSlot, context: &str) -> Result<String, PoseProgramError> {
+    fn variable(
+        &self,
+        slot: VariableSlot,
+        context: FieldPath<'_>,
+    ) -> Result<String, PoseProgramError> {
         self.inputs
             .variable_value(slot)
             .map(|value| format!("input_value(ctx, {value}u)"))
-            .ok_or_else(|| {
-                PoseProgramError(format!("{context}: a variable that is not a pose input"))
-            })
+            .ok_or_else(|| PoseProgramError::new(context, PoseProblem::UnknownVariable))
     }
 }
 
@@ -959,6 +1211,7 @@ impl Generator<'_> {
 mod tests {
     use super::*;
     use crate::entity_pack::EntityPack;
+    use mcrs_minecraft_entity_animation::PropertyDeclarations;
 
     fn make_var_rig(count: usize) -> Result<PoseProgram, PoseProgramError> {
         let mut init = Vec::new();
@@ -986,11 +1239,14 @@ mod tests {
         let animations = format!(
             "{{\"format_version\": \"1.8.0\", \"animations\": {{\"animation.many.a\": {{\"loop\": true, \"bones\": {{{anim_bones}}}}}}}}}"
         );
-        let pack = EntityPack::load([
-            ("entity/many.entity.json", entity.as_str()),
-            ("geometry/many.json", geometry.as_str()),
-            ("animations/many.animation.json", animations.as_str()),
-        ]);
+        let pack = EntityPack::load(
+            [
+                ("entity/many.entity.json", entity.as_str()),
+                ("models/many.json", geometry.as_str()),
+                ("animations/many.animation.json", animations.as_str()),
+            ],
+            &PropertyDeclarations::default(),
+        );
         assert!(pack.diagnostics.is_empty(), "{:?}", pack.diagnostics);
         let (_, entry) = pack.entity("test:many").unwrap();
         let palette: Vec<usize> = (0..entry.rig.bones.len()).collect();
@@ -1127,12 +1383,15 @@ mod tests {
             let animations = format!(
                 r#"{{"format_version": "1.8.0", "animations": {{"animation.spinner.spin": {clip}}}}}"#
             );
-            let pack = EntityPack::load([
-                ("entity/spinner.entity.json", entity.as_str()),
-                ("geometry/spinner.json", GEOMETRY),
-                ("render_controllers/spinner.json", CONTROLLERS),
-                ("animations/spinner.json", animations.as_str()),
-            ]);
+            let pack = EntityPack::load(
+                [
+                    ("entity/spinner.entity.json", entity.as_str()),
+                    ("models/spinner.json", GEOMETRY),
+                    ("render_controllers/spinner.json", CONTROLLERS),
+                    ("animations/spinner.json", animations.as_str()),
+                ],
+                &PropertyDeclarations::default(),
+            );
             assert!(
                 pack.diagnostics.is_empty(),
                 "{name}: {:?}",

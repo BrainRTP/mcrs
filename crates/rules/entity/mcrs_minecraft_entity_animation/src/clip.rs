@@ -1,0 +1,224 @@
+use mcrs_minecraft_pack_file::{FieldCompiler, FieldPath, FieldProblem, Json, JsonObject};
+use mcrs_molang::Expression;
+
+use crate::channel::Channel;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LoopMode {
+    #[default]
+    Once,
+    Loop,
+    HoldOnLastFrame,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TimeUpdate {
+    Clock,
+    Expression(Expression),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipBone {
+    pub bone: usize,
+    pub rotation: Option<Channel>,
+    pub position: Option<Channel>,
+    pub scale: Option<Channel>,
+    pub relative_to_entity: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+    pub identifier: String,
+    pub loop_mode: LoopMode,
+    pub length: f32,
+    pub time_update: TimeUpdate,
+    pub blend_weight: Expression,
+    pub override_previous: bool,
+    pub start_delay: Expression,
+    pub loop_delay: Expression,
+    pub bones: Vec<ClipBone>,
+}
+
+impl ClipBone {
+    pub(crate) fn expressions(&self) -> impl Iterator<Item = &Expression> {
+        [&self.rotation, &self.position, &self.scale]
+            .into_iter()
+            .flatten()
+            .flat_map(|channel| &channel.keyframes)
+            .flat_map(|key| key.pre.axes().into_iter().chain(key.post.axes()))
+    }
+}
+
+impl Clip {
+    pub(crate) fn play_expressions(&self) -> impl Iterator<Item = &Expression> {
+        let time_update = match &self.time_update {
+            TimeUpdate::Clock => None,
+            TimeUpdate::Expression(expression) => Some(expression),
+        };
+        [&self.start_delay, &self.loop_delay, &self.blend_weight]
+            .into_iter()
+            .chain(time_update)
+    }
+
+    pub(crate) fn channel_expressions(&self) -> impl Iterator<Item = &Expression> {
+        self.bones.iter().flat_map(ClipBone::expressions)
+    }
+
+    pub(crate) fn compile(
+        identifier: &str,
+        object: &JsonObject,
+        compiler: &mut FieldCompiler<'_>,
+        mut bone: impl FnMut(&str) -> usize,
+    ) -> Self {
+        let context = FieldPath::root(identifier);
+        let field =
+            |name: &str, default: f32, compiler: &mut FieldCompiler<'_>| match object.get(name) {
+                Some(json) => compiler.compile(json, context.child(name)),
+                None => FieldCompiler::constant(default),
+            };
+        let blend_weight = field("blend_weight", 1.0, compiler);
+        let start_delay = field("start_delay", 0.0, compiler);
+        let loop_delay = field("loop_delay", 0.0, compiler);
+        let time_update = match object.get("anim_time_update") {
+            Some(json) => {
+                TimeUpdate::Expression(compiler.compile(json, context.child("anim_time_update")))
+            }
+            None => TimeUpdate::Clock,
+        };
+        let loop_mode = match object.get("loop") {
+            None | Some(Json::Bool(false)) => LoopMode::Once,
+            Some(Json::Bool(true)) => LoopMode::Loop,
+            Some(Json::String(mode)) if mode == "hold_on_last_frame" => LoopMode::HoldOnLastFrame,
+            Some(_) => {
+                compiler.report(
+                    context,
+                    FieldProblem::InvalidField {
+                        field: "loop",
+                        expected: "a bool or `hold_on_last_frame`",
+                    },
+                );
+                LoopMode::Once
+            }
+        };
+        let override_previous = match object.get("override_previous_animation") {
+            None => false,
+            Some(Json::Bool(value)) => *value,
+            Some(_) => {
+                compiler.report(
+                    context,
+                    FieldProblem::InvalidField {
+                        field: "override_previous_animation",
+                        expected: "a bool",
+                    },
+                );
+                false
+            }
+        };
+        let bones = bones(context, object, compiler, &mut bone);
+        let length = match object.get("animation_length") {
+            Some(Json::Number(length)) if *length >= 0.0 => *length as f32,
+            other => {
+                if other.is_some() {
+                    compiler.report(
+                        context,
+                        FieldProblem::InvalidField {
+                            field: "animation_length",
+                            expected: "a number ≥ 0",
+                        },
+                    );
+                }
+                bones
+                    .iter()
+                    .flat_map(|bone| [&bone.rotation, &bone.position, &bone.scale])
+                    .flatten()
+                    .map(Channel::end)
+                    .fold(0.0, f32::max)
+            }
+        };
+        for effect in ["sound_effects", "particle_effects", "timeline"] {
+            if object
+                .get(effect)
+                .is_some_and(|json| json.as_object().is_none())
+            {
+                compiler.report(
+                    context,
+                    FieldProblem::InvalidField {
+                        field: effect,
+                        expected: "an object",
+                    },
+                );
+            }
+        }
+        Self {
+            identifier: identifier.into(),
+            loop_mode,
+            length,
+            time_update,
+            blend_weight,
+            override_previous,
+            start_delay,
+            loop_delay,
+            bones,
+        }
+    }
+}
+
+fn bones(
+    context: FieldPath<'_>,
+    clip: &JsonObject,
+    compiler: &mut FieldCompiler<'_>,
+    bone: &mut impl FnMut(&str) -> usize,
+) -> Vec<ClipBone> {
+    let Some(object) = clip.get("bones").and_then(Json::as_object) else {
+        if clip.get("bones").is_some() {
+            compiler.report(
+                context,
+                FieldProblem::InvalidField {
+                    field: "bones",
+                    expected: "an object",
+                },
+            );
+        }
+        return Vec::new();
+    };
+    let mut bones: Vec<ClipBone> = Vec::with_capacity(object.len());
+    let context = context.child("bones");
+    for (name, value) in object.iter() {
+        let context = context.child(name);
+        let Some(channels) = value.as_object() else {
+            compiler.report(context, FieldProblem::InvalidBone);
+            continue;
+        };
+        let channel = |kind: &str, compiler: &mut FieldCompiler<'_>| {
+            channels
+                .get(kind)
+                .and_then(|json| Channel::compile(json, compiler, context.child(kind)))
+        };
+        let rotation = channel("rotation", compiler);
+        let position = channel("position", compiler);
+        let scale = channel("scale", compiler);
+        let relative_to_entity = match channels.get("relative_to").and_then(Json::as_object) {
+            Some(relative) => match relative.get("rotation") {
+                Some(Json::String(target)) if target == "entity" => true,
+                _ => {
+                    compiler.report(context, FieldProblem::RelativeTo);
+                    false
+                }
+            },
+            None => false,
+        };
+        let index = bone(&name.to_ascii_lowercase());
+        let clip_bone = ClipBone {
+            bone: index,
+            rotation,
+            position,
+            scale,
+            relative_to_entity,
+        };
+        match bones.iter_mut().find(|held| held.bone == index) {
+            Some(held) => *held = clip_bone,
+            None => bones.push(clip_bone),
+        }
+    }
+    bones
+}

@@ -2,11 +2,13 @@ use bevy::ecs::schedule::SystemCondition;
 use bevy::prelude::*;
 use bevy::render::renderer::RenderDevice;
 use bevy::render::settings::WgpuLimits;
+use bevy::tasks::{AsyncComputeTaskPool, Task, futures::check_ready};
 use mcrs_minecraft_block::definition::Blocks;
 use mcrs_minecraft_client_column_cache::{ColumnChange, ColumnStore};
 use mcrs_minecraft_client_entity::{ClientEntityMotion, TrackedVelocity};
 use mcrs_minecraft_client_session::{SessionSet, session_boundary};
 use mcrs_minecraft_engine_entity_motion_state::ticked;
+use mcrs_minecraft_entity_animation::PropertyDeclarations;
 use mcrs_minecraft_entity_render::EntityRenderPlugin;
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_view::{EntityAssets, EntityViewPlugin, entity_passes};
@@ -35,11 +37,21 @@ impl Plugin for ClientEntityRenderPlugin {
                 clear_entity_assets
                     .in_set(SessionSet::Clear)
                     .run_if(session_boundary),
-                build_entity_assets
-                    .after(SessionSet::Clear)
-                    .run_if(resource_exists::<CurrentRegistries>)
-                    .run_if(resource_exists::<ActiveResourceSet>)
-                    .run_if(entity_passes),
+                (
+                    start_build
+                        .run_if(
+                            resource_exists_and_changed::<CurrentRegistries>
+                                .or_eager(resource_added::<ActiveResourceSet>),
+                        )
+                        .run_if(resource_exists::<CurrentRegistries>)
+                        .run_if(resource_exists::<ActiveResourceSet>)
+                        .run_if(entity_passes),
+                    finish_build
+                        .run_if(resource_exists::<EntityAssetsBuild>)
+                        .run_if(resource_exists::<CurrentRegistries>),
+                )
+                    .chain()
+                    .after(SessionSet::Clear),
             ),
         )
         .configure_sets(PostUpdate, EntityLightSystems.after(ClientEntityMotion))
@@ -72,44 +84,49 @@ impl Plugin for ClientEntityRenderPlugin {
     }
 }
 
+#[derive(Resource)]
+struct EntityAssetsBuild(Task<EntityAssets>);
+
 fn clear_entity_assets(mut commands: Commands) {
+    commands.remove_resource::<EntityAssetsBuild>();
     commands.remove_resource::<EntityAssets>();
 }
 
-#[derive(Default)]
-struct Built {
-    registries: Option<bevy::ecs::change_detection::Tick>,
-    generation: u32,
-}
-
-#[cfg_attr(
-    mcrs_lint,
-    expect(
-        mcrs::alloc_in_tick,
-        reason = "builds the entity assets once for each change of the registries and returns early on every other run"
-    )
-)]
-#[cfg_attr(mcrs_lint, mcrs::alloc_sites(131))]
-fn build_entity_assets(
+fn start_build(
     mut commands: Commands,
     resources: Res<ActiveResourceSet>,
     registries: Res<CurrentRegistries>,
+    properties: Res<PropertyDeclarations>,
     device: Option<Res<RenderDevice>>,
-    mut built: Local<Built>,
+    mut generation: Local<u32>,
 ) {
-    let changed = registries.last_changed();
-    if built.registries == Some(changed) {
-        return;
-    }
-    built.registries = Some(changed);
     let array_layers = device.map_or(WgpuLimits::default().max_texture_array_layers, |device| {
         device.limits().max_texture_array_layers
     });
-    built.generation = built.generation.wrapping_add(1);
-    let entity_assets =
-        EntityAssets::build(&resources, &registries, array_layers, built.generation);
-    entity_assets.log_built();
-    commands.insert_resource(entity_assets);
+    *generation = generation.wrapping_add(1);
+    let generation = *generation;
+    let resources = resources.clone();
+    let registries = registries.clone();
+    let properties = properties.clone();
+    commands.insert_resource(EntityAssetsBuild(AsyncComputeTaskPool::get().spawn(
+        async move {
+            EntityAssets::build(
+                &resources,
+                &registries,
+                &properties,
+                array_layers,
+                generation,
+            )
+        },
+    )));
+}
+
+fn finish_build(mut build: ResMut<EntityAssetsBuild>, mut commands: Commands) {
+    if let Some(assets) = check_ready(&mut build.0) {
+        commands.remove_resource::<EntityAssetsBuild>();
+        assets.log_built();
+        commands.insert_resource(assets);
+    }
 }
 
 fn add_tick_velocity(
@@ -134,5 +151,46 @@ fn advance_tick_velocities(
         if ticked(&age) {
             tick_velocity.advance(velocity.value);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::app::TaskPoolPlugin;
+    use mcrs_minecraft_engine_entity_visual::CameraMode;
+    use mcrs_minecraft_entity_view::EntityPasses;
+    use mcrs_minecraft_registry_fixtures::{registries_declaring, test_registries};
+    use mcrs_minecraft_resource_set::resource_set::ResourceSet;
+
+    use super::*;
+
+    #[test]
+    fn only_the_assets_of_the_last_registries_become_the_resource() {
+        let mut app = App::new();
+        app.add_plugins(TaskPoolPlugin::default())
+            .init_resource::<Time<Fixed>>()
+            .init_resource::<CameraMode>()
+            .add_message::<ColumnChange>()
+            .add_plugins(ClientEntityRenderPlugin)
+            .insert_resource(EntityPasses(true))
+            .insert_resource(ActiveResourceSet(ResourceSet::shared_corpus().unwrap()))
+            .insert_resource(CurrentRegistries::new(registries_declaring(Vec::new())));
+        app.update();
+        while !app.world().resource::<EntityAssetsBuild>().0.is_finished() {
+            std::thread::yield_now();
+        }
+        app.insert_resource(CurrentRegistries::new(test_registries().clone()));
+        while !app.world().contains_resource::<EntityAssets>() {
+            app.update();
+        }
+        let assets = app.world().resource::<EntityAssets>();
+        assert!(
+            assets
+                .library
+                .textures
+                .contains_key("minecraft:entity/pig/pig_cold"),
+            "the registries of the finished build have no pig variant"
+        );
+        assert!(!app.world().contains_resource::<EntityAssetsBuild>());
     }
 }

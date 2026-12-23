@@ -9,8 +9,8 @@ use mcrs_minecraft_entity_animation::{
 };
 use mcrs_minecraft_entity_gpu::{EntityGpu, FrameUniform, RigBuffer};
 use mcrs_minecraft_entity_library::{
-    CULL_VALID, Capacities, CullRecord, DefinitionTables, EntityLibrary, InputFrame, PackEntity,
-    StateRecord, TickRecord, f16_up, input_record,
+    CULL_VALID, Capacities, CullRecord, DefinitionTables, EntityLibrary, EntityPack, InputFrame,
+    MAX_LAYERS, PackEntity, StateRecord, TickRecord, f16_up, input_record,
 };
 use mcrs_minecraft_entity_view::{EntityViews, Freshness, SlotArena};
 use mcrs_minecraft_fixtures::fixture;
@@ -143,7 +143,7 @@ const STARTED_CLIPS: [(&str, Option<&str>); 4] = [
     ("idle_water", None),
 ];
 
-pub(super) const TICK: u32 = 100_000;
+const TICK: u32 = 100_000;
 
 pub(super) struct CaseQueries<'a> {
     pub(super) inputs: &'a Inputs,
@@ -213,12 +213,10 @@ fn whole_milliseconds(seconds: f64) -> f32 {
 
 fn geometry_of(case: &PoseCase) -> &'static str {
     match (case.model.as_str(), case.layer.as_str()) {
-        ("minecraft:pig", "main") => "geometry.pig",
-        ("minecraft:cold_pig", "main") => "geometry.pig.cold",
+        ("minecraft:pig" | "minecraft:cold_pig", "main" | "saddle") => "geometry.pig.v3",
         ("minecraft:pig_baby", "main") => "geometry.pig.baby",
-        ("minecraft:pig", "saddle") => "geometry.pig.saddle",
         ("minecraft:frog", "main") => "geometry.frog",
-        ("minecraft:player", "main") => "geometry.player",
+        ("minecraft:player", "main") => "geometry.humanoid.custom",
         (model, layer) => panic!("no geometry for {model} / {layer}"),
     }
 }
@@ -338,15 +336,15 @@ fn locals(transforms: &[Affine3A], parents: &[Option<usize>]) -> Vec<Affine3A> {
         .collect()
 }
 
-struct CaseSpec<'a> {
-    tables: &'a DefinitionTables,
-    definition: usize,
-    geometry: usize,
-    entity: &'a PackEntity,
-    inputs: &'a Inputs,
+pub(super) struct CaseSpec<'a> {
+    pub(super) tables: &'a DefinitionTables,
+    pub(super) definition: usize,
+    pub(super) geometries: &'a [usize],
+    pub(super) entity: &'a PackEntity,
+    pub(super) inputs: &'a Inputs,
 }
 
-fn write_case(
+pub(super) fn write_case(
     arena: &mut SlotArena,
     spec: &CaseSpec<'_>,
     animation: &mut EntityAnimation,
@@ -357,18 +355,16 @@ fn write_case(
     let age = spec.inputs.age_ticks.floor() as i32;
     let program = spec.tables.program.as_ref().unwrap();
     let uses_input = program.inputs.is_used();
+    let mut layers = [[0; 2]; MAX_LAYERS];
+    for (layer, &geometry) in layers.iter_mut().zip(spec.geometries) {
+        *layer = [spec.tables.models[geometry].unwrap(), 0];
+    }
     let state = StateRecord {
         definition: spec.definition as u16,
-        layer_mask: 1,
-        layers: [
-            [spec.tables.models[spec.geometry].unwrap(), 0],
-            [0; 2],
-            [0; 2],
-            [0; 2],
-        ],
+        layer_mask: (1 << spec.geometries.len()) - 1,
+        layers,
         hurt_start: -1e9,
         scale: f16_up(1.0),
-        section: u32::MAX,
         clock_offset: TICK as i32 - age,
         input: if uses_input { slot } else { u32::MAX },
         ..StateRecord::default()
@@ -500,12 +496,42 @@ pub(super) fn compare_with_cpu<'a>(
     (seen, worst, errors)
 }
 
+pub(super) fn pose_pass(
+    gpu: &support::Gpu,
+    library: &EntityLibrary,
+    arena: &mut SlotArena,
+) -> (EntityGpu, Capacities) {
+    let capacities = Capacities::for_cap(library.largest_rig(), 1024);
+    let mut entity_gpu = gpu.entity_gpu(library, capacities, arena.capacity());
+    run_pose_pass(gpu, &mut entity_gpu, arena);
+    (entity_gpu, capacities)
+}
+
+pub(super) fn run_pose_pass(gpu: &support::Gpu, entity_gpu: &mut EntityGpu, arena: &mut SlotArena) {
+    let upload = arena.take_upload();
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&CommandEncoderDescriptor::default());
+    entity_gpu.upload(&gpu.device, &gpu.queue, &mut encoder, upload.records());
+    let frame = FrameUniform {
+        frustum: [[0.0, 0.0, 0.0, 1.0]; 5],
+        tick: TICK,
+        partial_tick: 0.0,
+        viewport: [854.0, 480.0],
+        view: EntityViews::WORLD.frame_bit(),
+        ..FrameUniform::default()
+    };
+    entity_gpu.write_frame(&gpu.queue, &frame, upload.slot_count);
+    entity_gpu.encode_compute(&mut encoder, None, None);
+    gpu.queue.submit([encoder.finish()]);
+}
+
 #[test]
 fn the_gpu_pose_of_each_case_agrees_with_the_cpu_animation() {
     let Some(gpu) = support::Gpu::new() else {
         panic!("no adapter: the GPU pose parity needs a GPU");
     };
-    let pack = support::pack();
+    let pack = EntityPack::corpus().unwrap();
     let library = EntityLibrary::build(&pack.sources(), &[support::white_texture()], 2048);
     for definition in &library.definitions {
         assert!(
@@ -548,7 +574,7 @@ fn the_gpu_pose_of_each_case_agrees_with_the_cpu_animation() {
             &CaseSpec {
                 tables,
                 definition,
-                geometry,
+                geometries: &[geometry],
                 entity,
                 inputs,
             },
@@ -569,25 +595,7 @@ fn the_gpu_pose_of_each_case_agrees_with_the_cpu_animation() {
         );
     }
 
-    let capacities = Capacities::for_cap(&library, 1024);
-    let mut entity_gpu = gpu.entity_gpu(&library, capacities, arena.capacity());
-    let upload = arena.take_upload();
-    let mut encoder = gpu
-        .device
-        .create_command_encoder(&CommandEncoderDescriptor::default());
-    entity_gpu.upload(&gpu.device, &gpu.queue, &mut encoder, upload.records());
-    let frame = FrameUniform {
-        frustum: [[0.0, 0.0, 0.0, 1.0]; 5],
-        tick: TICK,
-        partial_tick: 0.0,
-        viewport: [854.0, 480.0],
-        view: EntityViews::WORLD.frame_bit(),
-        ..FrameUniform::default()
-    };
-    entity_gpu.write_frame(&gpu.queue, &frame, upload.slot_count);
-    entity_gpu.encode_compute(&mut encoder, None, None);
-    gpu.queue.submit([encoder.finish()]);
-
+    let (entity_gpu, capacities) = pose_pass(&gpu, &library, &mut arena);
     let (seen, worst, errors) = compare_with_cpu(&gpu, &entity_gpu, &library, capacities, &slots);
     println!(
         "{}: {seen} cases, worst error {worst:.3} of the tolerance",

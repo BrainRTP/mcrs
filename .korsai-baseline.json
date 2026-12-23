@@ -1053,11 +1053,6 @@
     },
     {
       "rule": "pub-without-workspace-user",
-      "key": "mcrs_minecraft_client_jar::asset_object::AssetObject::url",
-      "fingerprint": "72de407eb08834c4"
-    },
-    {
-      "rule": "pub-without-workspace-user",
       "key": "mcrs_minecraft_client_jar::asset_object::INDEX_OBJECTS",
       "fingerprint": "baa18d080adc978b"
     },
@@ -7145,11 +7140,6 @@
       "rule": "unwired-code",
       "key": "mcrs_minecraft_worldgen_terrain::modern_carvers::CarverBiomeTable::with_region",
       "fingerprint": "ede9318aa540215f"
-    },
-    {
-      "rule": "unwrap-on-lookup",
-      "key": "mcrs_minecraft_entity_gpu::pig_library",
-      "fingerprint": "8535482286477ae1"
     },
     {
       "rule": "unwrap-on-lookup",

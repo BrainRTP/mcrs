@@ -5,8 +5,10 @@ use mcrs_molang::{
     VariableLayout, VariableSlot, WarningKind,
 };
 
+use crate::field_path::FieldPath;
+use crate::field_problem::FieldProblem;
 use crate::json::Json;
-use crate::pack_diagnostic::{DiagnosticKind, PackDiagnostic};
+use crate::pack_diagnostic::PackDiagnostic;
 
 #[derive(Debug)]
 pub struct FieldCompiler<'a> {
@@ -46,12 +48,14 @@ impl<'a> FieldCompiler<'a> {
         Expression::Constant(Value::Number(value))
     }
 
-    pub fn report(&mut self, kind: DiagnosticKind, context: &str, message: impl Into<String>) {
-        self.diagnostics
-            .push(PackDiagnostic::new(kind, context, message));
+    pub fn report(&mut self, context: FieldPath<'_>, problem: FieldProblem) {
+        self.diagnostics.push(PackDiagnostic {
+            context: context.to_string(),
+            problem,
+        });
     }
 
-    pub fn compile(&mut self, json: &Json, context: &str) -> Expression {
+    pub fn compile(&mut self, json: &Json, context: FieldPath<'_>) -> Expression {
         self.try_compile(json, context, None)
             .unwrap_or_else(|| Self::constant(0.0))
     }
@@ -59,7 +63,7 @@ impl<'a> FieldCompiler<'a> {
     pub fn try_compile(
         &mut self,
         json: &Json,
-        context: &str,
+        context: FieldPath<'_>,
         resources: Option<&ResourceSet>,
     ) -> Option<Expression> {
         let Json::Object(object) = json else {
@@ -80,7 +84,7 @@ impl<'a> FieldCompiler<'a> {
         self.compile_source(&versioned, context, resources)
     }
 
-    pub fn compile_script(&mut self, entries: &[&str], context: &str) -> Expression {
+    pub fn compile_script(&mut self, entries: &[&str], context: FieldPath<'_>) -> Expression {
         self.compile_source(&Source::ScriptArray(entries), context, None)
             .unwrap_or_else(|| Self::constant(0.0))
     }
@@ -96,7 +100,7 @@ impl<'a> FieldCompiler<'a> {
     fn compile_source(
         &mut self,
         source: &Source<'_>,
-        context: &str,
+        context: FieldPath<'_>,
         resources: Option<&ResourceSet>,
     ) -> Option<Expression> {
         let options = CompileOptions {
@@ -107,16 +111,16 @@ impl<'a> FieldCompiler<'a> {
         };
         match mcrs_molang::compile(source, self.layout, self.registry, &options) {
             Ok(compiled) => {
-                for warning in &compiled.warnings {
+                for warning in compiled.warnings {
                     let first = match warning.kind {
                         WarningKind::UnknownQuery | WarningKind::QueryOutOfContext => {
-                            self.warned.insert(warning.name.clone())
+                            !self.warned.contains(&warning.name)
+                                && self.warned.insert(warning.name.clone())
                         }
                         _ => true,
                     };
                     if first {
-                        let message = format!("{:?} `{}`", warning.kind, warning.name);
-                        self.report(DiagnosticKind::LoadWarning, context, message);
+                        self.report(context, FieldProblem::MolangWarning(warning));
                     }
                 }
                 for slot in &compiled.expression.accesses().variables_written {
@@ -127,7 +131,7 @@ impl<'a> FieldCompiler<'a> {
             }
             Err(errors) => {
                 for error in errors {
-                    self.report(DiagnosticKind::LoadError, context, error.to_string());
+                    self.report(context, FieldProblem::Molang(error));
                 }
                 None
             }

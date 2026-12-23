@@ -45,13 +45,7 @@ fn face_corner_of(record_index: u32, corner: u32) -> FaceCorner {
     let face = record.y >> 24u;
     let entry = visible[index];
     let state = states[entry.x];
-    let mask = layer_mask(state);
-    var first_bone = entry.y;
-    for (var before = 0u; before < layer; before = before + 1u) {
-        if ((mask & (1u << before)) != 0u) {
-            first_bone = first_bone + models[layer_word(state, before) & 0xffffu].bone_count;
-        }
-    }
+    let first_bone = entry.y + layer_bone_offset(state, layer);
     let word = layer_word(state, layer);
     let model = models[word & 0xffffu];
     let variant = variants[word >> 16u];
@@ -108,7 +102,7 @@ fn vertex(
     let world = transform_point(instance.row0, instance.row1, instance.row2, corner.point);
     var out: VertexOutput;
     out.clip = frame.clip_from_relative * vec4<f32>(world, 1.0);
-    out.clip.z = out.clip.z * (1.0 + f32(corner.model_layer) * LAYER_DEPTH_STEP);
+    out.clip.z = out.clip.z * (1.0 + f32(3u - corner.model_layer) * LAYER_DEPTH_STEP);
     out.world = world;
     out.normal = transform_normal(instance.row0, instance.row1, instance.row2, corner.normal);
     out.uv = corner.uv;

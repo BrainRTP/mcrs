@@ -56,7 +56,7 @@ fn read_translation(at: u32) -> vec3<f32> {
 }
 
 fn write_model_bones(model: ModelRecord, first: u32) {
-    for (var index = 0u; index < model.bone_count; index = index + 1u) {
+    for (var index = 0u; index < model_bone_count(model); index = index + 1u) {
         let bone = bones[model.first_bone + index];
         let palette = bone.parent_palette >> 16u;
         var turn = vec3<f32>(bone.rest_x, bone.rest_y, bone.rest_z);
@@ -95,14 +95,14 @@ fn write_model_bones(model: ModelRecord, first: u32) {
     }
 }
 
-fn read_rest(state: StateRecord, mask: u32) {
+fn read_rest(state: StateRecord) {
     for (var after = 4u; after > 0u; after = after - 1u) {
         let layer = after - 1u;
-        if ((mask & (1u << layer)) == 0u) {
+        if (!writes_bones(state, layer)) {
             continue;
         }
         let model = models[layer_word(state, layer) & 0xffffu];
-        for (var index = 0u; index < model.bone_count; index = index + 1u) {
+        for (var index = 0u; index < model_bone_count(model); index = index + 1u) {
             let bone = bones[model.first_bone + index];
             let palette = bone.parent_palette >> 16u;
             if (palette < PALETTE) {
@@ -114,15 +114,12 @@ fn read_rest(state: StateRecord, mask: u32) {
 
 @compute @workgroup_size(64)
 fn pose(@builtin(global_invocation_id) id: vec3<u32>) {
-    let count = min(atomicLoad(&counters[COUNTER_VISIBLE + DEFINITION]), frame.visible_capacity);
+    let count = atomicLoad(&counters[COUNTER_VISIBLE + DEFINITION]);
     if (id.x >= count) {
         return;
     }
     let index = DEFINITION * frame.visible_capacity + id.x;
     let entry = visible[index];
-    if (entry.x == NO_SLOT) {
-        return;
-    }
     let slot = entry.x;
     let state = states[slot];
     let current = ticks[current_tick(slot)];
@@ -168,18 +165,17 @@ fn pose(@builtin(global_invocation_id) id: vec3<u32>) {
         relative_to_entity[palette] = false;
         rest[palette] = vec3<f32>(0.0);
     }
-    let mask = layer_mask(state);
     if (READS_REST) {
-        read_rest(state, mask);
+        read_rest(state);
     }
     pose_offsets(ctx);
 
     var first = entry.y;
     for (var layer = 0u; layer < 4u; layer = layer + 1u) {
-        if ((mask & (1u << layer)) != 0u) {
-            let model = models[layer_word(state, layer) & 0xffffu];
+        if (writes_bones(state, layer)) {
+            let model = models[layer_model(state, layer)];
             write_model_bones(model, first);
-            first = first + model.bone_count;
+            first = first + model_bone_count(model);
         }
     }
 

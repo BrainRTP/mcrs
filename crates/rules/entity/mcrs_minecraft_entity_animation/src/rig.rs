@@ -1,0 +1,562 @@
+use core::ops::Range;
+
+use mcrs_minecraft_pack_file::{
+    ClientEntityFile, FieldCompiler, FieldPath, FieldProblem, PackDiagnostic, SCALE_FIELDS,
+};
+use mcrs_molang::{
+    Accesses, Bank, Expression, QueryRegistry, QuerySlot, Rate, VariableLayout, VariableSlot,
+};
+
+use crate::clip::Clip;
+use crate::clip_library::ClipLibrary;
+use crate::controller::Controller;
+use crate::controller_library::ControllerLibrary;
+use crate::engine_variable::EngineVariable;
+use crate::entity_query::EntityQuery;
+use crate::play_tree::{
+    AnimateEntry, CompiledPlay, ControllerInstance, PlayTree, PlayTreeBuilder, compile_controllers,
+};
+use crate::property::PropertyDeclarations;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HostQuery {
+    pub slot: QuerySlot,
+    pub query: EntityQuery,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EngineSlot {
+    pub slot: VariableSlot,
+    pub variable: EngineVariable,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct QueryBindings {
+    pub host: Vec<HostQuery>,
+    pub delta_time: Option<QuerySlot>,
+    pub anim_time: Option<QuerySlot>,
+    pub key_frame_lerp_time: Option<QuerySlot>,
+    pub all_animations_finished: Option<QuerySlot>,
+    pub any_animation_finished: Option<QuerySlot>,
+    pub count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Evaluation {
+    EveryFrame,
+    OnChange {
+        queries: Vec<QuerySlot>,
+        variables: Vec<VariableSlot>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Script {
+    pub expressions: Vec<Expression>,
+    pub evaluation: Evaluation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ScopeRate {
+    Change,
+    Tick,
+    Frame,
+}
+
+impl From<Rate> for ScopeRate {
+    fn from(rate: Rate) -> Self {
+        match rate {
+            Rate::Constant | Rate::Load => Self::Change,
+            Rate::EntityTick => Self::Tick,
+            Rate::Frame | Rate::EntityFrame | Rate::AnimationFrame => Self::Frame,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rig {
+    pub identifier: String,
+    pub bones: Vec<String>,
+    pub clips: Vec<Clip>,
+    pub animate: Vec<AnimateEntry>,
+    pub(crate) tree: PlayTree,
+    pub(crate) weighted_sums: Vec<bool>,
+    pub(crate) initialize: Option<Expression>,
+    pub(crate) pre_animation: Option<Script>,
+    pub(crate) scale: Script,
+    pub(crate) weights: Evaluation,
+    pub(crate) layout: VariableLayout,
+    pub(crate) engine: Vec<EngineSlot>,
+    pub(crate) queries: QueryBindings,
+}
+
+impl Rig {
+    pub fn compile(
+        definition: &ClientEntityFile,
+        clip_library: &ClipLibrary,
+        controller_library: &ControllerLibrary,
+        properties: &PropertyDeclarations,
+        diagnostics: &mut Vec<PackDiagnostic>,
+    ) -> Self {
+        let mut registry = EntityQuery::registry(properties);
+        let mut layout = VariableLayout::new();
+        let mut compiler =
+            FieldCompiler::new(&mut registry, &mut layout, diagnostics).with_random_stream();
+        let identifier = definition.identifier.as_str();
+        let context = FieldPath::root(identifier);
+        let scripts = &definition.scripts;
+        for name in &definition.animations {
+            let target = name.identifier.as_str();
+            if clip_library.get(target).is_none() && controller_library.get(target).is_none() {
+                compiler.report(
+                    context.child("animations").child(&name.short_name),
+                    FieldProblem::UnknownAnimation {
+                        identifier: target.to_owned(),
+                    },
+                );
+            }
+        }
+        let initialize = (!scripts.initialize.is_empty()).then(|| {
+            let entries: Vec<&str> = scripts.initialize.iter().map(String::as_str).collect();
+            compiler.compile_script(&entries, context.child("scripts").child("initialize"))
+        });
+        let pre_animation = (!scripts.pre_animation.is_empty()).then(|| {
+            let entries: Vec<&str> = scripts.pre_animation.iter().map(String::as_str).collect();
+            compiler.compile_script(&entries, context.child("scripts").child("pre_animation"))
+        });
+        let controllers =
+            compile_controllers(definition, clip_library, controller_library, &mut compiler);
+        let scale: Vec<Expression> = scripts
+            .scale
+            .iter()
+            .zip(SCALE_FIELDS)
+            .map(|(json, name)| match json {
+                Some(json) => compiler.compile(json, context.child("scripts").child(name)),
+                None => FieldCompiler::constant(1.0),
+            })
+            .collect();
+        let CompiledPlay {
+            bones,
+            clips,
+            animate,
+            tree,
+        } = PlayTreeBuilder::new(definition, clip_library, &mut compiler, &controllers).build();
+        let tree = PlayTree {
+            controllers,
+            ..tree
+        };
+        let pre_animation =
+            pre_animation.map(|expression| Script::new(&compiler, vec![expression]));
+        let scale = Script::new(&compiler, scale);
+        let weights = weights_evaluation(&compiler, &animate, &clips, &tree);
+        let queries = bindings(&registry, properties);
+        let mut rig = Self {
+            identifier: identifier.into(),
+            bones,
+            clips,
+            animate,
+            tree,
+            weighted_sums: Vec::new(),
+            initialize,
+            pre_animation,
+            scale,
+            weights,
+            layout,
+            engine: Vec::new(),
+            queries,
+        };
+        rig.weighted_sums = rig.classify_fades();
+        rig.engine = rig.engine_slots();
+        rig
+    }
+
+    pub fn extend_scope<R>(&mut self, compile: impl FnOnce(&mut VariableLayout) -> R) -> R {
+        let compiled = compile(&mut self.layout);
+        self.engine = self.engine_slots();
+        compiled
+    }
+
+    pub fn script_queries(&self) -> impl Iterator<Item = EntityQuery> {
+        let pre_animation = self.pre_animation.iter().flat_map(|held| &held.expressions);
+        self.initialize
+            .iter()
+            .chain(pre_animation)
+            .chain(&self.scale.expressions)
+            .flat_map(|expression| &expression.accesses().queries_read)
+            .filter_map(|slot| self.slot_query(*slot))
+    }
+
+    #[must_use]
+    pub fn scope_rate(
+        &self,
+        variables: &[VariableSlot],
+        follows_change: impl Fn(EntityQuery) -> bool,
+    ) -> ScopeRate {
+        let mut script = self.pre_animation.as_ref();
+        self.evaluation_rate(&self.scale.evaluation, &mut script, &follows_change)
+            .max(self.variables_rate(variables, &mut script, &follows_change))
+    }
+
+    fn evaluation_rate<'a>(
+        &'a self,
+        evaluation: &'a Evaluation,
+        script: &mut Option<&'a Script>,
+        follows_change: &impl Fn(EntityQuery) -> bool,
+    ) -> ScopeRate {
+        let Evaluation::OnChange { queries, variables } = evaluation else {
+            return ScopeRate::Frame;
+        };
+        self.inputs_rate(queries, variables, script, follows_change)
+    }
+
+    fn inputs_rate<'a>(
+        &'a self,
+        queries: &[QuerySlot],
+        variables: &[VariableSlot],
+        script: &mut Option<&'a Script>,
+        follows_change: &impl Fn(EntityQuery) -> bool,
+    ) -> ScopeRate {
+        queries
+            .iter()
+            .map(|slot| self.slot_query(*slot))
+            .filter(|query| !query.is_some_and(follows_change))
+            .map(|query| query.map_or(ScopeRate::Frame, |query| query.rate().into()))
+            .max()
+            .unwrap_or(ScopeRate::Change)
+            .max(self.variables_rate(variables, script, follows_change))
+    }
+
+    fn variables_rate<'a>(
+        &'a self,
+        variables: &[VariableSlot],
+        script: &mut Option<&'a Script>,
+        follows_change: &impl Fn(EntityQuery) -> bool,
+    ) -> ScopeRate {
+        let mut rate = ScopeRate::Change;
+        for slot in variables {
+            let engine = self.engine.iter().find(|engine| engine.slot == *slot);
+            if let Some(engine) = engine {
+                rate = rate.max(engine.variable.rate().into());
+            } else if self.writes_while_playing(*slot) {
+                return ScopeRate::Frame;
+            } else if let Some(writer) = script.take_if(|script| script.writes(*slot)) {
+                rate = rate.max(self.evaluation_rate(&writer.evaluation, script, follows_change));
+            }
+        }
+        rate
+    }
+
+    fn engine_slots(&self) -> Vec<EngineSlot> {
+        EngineVariable::ALL
+            .into_iter()
+            .filter_map(|variable| {
+                let slot = self.layout.slot(variable.name())?;
+                (slot.bank == Bank::Number && !self.writes(slot))
+                    .then_some(EngineSlot { slot, variable })
+            })
+            .collect()
+    }
+
+    fn writes(&self, slot: VariableSlot) -> bool {
+        let scripts = self.pre_animation.iter().flat_map(|held| &held.expressions);
+        self.initialize
+            .iter()
+            .chain(scripts)
+            .any(|expression| expression.accesses().variables_written.contains(&slot))
+            || self.writes_while_playing(slot)
+    }
+
+    fn writes_while_playing(&self, slot: VariableSlot) -> bool {
+        self.playback_expressions()
+            .any(|expression| expression.accesses().variables_written.contains(&slot))
+            || self
+                .tree
+                .controllers
+                .iter()
+                .flat_map(Controller::set_variables)
+                .any(|held| held == slot)
+    }
+
+    #[must_use]
+    pub fn bone(&self, name: &str) -> Option<usize> {
+        self.bones
+            .iter()
+            .position(|bone| bone.eq_ignore_ascii_case(name))
+    }
+
+    #[must_use]
+    pub fn entry(&self, short_name: &str) -> Option<usize> {
+        self.animate.iter().position(|entry| {
+            entry.state.is_none() && entry.short_name.eq_ignore_ascii_case(short_name)
+        })
+    }
+
+    #[must_use]
+    pub fn layout(&self) -> &VariableLayout {
+        &self.layout
+    }
+
+    #[must_use]
+    pub fn slot_query(&self, slot: QuerySlot) -> Option<EntityQuery> {
+        let bindings = &self.queries;
+        if bindings.delta_time == Some(slot) {
+            return Some(EntityQuery::DeltaTime);
+        }
+        if bindings.anim_time == Some(slot) {
+            return Some(EntityQuery::AnimTime);
+        }
+        if bindings.key_frame_lerp_time == Some(slot) {
+            return Some(EntityQuery::KeyFrameLerpTime);
+        }
+        if bindings.all_animations_finished == Some(slot) {
+            return Some(EntityQuery::AllAnimationsFinished);
+        }
+        if bindings.any_animation_finished == Some(slot) {
+            return Some(EntityQuery::AnyAnimationFinished);
+        }
+        bindings
+            .host
+            .iter()
+            .find(|host| host.slot == slot)
+            .map(|host| host.query)
+    }
+
+    #[must_use]
+    pub fn changes_only_on_ticks(&self, expression: &Expression) -> bool {
+        let accesses = expression.accesses();
+        !accesses.draws_random
+            && self.inputs_rate(
+                &accesses.queries_read,
+                &accesses.variables_read,
+                &mut self.pre_animation.as_ref(),
+                &|_| false,
+            ) <= ScopeRate::Tick
+    }
+
+    #[must_use]
+    pub fn variable_changes_only_on_ticks(&self, slot: VariableSlot) -> bool {
+        self.variables_rate(&[slot], &mut self.pre_animation.as_ref(), &|_| false)
+            <= ScopeRate::Tick
+    }
+
+    #[must_use]
+    pub fn controllers_change_only_on_ticks(&self) -> bool {
+        self.instances().all(|(controller, instance)| {
+            controller
+                .states
+                .iter()
+                .all(|state| state.transitions.is_empty())
+                && self.changes_only_on_ticks(&instance.weight)
+        })
+    }
+
+    #[must_use]
+    pub fn fade_is_weighted_sum(&self, controller: usize) -> bool {
+        self.weighted_sums.get(controller).copied().unwrap_or(true)
+    }
+
+    #[must_use]
+    pub fn controller_count(&self) -> usize {
+        self.tree.instances.len()
+    }
+
+    #[must_use]
+    pub fn state_entries(&self, controller: usize, state: usize) -> Option<Range<usize>> {
+        let instance = self.tree.instances.get(controller)?;
+        Some(instance.states.get(state)?.clips.clone())
+    }
+
+    #[must_use]
+    pub fn fades_by_shortest_path(&self, controller: usize, state: usize) -> bool {
+        self.tree
+            .instances
+            .get(controller)
+            .and_then(|instance| self.tree.controllers.get(instance.controller))
+            .is_some_and(|controller| controller.shortest_path(state))
+    }
+
+    fn classify_fades(&self) -> Vec<bool> {
+        let mut weighted = vec![true; self.tree.instances.len()];
+        for index in (0..weighted.len()).rev() {
+            let exact = self.is_weighted_sum(index, &weighted);
+            if let Some(held) = weighted.get_mut(index) {
+                *held = exact;
+            }
+        }
+        weighted
+    }
+
+    fn is_weighted_sum(&self, index: usize, weighted: &[bool]) -> bool {
+        let Some(instance) = self.tree.instances.get(index) else {
+            return true;
+        };
+        let Some(controller) = self.tree.controllers.get(instance.controller) else {
+            return true;
+        };
+        controller.states.iter().enumerate().all(|(from, state)| {
+            state
+                .transitions
+                .iter()
+                .map(|transition| transition.target)
+                .filter(|to| controller.fades(from, *to))
+                .all(|to| {
+                    !self.holds_blended(index, [from, to], weighted)
+                        && self.states_add(instance, [from, to], state.shortest_path)
+                })
+        })
+    }
+
+    fn holds_blended(&self, index: usize, states: [usize; 2], weighted: &[bool]) -> bool {
+        let parent = |controller: usize| self.tree.instances.get(controller)?.parent;
+        weighted
+            .iter()
+            .enumerate()
+            .skip(index + 1)
+            .filter(|(_, weighted)| !**weighted)
+            .any(|(child, _)| {
+                core::iter::successors(parent(child), |at| parent(at.controller))
+                    .any(|at| at.controller == index && states.contains(&at.state))
+            })
+    }
+
+    fn states_add(
+        &self,
+        instance: &ControllerInstance,
+        states: [usize; 2],
+        shortest_path: bool,
+    ) -> bool {
+        let clip_bones = || {
+            states
+                .into_iter()
+                .flat_map(|state| instance.clips(state))
+                .filter_map(|entry| self.entry_clip(entry))
+                .flat_map(|clip| clip.bones.iter().map(move |bone| (clip, bone)))
+        };
+        let mut scaled = vec![false; self.bones.len()];
+        clip_bones().all(|(clip, bone)| {
+            let scales_again = bone.scale.is_some()
+                && scaled
+                    .get_mut(bone.bone)
+                    .is_some_and(|held| core::mem::replace(held, true));
+            !(clip.override_previous
+                || bone.relative_to_entity
+                || scales_again
+                || (shortest_path && bone.rotation.is_some())
+                || bone.expressions().any(|value| value.accesses().reads_this))
+        })
+    }
+
+    fn instances(&self) -> impl Iterator<Item = (&Controller, &ControllerInstance)> {
+        self.tree.instances.iter().filter_map(|instance| {
+            Some((self.tree.controllers.get(instance.controller)?, instance))
+        })
+    }
+
+    pub(crate) fn entry_clip(&self, entry: usize) -> Option<&Clip> {
+        self.clips.get(self.animate.get(entry)?.clip)
+    }
+
+    fn playback_expressions(&self) -> impl Iterator<Item = &Expression> {
+        let weights = self.animate.iter().map(|entry| &entry.weight);
+        let clips = self
+            .clips
+            .iter()
+            .flat_map(|clip| clip.play_expressions().chain(clip.channel_expressions()));
+        self.scale
+            .expressions
+            .iter()
+            .chain(weights)
+            .chain(clips)
+            .chain(self.tree.expressions())
+    }
+}
+
+fn bindings(registry: &QueryRegistry, properties: &PropertyDeclarations) -> QueryBindings {
+    let mut bindings = QueryBindings {
+        count: registry.slot_count(),
+        ..QueryBindings::default()
+    };
+    for (slot, key) in registry.slots() {
+        let Some(declaration) = registry.declaration(key.declaration) else {
+            continue;
+        };
+        let Some(query) =
+            EntityQuery::from_declaration(&declaration.name, &key.arguments, properties)
+        else {
+            continue;
+        };
+        match query {
+            EntityQuery::DeltaTime => bindings.delta_time = Some(slot),
+            EntityQuery::AnimTime => bindings.anim_time = Some(slot),
+            EntityQuery::KeyFrameLerpTime => bindings.key_frame_lerp_time = Some(slot),
+            EntityQuery::AllAnimationsFinished => bindings.all_animations_finished = Some(slot),
+            EntityQuery::AnyAnimationFinished => bindings.any_animation_finished = Some(slot),
+            query => bindings.host.push(HostQuery { slot, query }),
+        }
+    }
+    bindings
+}
+
+fn weights_evaluation(
+    compiler: &FieldCompiler<'_>,
+    animate: &[AnimateEntry],
+    clips: &[Clip],
+    tree: &PlayTree,
+) -> Evaluation {
+    let plain = animate.iter().filter(|entry| entry.state.is_none());
+    let evaluation = Evaluation::of(compiler, plain.map(|entry| &entry.weight));
+    let Evaluation::OnChange { variables, .. } = &evaluation else {
+        return evaluation;
+    };
+    let changes_between_weights = clips
+        .iter()
+        .flat_map(Clip::play_expressions)
+        .chain(tree.expressions())
+        .chain(animate.iter().map(|entry| &entry.weight))
+        .flat_map(|expression| expression.accesses().variables_written.iter().copied())
+        .chain(tree.controllers.iter().flat_map(Controller::set_variables))
+        .any(|slot| variables.contains(&slot));
+    if changes_between_weights {
+        Evaluation::EveryFrame
+    } else {
+        evaluation
+    }
+}
+
+impl Evaluation {
+    fn of<'a>(
+        compiler: &FieldCompiler<'_>,
+        expressions: impl IntoIterator<Item = &'a Expression>,
+    ) -> Self {
+        let mut accesses = Accesses::default();
+        for expression in expressions {
+            accesses.merge(expression.accesses());
+        }
+        if accesses.draws_random
+            || accesses.reads_own_write()
+            || compiler.has_other_writer(&accesses)
+        {
+            Self::EveryFrame
+        } else {
+            Self::OnChange {
+                queries: accesses.queries_read,
+                variables: accesses.variables_read,
+            }
+        }
+    }
+}
+
+impl Script {
+    fn writes(&self, slot: VariableSlot) -> bool {
+        self.expressions
+            .iter()
+            .any(|expression| expression.accesses().variables_written.contains(&slot))
+    }
+
+    fn new(compiler: &FieldCompiler<'_>, expressions: Vec<Expression>) -> Self {
+        Self {
+            evaluation: Evaluation::of(compiler, &expressions),
+            expressions,
+        }
+    }
+}

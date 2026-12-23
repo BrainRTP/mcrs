@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use crate::schedule::{Chunk, Plan, Ranges, Stepped, WORKERS};
 use crate::{
-    Artifact, AssetObject, Directory, Files, INDEX_OBJECTS, IndexLayer, JarError, Progress,
-    RELEASE, Release, VanillaDataError, font_files, lock, verify,
+    Artifact, AssetObject, Directory, Files, JarError, PinnedGroup, PinnedLayer, Progress, RELEASE,
+    Release, VanillaDataError, font_files, lock, verify,
 };
 
 const CHUNK: u64 = 1 << 20;
@@ -42,7 +42,7 @@ pub(crate) fn download_dir() -> Result<PathBuf, VanillaDataError> {
         .ok_or(VanillaDataError::NoLauncherDir)
 }
 
-pub fn candidates() -> Vec<PathBuf> {
+pub(crate) fn candidates() -> Vec<PathBuf> {
     let id = RELEASE.id;
     let installed = format!("versions/{id}/{id}.jar");
     let mut paths: Vec<PathBuf> = official_dir()
@@ -138,27 +138,30 @@ pub fn resolve(pick: impl FnMut(&str) -> bool) -> Result<Files, VanillaDataError
     Err(VanillaDataError::NotInstalled { id: RELEASE.id })
 }
 
-pub fn index_assets(objects: &str) -> IndexLayer {
+pub fn pinned_assets(group: PinnedGroup, objects: &str) -> PinnedLayer {
     let store = official_dir().map(|dir| dir.join("assets").join("objects"));
     std::thread::scope(|scope| {
-        let tasks: Vec<_> = INDEX_OBJECTS
-            .iter()
-            .map(|object| scope.spawn(|| font_object(object, objects, store.as_deref())))
+        let pinned = || group.objects().iter();
+        let tasks: Vec<_> = pinned()
+            .map(|object| {
+                let url = group.url(object, objects);
+                let store = store.as_deref();
+                scope.spawn(move || pinned_object(object, &url, store))
+            })
             .collect();
-        IndexLayer::gather(INDEX_OBJECTS.iter().zip(tasks).map(|(object, task)| {
-            let bytes = task
-                .join()
-                .unwrap_or_else(|_| Err("the fetch panicked".to_owned()));
-            (object, bytes)
-        }))
+        PinnedLayer::gather(
+            group,
+            pinned().zip(tasks).map(|(object, task)| {
+                let bytes = task
+                    .join()
+                    .unwrap_or_else(|_| Err("the fetch panicked".to_owned()));
+                (object, bytes)
+            }),
+        )
     })
 }
 
-fn font_object(
-    object: &AssetObject,
-    objects: &str,
-    store: Option<&Path>,
-) -> Result<Vec<u8>, String> {
+fn pinned_object(object: &AssetObject, url: &str, store: Option<&Path>) -> Result<Vec<u8>, String> {
     let kept = store.map(|store| store.join(object.directory()).join(object.sha1));
     if let Some(bytes) = kept
         .as_ref()
@@ -167,17 +170,16 @@ fn font_object(
     {
         return Ok(bytes);
     }
-    let bytes = fetch_object(object, objects)?;
+    let bytes = fetch_object(object, url)?;
     if let Some(path) = &kept
         && let Err(error) = keep_object(path, &bytes)
     {
-        tracing::warn!(path = %path.display(), "cannot keep a font object: {error}");
+        tracing::warn!(path = %path.display(), "cannot keep a pinned object: {error}");
     }
     Ok(bytes)
 }
 
-fn fetch_object(object: &AssetObject, objects: &str) -> Result<Vec<u8>, String> {
-    let url = object.url(objects);
+fn fetch_object(object: &AssetObject, url: &str) -> Result<Vec<u8>, String> {
     let agent = agent_with(OBJECT_BODY_TIMEOUT);
     let mut backoff = FIRST_BACKOFF;
     let mut failure = String::new();
@@ -187,7 +189,7 @@ fn fetch_object(object: &AssetObject, objects: &str) -> Result<Vec<u8>, String> 
             backoff = (backoff * 2).min(MAX_BACKOFF);
         }
         let body = agent
-            .get(&url)
+            .get(url)
             .call()
             .map_err(|error| error.to_string())
             .and_then(|response| {
@@ -203,7 +205,7 @@ fn fetch_object(object: &AssetObject, objects: &str) -> Result<Vec<u8>, String> 
             Ok(_) => failure = "it is not the pinned object".to_owned(),
             Err(error) => failure = error,
         }
-        tracing::debug!(%url, attempt, "a font object failed: {failure}");
+        tracing::debug!(%url, attempt, "a pinned object failed: {failure}");
     }
     Err(format!("{url}: {failure}"))
 }
