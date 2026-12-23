@@ -50,9 +50,11 @@ impl Plugin for ConfigurationStatePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<NetworkCompressionThreshold>();
         app.add_systems(
-            bevy_app::FixedPreUpdate,
+            Update,
             start_configuration()
-                .after(mcrs_minecraft_engine_connection::NetworkSet::SpawnConnections),
+                .after(mcrs_minecraft_engine_connection::run_event_loop)
+                .after(crate::login::finish_awaiting_logins)
+                .before(crate::join_sources::request_joins),
         );
         app.add_observer(on_known_packs_response);
         app.add_observer(on_configuration_ack);
@@ -156,6 +158,7 @@ fn on_configuration_enter(
         writer.write_packet(&ClientboundSelectKnownPacks {
             known_packs: offered.iter().map(offered_pack).collect(),
         });
+        con.raw.send_written();
         commands
             .entity(entity)
             .try_insert(ConfigurationStep::KnownPacks(offered));
@@ -196,6 +199,7 @@ fn on_known_packs_response(
         debug!("the registries are not sent: {error}");
         return;
     }
+    con.raw.send_written();
 
     step.set_if_neq(ConfigurationStep::Preparing);
 }
@@ -208,6 +212,7 @@ fn finish(
     con.raw
         .writer(buffers)
         .write_packet(&ClientboundFinishConfiguration);
+    con.raw.send_written();
     con.raw.check_play_moves();
     step.set_if_neq(ConfigurationStep::Finishing);
 }

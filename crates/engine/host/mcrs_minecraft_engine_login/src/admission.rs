@@ -207,6 +207,7 @@ impl Admission<'_, '_> {
                 .entity(connection)
                 .try_insert(LoginState::Accepted);
         }
+        con.raw.send_written();
     }
 }
 
