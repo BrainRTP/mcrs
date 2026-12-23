@@ -35,6 +35,7 @@ use crate::online_login::{
 };
 use crate::session_state::{LoginState, SessionsById};
 use crate::singleplayer_profile::hello_profile;
+use mcrs_minecraft_engine_bus::DisconnectCause;
 use mcrs_minecraft_engine_tick::BirthClock;
 
 use mcrs_minecraft_engine_bridge::{Departing, HostAnchorRef, SessionBundle};
@@ -143,7 +144,11 @@ pub(crate) fn handle_hello_packet(
     };
     if !is_valid_player_name(&pkt.username) {
         tracing::info!(name = ?pkt.username.0, "login refused: invalid characters in username");
-        con.kick(commands.entity(event.entity), invalid_player_name_reason());
+        con.kick(
+            commands.entity(event.entity),
+            DisconnectCause::InvalidName,
+            invalid_player_name_reason(),
+        );
         return;
     }
     if forwarding.is_some() {
@@ -160,13 +165,25 @@ pub(crate) fn handle_hello_packet(
             Ok(started) => {
                 commands.entity(event.entity).try_insert(started);
             }
-            Err(reason) => con.kick(commands.entity(event.entity), reason),
+            Err(reason) => {
+                con.kick(
+                    commands.entity(event.entity),
+                    DisconnectCause::Internal,
+                    reason,
+                );
+            }
         }
         return;
     }
     match hello_profile(&pkt.username, host, peer) {
         Ok(profile) => request_auth(commands, event.entity, profile),
-        Err(reason) => con.kick(commands.entity(event.entity), reason),
+        Err(reason) => {
+            con.kick(
+                commands.entity(event.entity),
+                DisconnectCause::NotVerified,
+                reason,
+            );
+        }
     }
 }
 
@@ -188,7 +205,11 @@ pub(crate) fn handle_custom_query_answer(
         Ok(player) => player,
         Err(refusal) => {
             tracing::info!(?refusal, "login refused: forwarding answer");
-            con.kick(commands.entity(connection), refusal.reason());
+            con.kick(
+                commands.entity(connection),
+                DisconnectCause::Forwarding,
+                refusal.reason(),
+            );
             return;
         }
     };
@@ -236,7 +257,11 @@ fn end_slow_logins(
             continue;
         }
         tracing::info!(name = ?profile.map(|profile| &profile.username), "login timed out");
-        con.kick(commands.entity(connection), slow_login_reason());
+        con.kick(
+            commands.entity(connection),
+            DisconnectCause::LoginTimedOut,
+            slow_login_reason(),
+        );
         let (Some(LoginState::AwaitingDeparture), Some(profile)) = (login, profile) else {
             continue;
         };
@@ -291,6 +316,7 @@ pub(crate) fn handle_login_acknowledged(
     if login != Some(&LoginState::Accepted) {
         con.kick(
             commands.entity(event.entity),
+            DisconnectCause::UnexpectedPacket,
             premature_acknowledgement_reason(),
         );
         return;

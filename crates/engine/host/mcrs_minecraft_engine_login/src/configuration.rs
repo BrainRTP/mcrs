@@ -17,6 +17,7 @@ use bevy_ecs::system::{Local, Res};
 use bevy_state::prelude::in_state;
 use mcrs_minecraft_assets::AppState;
 use mcrs_minecraft_engine_bridge::{HostAnchorRef, SessionConnection};
+use mcrs_minecraft_engine_bus::DisconnectCause;
 use mcrs_minecraft_engine_channel::JoinPrepared;
 use mcrs_minecraft_engine_connection::{ConnectionBuffers, ServerSideConnection};
 use mcrs_minecraft_engine_dimension::DimensionList;
@@ -244,6 +245,7 @@ fn finish_prepared_joins(
 fn refuse_out_of_step(mut commands: Commands, connection: Entity, con: &mut ServerSideConnection) {
     con.kick(
         commands.entity(connection),
+        DisconnectCause::UnexpectedPacket,
         Text::translate("disconnect.packetError", Vec::new()),
     );
 }
@@ -298,7 +300,11 @@ fn begin_entry(
     }
     let in_play = |connection| states.get(connection) == Ok(&ConnectionState::Game);
     if sessions.in_world(profile.id, Some(own), in_play) {
-        con.kick(commands.entity(due.connection), duplicate_login_reason());
+        con.kick(
+            commands.entity(due.connection),
+            DisconnectCause::DuplicateLogin,
+            duplicate_login_reason(),
+        );
         return;
     }
     request_entry(commands, due.connection);

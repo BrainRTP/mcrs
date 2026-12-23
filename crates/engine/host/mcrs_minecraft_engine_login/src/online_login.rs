@@ -36,6 +36,7 @@ use crate::has_joined_stage::{HasJoinedAnswer, HasJoinedInput, HasJoinedJob, Has
 use crate::login_clock::elapsed;
 use crate::login_settings::LoginSettings;
 use crate::singleplayer_profile::{claims_host, hello_profile, unverified_reason};
+use mcrs_minecraft_engine_bus::DisconnectCause;
 use mcrs_minecraft_engine_tick::BirthClock;
 
 #[derive(Debug)]
@@ -234,7 +235,11 @@ fn start_key_task(
 ) {
     let Some(task) = task else {
         let reason = internal_exception("no task pool for the key exchange");
-        con.kick(commands.entity(connection), reason);
+        con.kick(
+            commands.entity(connection),
+            DisconnectCause::Internal,
+            reason,
+        );
         return;
     };
     commands
@@ -251,7 +256,11 @@ fn unexpected_packet(
 ) {
     tracing::info!(packet, "login refused: packet in the wrong state");
     let reason = internal_exception(format_args!("unexpected {packet}"));
-    con.kick(commands.entity(connection), reason);
+    con.kick(
+        commands.entity(connection),
+        DisconnectCause::UnexpectedPacket,
+        reason,
+    );
 }
 
 pub(crate) fn handle_key_packet(
@@ -349,6 +358,7 @@ pub(crate) fn complete_key_exchange(
             }
             con.kick(
                 commands.entity(connection),
+                DisconnectCause::KeyExchange,
                 internal_exception(KEY_EXCHANGE_FAILED),
             );
             return;
@@ -427,18 +437,30 @@ pub(crate) fn complete_has_joined_call(
         _ if host.is_some() => match hello_profile(&name, host.as_deref(), con.peer()) {
             Ok(profile) => profile,
             Err(reason) => {
-                con.kick(commands.entity(connection), reason);
+                con.kick(
+                    commands.entity(connection),
+                    DisconnectCause::NotVerified,
+                    reason,
+                );
                 return;
             }
         },
         HasJoinedClass::Unavailable => {
             tracing::info!(%name, "login refused: the session server is unavailable");
-            con.kick(commands.entity(connection), authservers_down_reason());
+            con.kick(
+                commands.entity(connection),
+                DisconnectCause::SessionServerUnavailable,
+                authservers_down_reason(),
+            );
             return;
         }
         HasJoinedClass::NotVerified => {
             tracing::info!(%name, "login refused: the session server did not confirm the join");
-            con.kick(commands.entity(connection), unverified_reason());
+            con.kick(
+                commands.entity(connection),
+                DisconnectCause::NotVerified,
+                unverified_reason(),
+            );
             return;
         }
     };

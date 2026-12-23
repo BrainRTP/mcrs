@@ -51,6 +51,7 @@ pub fn run_pending_flush(world: &mut World) {
 }
 
 use bytes::Bytes;
+use mcrs_minecraft_engine_bus::DisconnectCause;
 use mcrs_minecraft_engine_connection::{BridgeTelemetry, PacketKind};
 use mcrs_minecraft_engine_connection::{ConnectionBuffers, NetworkRuntime, ServerSideConnection};
 use mcrs_minecraft_engine_connection::{InboundPacketRate, InboundRateLimit};
@@ -425,7 +426,7 @@ fn dispatch_listed(
         let Ok((entity, queue, mut conn, ..)) = players.get_mut(entity) else {
             return false;
         };
-        let writable = ready_to_write(entity, &mut conn, commands.reborrow(), telemetry, wakes);
+        let writable = ready_to_write(entity, &mut conn, commands.reborrow(), wakes);
         if writable {
             count_recipients(&queue, &conn.raw, frames);
         }
@@ -436,6 +437,7 @@ fn dispatch_listed(
         else {
             continue;
         };
+        let started = Instant::now();
         let layer_one = probes
             .filter(|_| {
                 anchor
@@ -444,14 +446,14 @@ fn dispatch_listed(
             })
             .map(|probes| LayerOne {
                 probes: probes.into_inner(),
-                at: Instant::now(),
+                at: started,
                 flush,
             });
         if let Some(layer_one) = &layer_one
             && layer_one.probes.overdue()
         {
             let reason = Text::translate("disconnect.timeout", []);
-            conn.kick(commands.entity(entity), reason);
+            conn.kick(commands.entity(entity), DisconnectCause::TimedOut, reason);
             continue;
         }
         write_queue(
@@ -463,6 +465,7 @@ fn dispatch_listed(
             buffers,
             layer_one,
         );
+        queue.count_write(started.elapsed());
         conn.raw.send_written_deferred(wakes);
         if conn.raw.unsent_bytes() > 0 {
             left_behind.push(entity);
@@ -488,11 +491,10 @@ fn ready_to_write(
     entity: Entity,
     conn: &mut ServerSideConnection,
     mut commands: Commands<'_, '_>,
-    telemetry: &mut BridgeTelemetry,
     wakes: &mut WriterWakes,
 ) -> bool {
     if let Some(end) = conn.raw.end() {
-        conn.close(commands.entity(entity), end, telemetry);
+        conn.close(commands.entity(entity), end);
         return false;
     }
 
@@ -505,8 +507,7 @@ fn ready_to_write(
             "kick: the unsent bytes are over the limit"
         );
         conn.raw.discard_unsent();
-        commands.entity(entity).try_despawn();
-        telemetry.kick_overflow_total += 1;
+        conn.end(commands.entity(entity), DisconnectCause::Overflow);
         return false;
     }
     true
@@ -537,6 +538,7 @@ fn write_queue(
     let OutboundQueue {
         packets,
         chat_index,
+        ..
     } = queue;
     for queued in packets.drain(..) {
         trace!(
@@ -578,7 +580,7 @@ fn write_queue(
                         payload,
                         PacketPayload::Respawn(_)
                             | PacketPayload::PlayerLogin(_)
-                            | PacketPayload::Disconnect(_)
+                            | PacketPayload::Disconnect { .. }
                     ) {
                         raw.fence();
                     }
@@ -696,7 +698,7 @@ where
         PacketPayload::LevelEvent(p) => sink.write_packet_fallible(&p),
         PacketPayload::BlockChangedAck(p) => sink.write_packet_fallible(&p),
         PacketPayload::BlockDestruction(p) => sink.write_packet_fallible(&p),
-        PacketPayload::Disconnect(reason) => {
+        PacketPayload::Disconnect { reason, .. } => {
             sink.write_packet_fallible(&ClientboundDisconnect { reason })
         }
         PacketPayload::ChunkUnload(p) => sink.write_packet_fallible(&p),
@@ -796,7 +798,6 @@ pub fn bridge_inbound(
     mut commands: Commands,
     sessions: Query<(&Session, &SessionPlacement)>,
     mut dim_inputs: ResMut<DimInputs>,
-    mut telemetry: ResMut<BridgeTelemetry>,
     mut dispatcher: ResMut<PacketDispatcher>,
     mut reports: Local<Vec<Report>>,
 ) {
@@ -810,18 +811,13 @@ pub fn bridge_inbound(
             .map(|(&Session(session), placement)| (session, placement.place()));
         if let Some((_, Place::Joining(_))) = placed {
             if let Some(end) = conn.raw.reader_end() {
-                conn.close(commands.entity(entity), end, &mut telemetry);
+                conn.close(commands.entity(entity), end);
             }
             continue;
         }
 
         for _ in 0..PACKETS_PER_PASS {
-            let Some(pkt) = conn.receive(
-                commands.entity(entity),
-                &mut rate,
-                rate_limit,
-                &mut telemetry,
-            ) else {
+            let Some(pkt) = conn.receive(commands.entity(entity), &mut rate, rate_limit) else {
                 break;
             };
 
@@ -847,7 +843,11 @@ pub fn bridge_inbound(
             if let Action::Disconnect(refused) = action {
                 match refused.translation_key() {
                     Some(key) => {
-                        conn.kick(commands.entity(entity), Text::translate(key, []));
+                        conn.kick(
+                            commands.entity(entity),
+                            DisconnectCause::IllegalMove,
+                            Text::translate(key, []),
+                        );
                     }
                     None => conn.reject(
                         commands.entity(entity),

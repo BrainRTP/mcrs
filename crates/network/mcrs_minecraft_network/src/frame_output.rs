@@ -177,12 +177,13 @@ impl WireChunk {
     }
 }
 
-struct Unsent<'a> {
+struct Unsent<'a, S> {
     framed: &'a [u8],
     chunks: &'a mut VecDeque<WireChunk>,
+    sent: S,
 }
 
-impl Buf for Unsent<'_> {
+impl<S: FnMut(usize)> Buf for Unsent<'_, S> {
     fn remaining(&self) -> usize {
         self.chunks
             .iter()
@@ -209,6 +210,7 @@ impl Buf for Unsent<'_> {
     }
 
     fn advance(&mut self, mut written: usize) {
+        (self.sent)(written);
         while let Some(chunk) = self.chunks.front_mut() {
             let len = chunk.bytes(self.framed).len();
             if written < len {
@@ -262,10 +264,12 @@ impl FrameChunks {
     pub(crate) async fn write_to<W: AsyncWrite + Unpin>(
         &mut self,
         writer: &mut W,
+        sent: impl FnMut(usize),
     ) -> io::Result<()> {
         let mut unsent = Unsent {
             framed: self.encoder.framed(),
             chunks: &mut self.chunks,
+            sent,
         };
         writer.write_all_buf(&mut unsent).await?;
         self.encoder.clear();
@@ -470,6 +474,7 @@ mod tests {
             let mut unsent = Unsent {
                 framed: &framed,
                 chunks: &mut chunks,
+                sent: |_| {},
             };
             let mut sent = Vec::new();
             while unsent.has_remaining() {

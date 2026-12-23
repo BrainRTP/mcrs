@@ -7,8 +7,9 @@ use bevy_ecs::prelude::Query;
 use bevy_ecs::query::Without;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::system::{Commands, In, Res, ResMut, SystemParam};
+use mcrs_minecraft_engine_bus::DisconnectCause;
 use mcrs_minecraft_engine_connection::ServerSideConnection;
-use mcrs_minecraft_engine_connection::server_side_connection_event::Auth;
+use mcrs_minecraft_engine_connection::server_side_connection_event::{Auth, LoginRefusal};
 use mcrs_minecraft_engine_shared::GameProfile;
 use mcrs_minecraft_network::Peer;
 use mcrs_minecraft_network_server::TokenBucket;
@@ -82,9 +83,9 @@ pub(crate) fn admit_login(
         return;
     };
     let refusal = refusal.or_else(|| admission.limit_refusal(con.peer(), profile.id));
-    if let Some(reason) = refusal {
+    if let Some(LoginRefusal { cause, reason }) = refusal {
         tracing::info!(name = %profile.username, "login refused: {reason:?}");
-        con.kick(admission.commands.entity(connection), reason);
+        con.kick(admission.commands.entity(connection), cause, reason);
         return;
     }
     admission.admit(connection, &mut con, profile);
@@ -129,14 +130,17 @@ pub(crate) struct Admission<'w, 's> {
 }
 
 impl Admission<'_, '_> {
-    fn limit_refusal(&mut self, peer: Peer, id: uuid::Uuid) -> Option<Text> {
+    fn limit_refusal(&mut self, peer: Peer, id: uuid::Uuid) -> Option<LoginRefusal> {
         let joined = || {
             self.session_connections
                 .iter()
                 .filter(|(.., profile)| profile.id != id)
         };
         if joined().count() >= self.limits.max_players as usize {
-            return Some(server_full_reason());
+            return Some(LoginRefusal {
+                cause: DisconnectCause::ServerFull,
+                reason: server_full_reason(),
+            });
         }
         let ip = peer.known_ip().filter(|ip| !ip.is_loopback())?;
         if let Some(cap) = self.limits.per_ip {
@@ -144,7 +148,10 @@ impl Admission<'_, '_> {
                 .filter(|(con, ..)| con.peer().known_ip() == Some(ip))
                 .count();
             if from_ip >= cap as usize {
-                return Some(too_many_connections_reason());
+                return Some(LoginRefusal {
+                    cause: DisconnectCause::TooManyConnections,
+                    reason: too_many_connections_reason(),
+                });
             }
         }
         if let Some(rate) = self.limits.join_rate {
@@ -158,7 +165,10 @@ impl Admission<'_, '_> {
                 .entry(ip)
                 .or_insert_with(|| TokenBucket::new(rate.capacity));
             if !bucket.consume(rate.capacity, refill) {
-                return Some(too_many_logins_reason());
+                return Some(LoginRefusal {
+                    cause: DisconnectCause::TooManyLogins,
+                    reason: too_many_logins_reason(),
+                });
             }
         }
         None
@@ -182,6 +192,7 @@ impl Admission<'_, '_> {
                 tracing::info!(name = %profile.username, "a new login under the same id ends the session");
                 other.kick(
                     self.commands.entity(other_connection),
+                    DisconnectCause::ReplacedByLogin,
                     duplicate_login_reason(),
                 );
             }

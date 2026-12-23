@@ -12,9 +12,10 @@ use crate::outbound::{
 use crate::packet_io_error::PacketIoError;
 use crate::session_end::{ConnectionPackets, EndReason, KeepAliveSource, SendError};
 use crate::shared_frames::{FrameTarget, SharedAppend, SharedFrame, SharedFrames, SharedOutput};
+use crate::traffic::count;
 #[cfg(not(target_family = "wasm"))]
 use crate::writer_wakes::WriterWakes;
-use crate::{Instant, ReceivedPacket};
+use crate::{Instant, ReceivedPacket, Traffic, TrafficMeter};
 use bytes::{Bytes, BytesMut};
 use mcrs_minecraft_cipher::{StreamDecryptor, StreamEncryptor, StreamKey};
 use mcrs_minecraft_key_exchange::StreamKeyPair;
@@ -308,6 +309,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PacketIo<S> {
             let _ = inbound_switch.send(InboundSwitch::Resume(Box::new(cipher)));
         }
         let (answer_sender, answer) = watch::channel(None);
+        let (traffic_sender, traffic) = watch::channel(Traffic::default());
         let beats = own
             .as_ref()
             .is_some_and(|own| own.keep_alive == KeepAliveSource::Connection)
@@ -324,6 +326,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PacketIo<S> {
             writer: PacedWriter {
                 sink: writer,
                 stall: (from_client && HAS_TIMER).then_some(STALLED_WRITE),
+                traffic: traffic_sender.clone(),
             },
             frames: FrameWriter::new(self.enc, self.outbound, transform.clone())
                 .with_cipher(self.outbound_cipher)
@@ -340,6 +343,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PacketIo<S> {
             transform,
             state: from_client.then_some(ConnectionState::Login),
             answers,
+            traffic: traffic_sender,
         };
         #[cfg(not(target_family = "wasm"))]
         {
@@ -378,6 +382,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PacketIo<S> {
             play_switch: None,
             queue,
             answer,
+            traffic,
         }
     }
 }
@@ -419,6 +424,7 @@ struct FrameReader<T> {
     transform: T,
     state: Option<ConnectionState>,
     answers: Option<AnswerCheck>,
+    traffic: watch::Sender<Traffic>,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -470,6 +476,7 @@ async fn read_frames<R: AsyncRead + Unpin, T: FrameTransform>(
         mut transform,
         state: client_state,
         answers,
+        traffic,
     } = frames;
     let mut raw = BytesMut::new();
     let mut state = InboundState::new(compression, client_state);
@@ -498,13 +505,22 @@ async fn read_frames<R: AsyncRead + Unpin, T: FrameTransform>(
                 let start = raw.len();
                 match reader.read_buf(&mut raw).await {
                     Ok(0) => return EndReason::PeerClosed,
-                    Ok(_) => state.decrypt_from(&mut raw, start),
+                    Ok(read) => {
+                        count(&traffic, |traffic| {
+                            traffic.received_bytes =
+                                traffic.received_bytes.saturating_add(read as u64);
+                        });
+                        state.decrypt_from(&mut raw, start);
+                    }
                     Err(error) => return EndReason::Io(error.kind()),
                 }
                 continue;
             }
             Err(error) => return EndReason::Frame(error),
         };
+        count(&traffic, |traffic| {
+            traffic.received_frames = traffic.received_frames.saturating_add(1);
+        });
         sources = sources.saturating_add(1);
         match transform.inbound(&frame, &mut translated, &mut buffers) {
             Ok(Translated::Unchanged) => translated.push(frame),
@@ -782,7 +798,9 @@ async fn write_batches<W: AsyncWrite + Unpin, T: FrameTransform>(
         idle = matches!(next, Err(TryRecvError::Empty));
         match next {
             Ok(batch) => {
+                let started = Instant::now();
                 let stop = frames.frame(batch);
+                writer.count_framing(started.elapsed());
                 writer.deliver(&mut frames, stop, end).await?;
                 if stop.is_some() {
                     return Ok(());
@@ -817,6 +835,7 @@ async fn next_beat(heartbeat: Option<&mut Heartbeat>, signal: &Notify, idle: boo
 struct PacedWriter<W> {
     sink: W,
     stall: Option<Duration>,
+    traffic: watch::Sender<Traffic>,
 }
 
 impl<W: AsyncWrite + Unpin> PacedWriter<W> {
@@ -838,7 +857,22 @@ impl<W: AsyncWrite + Unpin> PacedWriter<W> {
         &mut self,
         frames: &mut FrameWriter<T>,
     ) -> Result<(), EndReason> {
-        in_time(self.stall, frames.write_to(&mut self.sink)).await
+        let made = frames.take_frames();
+        count(&self.traffic, |traffic| {
+            traffic.sent_frames = traffic.sent_frames.saturating_add(made);
+        });
+        let count_sent = |bytes: usize| {
+            count(&self.traffic, |traffic| {
+                traffic.sent_bytes = traffic.sent_bytes.saturating_add(bytes as u64);
+            });
+        };
+        in_time(self.stall, frames.write_to(&mut self.sink, count_sent)).await
+    }
+
+    fn count_framing(&self, spent: Duration) {
+        count(&self.traffic, |traffic| {
+            traffic.framing = traffic.framing.saturating_add(spent);
+        });
     }
 
     async fn flush(&mut self) -> Result<(), EndReason> {
@@ -903,6 +937,7 @@ pub struct RawConnection<T = Identity> {
     inbound_switch: Option<mpsc::UnboundedSender<InboundSwitch>>,
     play_switch: Option<mpsc::UnboundedSender<InboundSwitch>>,
     answer: watch::Receiver<Option<Answer>>,
+    traffic: watch::Receiver<Traffic>,
 }
 
 struct HandOver {
@@ -998,6 +1033,7 @@ impl<T: FrameTransform + Default> RawConnection<T> {
             play_switch: None,
             queue: WriterQueue::default(),
             answer: watch::channel(None).1,
+            traffic: watch::channel(Traffic::default()).1,
         };
         (
             raw,
@@ -1045,6 +1081,11 @@ impl<T: FrameTransform> RawConnection<T> {
 
     pub fn unsent_bytes(&self) -> usize {
         self.queue.closed_bytes()
+    }
+
+    #[must_use]
+    pub fn traffic(&self) -> TrafficMeter {
+        TrafficMeter::new(self.traffic.clone())
     }
 
     #[must_use]
@@ -1548,6 +1589,7 @@ mod tests {
             transform: Identity,
             state: None,
             answers: None,
+            traffic: watch::channel(Traffic::default()).0,
         }
     }
 
