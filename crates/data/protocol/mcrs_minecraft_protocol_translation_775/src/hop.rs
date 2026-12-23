@@ -46,7 +46,7 @@ const DOWN: &[HookRow<()>] = &[
         Phase::Configuration,
         configuration_source::REGISTRY_DATA,
         |c, f| {
-            c.session.dimensions.read_dimension_types(f.body)?;
+            c.session.registries.read_dimension_types(f.body)?;
             registry_data(c, f, no_before, configuration::entry)
         },
     ),
@@ -58,7 +58,7 @@ const DOWN: &[HookRow<()>] = &[
     HookRow::play(source::LOGIN, clientbound::login),
     HookRow::play(source::RESPAWN, clientbound::respawn),
     HookRow::play(source::LEVEL_CHUNK_WITH_LIGHT, |c, f| {
-        chunk::level_chunk(c.hop, c.session, f.body, &mut c.out).map(|()| Handled::Done)
+        chunk::level_chunk(c.hop, c.session, c.rebuilt, f.body, &mut c.out).map(|()| Handled::Done)
     }),
     HookRow::play(source::BLOCK_ENTITY_DATA, |c, f| {
         block_entity_data(
@@ -71,7 +71,7 @@ const DOWN: &[HookRow<()>] = &[
         )
     }),
     HookRow::play(source::BLOCK_UPDATE, |c, f| {
-        chunk::block_update(c.hop, &mut c.session.edits, f.body, &mut c.out).map(|()| Handled::Done)
+        chunk::block_update(c.hop, f.body, &mut c.out).map(|()| Handled::Done)
     }),
     HookRow::play(source::SECTION_BLOCKS_UPDATE, chunk::section_blocks_update),
     HookRow::play(source::BLOCK_EVENT, chunk::block_event),

@@ -263,7 +263,7 @@
 1160: { state: partial, title: "Split the client GUI into crates by screen" }
 1161: { state: wip, title: "Pack layering: decide where configured extra data packs sit relative to mcrs and beta packs" }
 1175: { state: works, title: "Worldgen preview: write the area as region files and its climate as JSON" }
-1180: { state: wip, title: "Tick systems read the wall clock through column streams and the bridge" }
+1180: { state: partial, title: "Tick systems read the wall clock through column streams and the bridge" }
 1181: { state: works }
 1182: { state: wip, title: "Lint facts go stale when the lint driver changes" }
 1183: { state: wip, title: "ecs-lint does not follow calls into crates without Bevy" }

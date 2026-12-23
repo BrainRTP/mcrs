@@ -5,20 +5,12 @@ use bevy_ecs::prelude::Commands;
 use bevy_ecs::system::{Populated, Res};
 use mcrs_minecraft_engine_packet_events::PacketDispatcher;
 use mcrs_minecraft_protocol::ConnectionState;
-use tracing::warn;
 
 pub const PRE_GAME_FRAMES_PER_PASS: usize = 16;
 
 #[cfg_attr(
     feature = "telemetry-tracy",
     tracing::instrument(name = "network::process_received_packet", skip_all)
-)]
-#[cfg_attr(
-    mcrs_lint,
-    expect(
-        mcrs::blocking_in_system,
-        reason = "the hand-off stamp measures wall-clock time for the stalled-writer check, which must not depend on the game clock"
-    )
 )]
 #[cfg_attr(
     mcrs_lint,
@@ -46,38 +38,26 @@ pub fn run_event_loop(
             continue;
         }
         for _ in 0..PRE_GAME_FRAMES_PER_PASS {
-            match conn.raw.try_recv() {
-                Ok(Some(pkt)) => {
-                    if !rate.count(pkt.timestamp, rate_limit) {
-                        conn.kick(InboundRateLimit::reason());
-                        commands.entity(entity).remove::<ServerSideConnection>();
-                        telemetry.kick_flood_total += 1;
-                        break;
-                    }
-                    match dispatcher.dispatch_for(conn.raw.profile(), state, pkt.id, &pkt.payload) {
-                        Ok(Some(trigger)) => trigger.raise_arrived(
-                            commands.reborrow(),
-                            entity,
-                            pkt.payload,
-                            pkt.timestamp,
-                        ),
-                        Ok(None) => {}
-                        Err(malformed) => {
-                            conn.reject(&malformed);
-                            commands.entity(entity).remove::<ServerSideConnection>();
-                            break;
-                        }
-                    }
-                    if dispatcher.ends_state(state, pkt.id) {
-                        break;
-                    }
+            let Some(pkt) = conn.receive(
+                commands.entity(entity),
+                &mut rate,
+                rate_limit,
+                &mut telemetry,
+            ) else {
+                break;
+            };
+            match dispatcher.dispatch_for(conn.raw.profile(), state, pkt.id, &pkt.payload) {
+                Ok(Some(trigger)) => {
+                    trigger.raise(commands.reborrow(), entity, pkt.payload);
                 }
-                Ok(None) => break,
-                Err(e) => {
-                    warn!("disconnecting client: {e}");
-                    commands.entity(entity).despawn();
+                Ok(None) => {}
+                Err(malformed) => {
+                    conn.reject(commands.entity(entity), &malformed);
                     break;
                 }
+            }
+            if dispatcher.ends_state(state, pkt.id) {
+                break;
             }
         }
     }

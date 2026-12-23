@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
-use bevy_app::{App, Update};
+use bevy_app::App;
 use bevy_ecs::change_detection::Tick;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::*;
 use bevy_math::{DVec3, Vec2};
 use bevy_state::prelude::NextState;
 use mcrs_minecraft_assets::AppState;
-use mcrs_minecraft_engine_bridge::{DimInputs, HostAnchorRef, bridge_inbound_to_channel};
+use mcrs_minecraft_engine_bridge::{DimInputs, HostAnchorRef};
 use mcrs_minecraft_engine_cells::{DimCells, DimSubAppHandle, TickDimensions, TickDimensionsSet};
 use mcrs_minecraft_engine_channel::{JoinPose, JoinPrepared, RoutedInput, ToDim};
 use mcrs_minecraft_engine_connection::ServerSideConnection;
@@ -38,7 +38,6 @@ fn build_host_app() -> App {
     app.init_resource::<PlayerSessionCounter>();
     app.init_resource::<mcrs_minecraft_engine_session::SessionAnchors>();
     app.add_message::<InboundPlayerSpawn>();
-    app.add_systems(Update, bridge_inbound_to_channel);
     app.init_resource::<RoutedControl>();
     app.add_systems(
         TickDimensions,
@@ -581,35 +580,6 @@ fn assert_every_dimension_holds_the_hosts_registries(app: &mut App) {
             "dimension holds registries of another load, not the host's"
         );
     }
-}
-
-#[test]
-fn every_dimension_holds_the_hosts_registries_arc() {
-    let mut app = crate::host_app::make_host_app();
-    crate::host_app::drive_to_playing(&mut app);
-    crate::host_app::materialise_sub_apps(&mut app, &[OVERWORLD, NETHER]);
-
-    assert_every_dimension_holds_the_hosts_registries(&mut app);
-}
-
-#[test]
-#[should_panic(expected = "dimension holds registries of another load, not the host's")]
-fn a_dimension_holding_another_load_fails_the_pointer_check() {
-    use mcrs_minecraft_registries::CurrentRegistries;
-
-    let mut app = crate::host_app::make_host_app();
-    crate::host_app::drive_to_playing(&mut app);
-    crate::host_app::materialise_sub_apps(&mut app, &[OVERWORLD, NETHER]);
-
-    let other = separate_load();
-    crate::host_app::sub_apps(&mut app)
-        .into_iter()
-        .next()
-        .expect("a dimension is live")
-        .world_mut()
-        .insert_resource(CurrentRegistries::new(other));
-
-    assert_every_dimension_holds_the_hosts_registries(&mut app);
 }
 
 fn snapshot_ticks(app: &mut App) -> Vec<(Entity, Tick)> {

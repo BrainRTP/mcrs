@@ -17,6 +17,7 @@ sources:
   - xtask/src/parity/rules.rs
   - xtask/src/parity/claims.rs
   - xtask/src/crate_map.rs
+  - xtask/src/layer_dependencies.rs
   - xtask/src/keys.rs
   - xtask/src/dependency_tree.rs
   - examples/dependencies.json
@@ -39,11 +40,10 @@ sources:
   - lints/fixture/base/src/lib.rs
   - xtask/src/debt.rs
   - xtask/src/layer_dependencies.rs
-  - crates/profiles.json
   - issue:1183
 verified:
   snapshot: "26.4"
-  commit: 22ed9f4ad
+  commit: d1a1c17d2
   date: 2026-12-23
 ---
 import { fact } from '~/lib/facts.mjs';
@@ -60,18 +60,17 @@ Each trigger runs a fixed set of checks. Run `scripts/hooks/run-checks` with no 
 | `edit` | `fmt` |
 | `commit` | `comments`, `registry-model`, `parity`, `fmt` |
 | `push` | `comments`, `registry-model`, `parity`, `fmt` |
-| `lint` | `comments`, `registry-model`, `parity`, `fmt`, `keys`, `crate-map`, `layer-dependencies`, `ecs-lint`, `debt`, `unused-dependencies` |
+| `lint` | `comments`, `registry-model`, `parity`, `fmt`, `keys`, `crate-map`, `layer-dependencies`, `example-dependencies`, `ecs-lint`, `debt`, `unused-dependencies` |
 | `clippy` | `clippy` |
 | `test` | The tests of changed crates and their dependents, plus doctests when core, resource or voxel is selected. |
-| `portability` | `no-bevy`, `layers`, `profiles`, `example-dependencies`, `wasm32`, `no-std`, `own-features` |
 | `full` | The whole test suite, exhaustive sweeps included. |
 | `gpu` | The tests of the crates that depend on wgpu. |
 
-`edit`, `commit` and `push` run on your machine. `lint`, `clippy` and `test` run in CI on every pull request. `portability` does not run in CI, so run it yourself before you push a change to dependencies or features.
+`edit`, `commit` and `push` run on your machine. `lint`, `clippy` and `test` run in CI on every pull request.
 
 ## Checks
 
-`fmt` checks formatting with rustfmt for the changed files on `edit`, the staged contents on `commit`, and Cargo for the whole workspace on other triggers. `clippy` runs three times with warnings denied: on library and binary targets, on all targets, and on all targets with `mcrs_minecraft_client/dev`. The client does not enable `dev` by default. The last two runs allow `clippy::disallowed_methods`. The other checks are specific to mcrs, and the package lists they use are in `xtask/src/checks.rs`.
+`fmt` checks formatting with rustfmt for the changed files on `edit`, the staged contents on `commit`, and Cargo for the whole workspace on other triggers. `clippy` runs three times with warnings denied: on library and binary targets, on all targets, and on all targets with `mcrs_minecraft_client/dev`. The client does not enable `dev` by default. The last two runs allow `clippy::disallowed_methods`. The other checks are specific to mcrs.
 
 | Check | What it requires |
 |---|---|
@@ -83,14 +82,8 @@ Each trigger runs a fixed set of checks. Run `scripts/hooks/run-checks` with no 
 | `debt` | `.lint-expectations` counts the clippy and ECS lint suppressions, and `.korsai-baseline.json` lists the korsai findings. Each file must match the code, and neither may grow against the merge base. CI installs the korsai version that `xtask/src/debt.rs` pins. The label `debt-growth` on a pull request lets growth through, and the owner sets it. |
 | `ecs-lint` | Build the rustc driver in `lints/`, check its fixture, then check all workspace targets with warnings denied. The driver runs through kiln when kiln is the `RUSTC_WRAPPER`, and as the workspace wrapper otherwise. |
 | `keys` | When generator inputs or outputs change, the generated registry key sources must match what the generator writes from the stored reports. Never edit a generated file by hand. |
-| `no-bevy` | {fact('crates_no_bevy')} packages must build without Bevy. |
-| `no-std` | {fact('crates_no_std')} packages must build for a target without std. |
-| `wasm32` | {fact('crates_wasm32')} packages must build for wasm32. |
-| `layer-dependencies` | A crate under `crates/` depends only on crates of its own layer directory and the layers below it. Only render and app crates depend on a render crate, and a render crate depends on no network or engine crate. A path outside `crates/` is only a dev-dependency. A crate under `crates/` has `anyhow` only as a dev-dependency, because its errors have a type that a caller can match on. |
-| `profiles` | The stand-alone dependency tree of each crate in `crates/profiles.json` holds nothing that its profile refuses. The profiles are proxy, translating proxy, bot, minigame server, online world map, model and structure viewer, kernel caller and anti-cheat. For example, the play-state packet crates of a proxy must not link inventory layout or rules. |
-| `own-features` | Each changed crate and its dependents build with only their own features, so no crate leans on a feature that another crate of the workspace turns on. |
+| `layer-dependencies` | A crate under `crates/` depends only on crates of its own layer directory and the layers below it. Only render and app crates depend on a render crate, and a render crate depends on no network or engine crate. A path outside `crates/` is only a dev-dependency or a build dependency. A crate under `crates/` has `anyhow` only as a dev-dependency, because its errors have a type that a caller can match on. |
 | `example-dependencies` | Each package under `examples/` obeys its normal dependency policy in `examples/dependencies.json`. A pattern that starts with `!` exempts the names it matches from the other patterns. A failure shows the dependency path. |
-| `layers` | The wire and network crates must not link game data, so a proxy or a bot can use them alone. The model bake and item icon crates must not link the network, a client or a server, and the entity renderer crates must not link them or the play-state packets, so a viewer works with no connection. The inventory gameplay crate must not depend on the packet edge. The inventory crates that a client uses (`mcrs_minecraft_engine_item`, `mcrs_minecraft_player_holders`, `mcrs_minecraft_inventory_client`, `mcrs_minecraft_inventory_input` and `mcrs_minecraft_inventory_predict`) must not link a crate of the server. |
 
 ## ECS lint driver
 

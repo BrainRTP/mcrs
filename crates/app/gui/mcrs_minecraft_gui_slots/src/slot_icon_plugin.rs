@@ -143,7 +143,7 @@ mod tests {
     use mcrs_minecraft_registry_fixtures::test_registries;
     use mcrs_minecraft_resource::ResourceLocation;
 
-    use mcrs_minecraft_gui_primitives::gui_test_assets::{MODELS, TABLE};
+    use mcrs_minecraft_gui_fixtures::gui_test_assets::{MODELS, TABLE};
     use mcrs_minecraft_item_icon::resolve;
     use mcrs_minecraft_item_model::item_model_asset::DisplayContext;
     use mcrs_minecraft_item_model::item_model_context::ItemModelContext;
@@ -200,7 +200,6 @@ mod tests {
     mod jar {
         use super::*;
 
-        #[test]
         fn the_system_rebuilds_only_the_stacks_of_changed_slots() {
             let mut app = icon_app();
             let holder = load(&mut app, vec![Some(stack("stick", 1)); 3]);
@@ -257,7 +256,6 @@ mod tests {
             );
         }
 
-        #[test]
         fn new_registries_rebuild_the_icon_of_a_trimmed_armour_piece() {
             let mut app = icon_app();
             let chestplate = with_wire(
@@ -284,6 +282,12 @@ mod tests {
             app.insert_resource(CurrentRegistries::new(test_registries().clone()));
             app.update();
             assert_eq!(icon(&app), trimmed);
+        }
+
+        #[test]
+        fn slot_icons_rebuild_for_changed_slots_and_new_registries() {
+            the_system_rebuilds_only_the_stacks_of_changed_slots();
+            new_registries_rebuild_the_icon_of_a_trimmed_armour_piece();
         }
     }
 }

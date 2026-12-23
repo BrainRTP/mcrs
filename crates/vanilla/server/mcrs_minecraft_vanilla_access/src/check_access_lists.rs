@@ -2,7 +2,7 @@ use bevy_ecs::prelude::{Commands, Entity, On, Query, Res};
 use bevy_ecs::system::SystemParam;
 use mcrs_minecraft_engine_access::{BanEntry, BanList, Whitelist};
 use mcrs_minecraft_engine_connection::ServerSideConnection;
-use mcrs_minecraft_engine_login::login::{AwaitingAdmission, LoginGate, LoginRefusal};
+use mcrs_minecraft_engine_connection::server_side_connection_event::{Auth, Login};
 use mcrs_minecraft_engine_shared::{GameProfile, OpList};
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::uuid;
@@ -31,8 +31,7 @@ pub(crate) fn kick_where(
             continue;
         }
         tracing::info!(name = %profile.username, "disconnected: {cause}");
-        con.kick(reason.clone());
-        commands.entity(connection).remove::<ServerSideConnection>();
+        con.kick(commands.entity(connection), reason.clone());
     }
 }
 
@@ -48,8 +47,15 @@ impl JoinCheck<'_> {
         self.whitelist.allows(id) || self.ops.get(id).is_some()
     }
 
-    fn ban(&self, id: &uuid::Uuid) -> Option<&BanEntry> {
-        self.bans.active(id)
+    fn refusal_of(&self, connection: Entity, profiles: Query<&GameProfile>) -> Option<Text> {
+        let profile = profiles.get(connection).ok()?;
+        if let Some(ban) = self.bans.active(&profile.id) {
+            return Some(banned_reason(ban));
+        }
+        if !self.allows(&profile.id) {
+            return Some(not_whitelisted_reason());
+        }
+        None
     }
 }
 
@@ -72,25 +78,14 @@ pub(crate) fn not_whitelisted_reason() -> Text {
     Text::translate("multiplayer.disconnect.not_whitelisted", Vec::new())
 }
 
-pub(crate) fn check_access_lists(
-    gate: On<LoginGate>,
-    awaiting: Query<&AwaitingAdmission>,
-    join_check: JoinCheck,
-    mut commands: Commands,
-) {
-    let Ok(AwaitingAdmission(profile)) = awaiting.get(gate.connection) else {
-        return;
-    };
-    let reason = if let Some(ban) = join_check.ban(&profile.id) {
-        tracing::info!(name = %profile.username, "login refused: banned");
-        banned_reason(ban)
-    } else if !join_check.allows(&profile.id) {
-        tracing::info!(name = %profile.username, "login refused: not whitelisted");
-        not_whitelisted_reason()
-    } else {
-        return;
-    };
-    commands
-        .entity(gate.connection)
-        .insert(LoginRefusal(reason));
+pub(crate) fn check_auth(mut auth: On<Auth>, profiles: Query<&GameProfile>, check: JoinCheck) {
+    if let Some(reason) = check.refusal_of(auth.entity, profiles) {
+        auth.refusal = Some(reason);
+    }
+}
+
+pub(crate) fn check_login(mut login: On<Login>, profiles: Query<&GameProfile>, check: JoinCheck) {
+    if let Some(reason) = check.refusal_of(login.entity, profiles) {
+        login.refusal = Some(reason);
+    }
 }

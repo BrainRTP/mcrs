@@ -379,7 +379,7 @@ mod tests {
     use crate::item_tooltip_plugin::ItemTooltipPlugin;
     use crate::menu_screen_kind::ContainerScreen;
     use mcrs_minecraft_font::Slant;
-    use mcrs_minecraft_gui_primitives::gui_test_assets::{GUI, corpus_language};
+    use mcrs_minecraft_gui_fixtures::gui_test_assets::{GUI, corpus_language};
     use mcrs_minecraft_gui_screen::GuiScreenPlugin;
 
     fn stack(items: &ItemTable, item: &str) -> ItemStack {
@@ -517,7 +517,6 @@ mod tests {
         shown_lines(app).into_iter().next()
     }
 
-    #[test]
     fn the_hovered_entry_shows_the_name_of_its_stack_unless_the_cursor_holds_one() {
         let (mut app, player) = chest_app();
         for (entry, name, slant) in [(0, "Rock", Slant::Italic), (1, "Stone", Slant::Upright)] {
@@ -543,7 +542,6 @@ mod tests {
         assert_eq!(hover(&mut app, 1), None);
     }
 
-    #[test]
     fn a_weapon_adds_the_attack_base_of_the_local_player() {
         let (mut app, player) = chest_app();
         let sword = stack(app.world().resource::<ItemTable>(), "minecraft:iron_sword");
@@ -616,7 +614,6 @@ mod tests {
         mcrs_test_alloc::allocations() - before
     }
 
-    #[test]
     fn a_registry_change_while_the_screen_is_hidden_rewrites_the_lines() {
         let (mut app, player) = chest_app();
         let sword = sharpness_sword(&app);
@@ -639,7 +636,6 @@ mod tests {
         assert!(!lines.contains(&String::from("Sharpness V")), "{lines:?}");
     }
 
-    #[test]
     fn a_steady_hover_frame_allocates_nothing() {
         let (mut app, player) = chest_app();
         let sword = sharpness_sword(&app);
@@ -657,5 +653,13 @@ mod tests {
                 shown_lines(&app)
             );
         }
+    }
+
+    #[test]
+    fn the_hovered_entry_shows_and_updates_its_item_tooltip_without_allocation() {
+        the_hovered_entry_shows_the_name_of_its_stack_unless_the_cursor_holds_one();
+        a_weapon_adds_the_attack_base_of_the_local_player();
+        a_registry_change_while_the_screen_is_hidden_rewrites_the_lines();
+        a_steady_hover_frame_allocates_nothing();
     }
 }

@@ -4,8 +4,9 @@ use mcrs_minecraft_item_shape::{SHAPES_772, SHAPES_773, ShapeTable};
 use mcrs_minecraft_item_stack_wire::{add_lengths, strip_lengths};
 
 use mcrs_minecraft_protocol::frame::Translated;
-use mcrs_minecraft_protocol::{Decode, Encode, VarInt};
+use mcrs_minecraft_protocol::{Decode, Encode, VarInt, record_packets};
 use mcrs_minecraft_protocol_translation_772::{HOP, State, level_end};
+use mcrs_minecraft_protocol_translation_core::Edits;
 use mcrs_minecraft_protocol_translation_core::{
     Counters, Domain, Frame, HopContext, Phase, Records, Registry, Remap, Schema, SessionState,
     Settings, TranslateError,
@@ -18,6 +19,8 @@ pub struct Session {
     pub hop: HopContext,
     pub state: SessionState,
     pub hop_state: State,
+    edits: Edits,
+    rebuilt: Vec<u8>,
 }
 
 fn schema(protocol: i32) -> Schema {
@@ -30,6 +33,8 @@ impl Session {
             hop: HopContext::new(schema(773), schema(772)).unwrap(),
             state: SessionState::new(Settings::default(), schema(773), schema(772)).unwrap(),
             hop_state: State::default(),
+            edits: Edits::default(),
+            rebuilt: Vec::new(),
         }
     }
 
@@ -45,7 +50,11 @@ impl Session {
                 &self.hop,
                 &mut self.state,
                 &mut self.hop_state,
-                Records { buf },
+                Records {
+                    buf,
+                    edits: &mut self.edits,
+                },
+                &mut self.rebuilt,
             ),
             phase,
             frame,
@@ -64,7 +73,11 @@ impl Session {
                 &self.hop,
                 &mut self.state,
                 &mut self.hop_state,
-                Records { buf },
+                Records {
+                    buf,
+                    edits: &mut self.edits,
+                },
+                &mut self.rebuilt,
             ),
             phase,
             frame,
@@ -116,16 +129,7 @@ impl Session {
             };
             return vec![(plan.unwrap().renumber(id).unwrap(), body.to_vec())];
         }
-        let mut rest = buf;
-        let mut packets = Vec::new();
-        while let Some((length, tail)) = rest.split_first_chunk::<4>() {
-            let (packet, tail) = tail
-                .split_at_checked(usize::try_from(u32::from_be_bytes(*length)).unwrap())
-                .unwrap();
-            rest = tail;
-            packets.push(split(packet));
-        }
-        packets
+        packets(buf)
     }
 
     pub fn level_end(&mut self) -> Packets {
@@ -134,7 +138,11 @@ impl Session {
             &self.hop,
             &mut self.state,
             &mut self.hop_state,
-            Records { buf: &mut buf },
+            Records {
+                buf: &mut buf,
+                edits: &mut self.edits,
+            },
+            &mut self.rebuilt,
         ))
         .unwrap();
         self.packets(Translated::Written, Phase::Game, 0, &[], &buf, true)
@@ -156,6 +164,12 @@ impl Session {
         let newer = u32::try_from(id(773, "minecraft:entity_type", key)).unwrap();
         native.get(newer).unwrap()
     }
+}
+
+fn packets(records: &[u8]) -> Packets {
+    record_packets(records)
+        .map(|packet| split(packet.unwrap()))
+        .collect()
 }
 
 pub fn split(packet: &[u8]) -> (i32, Vec<u8>) {

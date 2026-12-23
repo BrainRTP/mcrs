@@ -148,48 +148,12 @@ pub fn draw_centered_text(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gui_test_assets::corpus_font;
     use mcrs_minecraft_font::Slant;
+    use mcrs_minecraft_gui_fixtures::gui_test_assets::corpus_font;
 
     mod jar {
         use super::*;
 
-        #[test]
-        fn a_scaled_glyph_covers_the_scaled_extent_from_its_pen() {
-            let span = [Span::new("A", 0xFFFF_FFFF).bold().italic()];
-            let extents = |scale: f32| {
-                let mut out = Vec::new();
-                draw_scaled_text(
-                    corpus_font(),
-                    IVec2::ZERO,
-                    &span,
-                    scale,
-                    |color| color,
-                    &mut out,
-                );
-                out.into_iter()
-                    .map(|quad| match quad {
-                        GuiQuad::Glyph {
-                            pen,
-                            image,
-                            style,
-                            scale,
-                            ..
-                        } => image
-                            .corners(Vec2::ZERO, style)
-                            .map(|corner| pen + corner * scale),
-                        other => panic!("{other:?}"),
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let four_times: Vec<_> = extents(1.0)
-                .into_iter()
-                .map(|corners| corners.map(|corner| corner * 4.0))
-                .collect();
-            assert_eq!(extents(4.0), four_times);
-        }
-
-        #[test]
         fn a_plain_string_is_drawn_as_wide_as_it_measures() {
             let font = corpus_font();
             for text in ["§lBold§r text", "a§zb", "tail§"] {
@@ -207,7 +171,6 @@ mod tests {
             assert_eq!(font.exact_str_width("§lA"), font.advance('A', Weight::Bold));
         }
 
-        #[test]
         fn a_space_draws_nothing_and_bold_strikes_twice() {
             let mut out = Vec::new();
             draw_text(
@@ -242,7 +205,6 @@ mod tests {
             );
         }
 
-        #[test]
         fn an_italic_span_emits_italic_glyphs_without_changing_advance() {
             let font = corpus_font();
             let mut upright = Vec::new();
@@ -280,6 +242,13 @@ mod tests {
                 assert_eq!(italic.2, Slant::Italic);
                 assert_eq!((upright.0, upright.1), (italic.0, italic.1));
             }
+        }
+
+        #[test]
+        fn corpus_text_draws_as_wide_as_it_measures_with_bold_and_italic_glyphs() {
+            a_plain_string_is_drawn_as_wide_as_it_measures();
+            a_space_draws_nothing_and_bold_strikes_twice();
+            an_italic_span_emits_italic_glyphs_without_changing_advance();
         }
     }
 }

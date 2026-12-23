@@ -3,11 +3,12 @@ use mcrs_minecraft_item_shape::{SHAPES_777, ShapeTable};
 use mcrs_minecraft_item_stack_wire::{add_lengths, strip_lengths};
 use mcrs_minecraft_protocol::bytes::{Bytes, BytesMut};
 use mcrs_minecraft_protocol::frame::{PacketFrame, Translated};
-use mcrs_minecraft_protocol::{Decode, VarInt};
+use mcrs_minecraft_protocol::{Decode, VarInt, record_packets};
 use mcrs_minecraft_protocol_clientbound::packet_ids::v777 as clientbound_v777;
 use mcrs_minecraft_protocol_clientbound::packet_ids::v778 as clientbound_v778;
 use mcrs_minecraft_protocol_serverbound::packet_ids::v777 as serverbound_v777;
 use mcrs_minecraft_protocol_serverbound::packet_ids::v778 as serverbound_v778;
+use mcrs_minecraft_protocol_translation::TranslationBuffers;
 use mcrs_minecraft_protocol_translation::{Hop, Session, down, session_down, up};
 use mcrs_minecraft_protocol_translation_core::{Counters, Schema, Settings, TranslateError};
 
@@ -71,6 +72,7 @@ pub fn login_body(entity: i32) -> Vec<u8> {
 pub struct Driver {
     queue: Session,
     writer: Session,
+    buffers: TranslationBuffers,
 }
 
 impl Driver {
@@ -79,6 +81,7 @@ impl Driver {
         Self {
             queue: session(),
             writer: session(),
+            buffers: TranslationBuffers::default(),
         }
     }
 
@@ -115,29 +118,34 @@ impl Driver {
     }
 
     pub fn counters(&self) -> Counters {
-        let (queue, writer) = (self.queue.shared.counters, self.writer.shared.counters);
-        Counters {
-            translated: queue.translated + writer.translated,
-            dropped: queue.dropped + writer.dropped,
-            degraded: queue.degraded + writer.degraded,
-            pruned: queue.pruned + writer.pruned,
-            emulated: queue.emulated + writer.emulated,
-            entity_cap_reached: queue.entity_cap_reached + writer.entity_cap_reached,
-            resynced: queue.resynced + writer.resynced,
-        }
+        let mut counters = self.queue.shared.counters;
+        counters.add(self.writer.shared.counters);
+        counters
     }
 
     pub fn send(&mut self, packet: &[u8]) -> Result<Vec<Packet>, TranslateError> {
         let route = Hop::V777.route();
         let mut queued = BytesMut::new();
-        let packets = match down(route, &mut self.queue, packet, &mut queued)? {
+        let packets = match down(
+            route,
+            &mut self.queue,
+            packet,
+            &mut queued,
+            &mut self.buffers,
+        )? {
             Translated::Unchanged => vec![packet.to_vec()],
             Translated::Written => split_records(&queued),
         };
         let mut sent = Vec::new();
         for packet in packets {
             let mut records = BytesMut::new();
-            match session_down(route, &mut self.writer, &packet, &mut records)? {
+            match session_down(
+                route,
+                &mut self.writer,
+                &packet,
+                &mut records,
+                &mut self.buffers,
+            )? {
                 Translated::Unchanged => sent.push(split(&packet)),
                 Translated::Written => {
                     sent.extend(split_records(&records).iter().map(|packet| split(packet)));
@@ -163,7 +171,13 @@ impl Driver {
             body: Bytes::from(sent.clone()),
         };
         let mut out = Vec::new();
-        let translated = up(Hop::V777.route(), &mut self.queue, &frame, &mut out)?;
+        let translated = up(
+            Hop::V777.route(),
+            &mut self.queue,
+            &frame,
+            &mut out,
+            &mut self.buffers,
+        )?;
         let restored = |id: i32, body: &[u8]| {
             if creative && id == serverbound_v778::play_serverbound::SET_CREATIVE_MODE_SLOT {
                 unlengthed(body)
@@ -188,16 +202,9 @@ fn split(packet: &[u8]) -> Packet {
 }
 
 fn split_records(records: &[u8]) -> Vec<Vec<u8>> {
-    let mut rest = records;
-    let mut packets = Vec::new();
-    while let Some((length, tail)) = rest.split_first_chunk::<4>() {
-        let (packet, tail) = tail
-            .split_at_checked(usize::try_from(u32::from_be_bytes(*length)).unwrap())
-            .unwrap();
-        packets.push(packet.to_vec());
-        rest = tail;
-    }
-    packets
+    record_packets(records)
+        .map(|packet| packet.unwrap().to_vec())
+        .collect()
 }
 
 pub fn lengthed(table: &ShapeTable<'_>, body: &[u8]) -> Vec<u8> {

@@ -1,67 +1,88 @@
-use crate::admission_request::request_admission;
-use crate::join_sources::{PreparedJoin, enter_world, place_joins, request_joins};
+use crate::admission_request::request_entry;
+use crate::join_sources::{PreparedJoin, place_joins, request_joins};
+use crate::login::NetworkCompressionThreshold;
+use crate::registry_records::RegistryRecords;
 use crate::session_state::{ConfigurationStep, SessionsById, duplicate_login_reason};
-use bevy_app::{App, Plugin, Update};
+use bevy_app::{App, AppExit, Plugin, Update};
 use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::event::EntityEvent;
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{
-    Changed, Commands, Entity, Mut, On, Query, Resource, Without, on_message, resource_exists,
+    Changed, Commands, Entity, Mut, On, Query, ResMut, Resource, Without, on_message,
+    resource_exists,
 };
 use bevy_ecs::schedule::{IntoScheduleConfigs, ScheduleConfigs};
-use bevy_ecs::system::Res;
 use bevy_ecs::system::ScheduleSystem;
+use bevy_ecs::system::{Local, Res};
 use bevy_state::prelude::in_state;
 use mcrs_minecraft_assets::AppState;
 use mcrs_minecraft_engine_bridge::{HostAnchorRef, SessionConnection};
 use mcrs_minecraft_engine_channel::JoinPrepared;
-use mcrs_minecraft_engine_connection::ServerSideConnection;
+use mcrs_minecraft_engine_connection::{ConnectionBuffers, ServerSideConnection};
 use mcrs_minecraft_engine_dimension::DimensionList;
+use mcrs_minecraft_engine_host::HostNoticeSystems;
 use mcrs_minecraft_engine_packet_events::Received;
-use mcrs_minecraft_engine_registries::{EnabledFeatures, KnownPacks, SyncedRegistries};
+use mcrs_minecraft_engine_registries::{EnabledFeatures, KnownPacks};
 use mcrs_minecraft_engine_session::{SessionAnchors, SessionPlacement};
 use mcrs_minecraft_engine_shared::GameProfile;
 use mcrs_minecraft_network::identity;
-use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::common::Brand;
 use mcrs_minecraft_protocol::common::ClientboundPayload;
 use mcrs_minecraft_protocol::configuration::KnownPack;
 use mcrs_minecraft_protocol::configuration::{
-    ClientboundCustomPayload, ClientboundFinishConfiguration, ClientboundRegistryData,
+    ClientboundCustomPayload, ClientboundFinishConfiguration,
 };
 use mcrs_minecraft_protocol::configuration::{
-    ClientboundSelectKnownPacks, ClientboundUpdateEnabledFeatures, ClientboundUpdateTags,
+    ClientboundSelectKnownPacks, ClientboundUpdateEnabledFeatures,
 };
 use mcrs_minecraft_protocol::configuration::{
     ServerboundFinishConfiguration, ServerboundSelectKnownPacks,
 };
 use mcrs_minecraft_protocol::game::ServerboundConfigurationAcknowledged;
-use mcrs_minecraft_protocol::{EncodedBody, WritePacket};
+use mcrs_minecraft_protocol::{CompressionThreshold, ConnectionState, WritePacket};
+use mcrs_minecraft_registries::{ClientPacks, CurrentRegistries};
 use mcrs_minecraft_text::Text;
-use tracing::{debug, info};
+use tracing::{debug, error};
 
 pub struct ConfigurationStatePlugin;
 
 impl Plugin for ConfigurationStatePlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<NetworkCompressionThreshold>();
         app.add_systems(
             bevy_app::FixedPreUpdate,
             start_configuration()
-                .after(mcrs_minecraft_engine_connection::NetworkSet::SpawnConnections)
-                .before(crate::keep_alive::handle_keepalive),
+                .after(mcrs_minecraft_engine_connection::NetworkSet::SpawnConnections),
         );
         app.add_observer(on_known_packs_response);
         app.add_observer(on_configuration_ack);
         app.add_observer(begin_entry);
-        app.add_observer(enter_world);
-        app.add_observer(on_game_configuration_ack);
+        app.add_observer(refuse_configuration_ack);
         app.add_message::<JoinPrepared>();
         app.add_systems(
             Update,
             prepare_joins()
-                .before(mcrs_minecraft_engine_bridge::bridge_inbound_to_channel)
+                .before(HostNoticeSystems::OnlineCount)
                 .before(crate::shutdown::shutdown_system),
         );
+    }
+
+    fn finish(&self, app: &mut App) {
+        let world = app.world_mut();
+        let threshold = CompressionThreshold(world.resource::<NetworkCompressionThreshold>().0);
+        let records = world
+            .get_resource::<CurrentRegistries>()
+            .ok_or_else(|| "no plugin that finished before this one loaded them".to_owned())
+            .and_then(|registries| RegistryRecords::new(registries, threshold));
+        match records {
+            Ok(records) => {
+                world.insert_resource(records);
+            }
+            Err(error) => {
+                error!("the registries cannot be sent to a client: {error}");
+                world.write_message(AppExit::error());
+            }
+        }
     }
 }
 
@@ -87,13 +108,20 @@ pub fn offered_pack(pack: &mcrs_minecraft_datapack::KnownPack) -> KnownPack<'_> 
     }
 }
 
-pub fn negotiated(offered: &[mcrs_minecraft_datapack::KnownPack], reply: &[KnownPack]) -> bool {
-    !offered.is_empty()
-        && offered.len() == reply.len()
+pub fn negotiated(
+    offered: &[mcrs_minecraft_datapack::KnownPack],
+    reply: &[KnownPack],
+) -> ClientPacks {
+    let repeated = offered.len() == reply.len()
         && offered
             .iter()
             .zip(reply)
-            .all(|(offered, replied)| offered_pack(offered) == *replied)
+            .all(|(offered, replied)| offered_pack(offered) == *replied);
+    if repeated && !offered.is_empty() {
+        ClientPacks::Known
+    } else {
+        ClientPacks::Unknown
+    }
 }
 
 fn on_configuration_enter(
@@ -104,6 +132,7 @@ fn on_configuration_enter(
     offer: Option<Res<KnownPackOffer>>,
     known: Res<KnownPacks>,
     features: Res<EnabledFeatures>,
+    mut buffers: Local<ConnectionBuffers>,
     mut commands: Commands,
 ) {
     for (entity, mut con, conn_state) in query.iter_mut() {
@@ -111,12 +140,13 @@ fn on_configuration_enter(
             continue;
         }
 
-        con.write_packet(&ClientboundCustomPayload(ClientboundPayload::Brand(
+        let mut writer = con.raw.writer(&mut buffers);
+        writer.write_packet(&ClientboundCustomPayload(ClientboundPayload::Brand(
             Brand {
                 brand: identity::BRAND,
             },
         )));
-        con.write_packet(&ClientboundUpdateEnabledFeatures {
+        writer.write_packet(&ClientboundUpdateEnabledFeatures {
             features: features
                 .0
                 .iter()
@@ -125,27 +155,22 @@ fn on_configuration_enter(
         });
         let offer = offer.as_deref().is_none_or(|offer| offer.0);
         let offered = known_pack_offer(offer, &known);
-        con.write_packet(&ClientboundSelectKnownPacks {
+        writer.write_packet(&ClientboundSelectKnownPacks {
             known_packs: offered.iter().map(offered_pack).collect(),
         });
         commands
             .entity(entity)
-            .insert(ConfigurationStep::KnownPacks(offered));
+            .try_insert(ConfigurationStep::KnownPacks(offered));
     }
 }
 
-pub fn on_known_packs_response(
+fn on_known_packs_response(
     event: On<Received<ServerboundSelectKnownPacks<'static>>>,
-    mut connections: Query<(
-        &mut ServerSideConnection,
-        Option<&mut ConfigurationStep>,
-        Option<&HostAnchorRef>,
-    )>,
-    placements: Query<&SessionPlacement>,
-    synced: Res<SyncedRegistries>,
+    mut connections: Query<(&mut ServerSideConnection, Option<&mut ConfigurationStep>)>,
+    mut registries: ResMut<RegistryRecords>,
     mut commands: Commands,
 ) {
-    let Ok((mut con, step, anchor)) = connections.get_mut(event.entity) else {
+    let Ok((mut con, step)) = connections.get_mut(event.entity) else {
         return;
     };
     let Some(packs_response) = event.packet() else {
@@ -165,25 +190,26 @@ pub fn on_known_packs_response(
         "Received KnownPacks response"
     );
 
-    let network = &synced.0;
-    let known = negotiated(offered, &packs_response.known_packs);
-    for body in network.registry_data(known) {
-        con.write_packet(&EncodedBody::<ClientboundRegistryData>::new(body));
+    let packs = negotiated(offered, &packs_response.known_packs);
+    let sent = con
+        .raw
+        .append_prepared(|transform| registries.install(transform, packs));
+    if let Err(error) = sent {
+        debug!("the registries are not sent: {error}");
+        return;
     }
-    con.write_packet(&EncodedBody::<ClientboundUpdateTags>::new(network.tags()));
 
-    let in_world = anchor
-        .and_then(|&HostAnchorRef(anchor)| placements.get(anchor).ok())
-        .is_some_and(|placement| placement.place().in_world());
-    if in_world {
-        finish(&mut con, step);
-    } else {
-        step.set_if_neq(ConfigurationStep::Preparing);
-    }
+    step.set_if_neq(ConfigurationStep::Preparing);
 }
 
-fn finish(con: &mut ServerSideConnection, mut step: Mut<ConfigurationStep>) {
-    con.write_packet(&ClientboundFinishConfiguration);
+fn finish(
+    con: &mut ServerSideConnection,
+    buffers: &mut ConnectionBuffers,
+    mut step: Mut<ConfigurationStep>,
+) {
+    con.raw
+        .writer(buffers)
+        .write_packet(&ClientboundFinishConfiguration);
     con.raw.check_play_moves();
     step.set_if_neq(ConfigurationStep::Finishing);
 }
@@ -193,6 +219,7 @@ fn finish_prepared_joins(
     anchors: Res<SessionAnchors>,
     sessions: Query<(&SessionPlacement, &SessionConnection)>,
     mut connections: Query<(&mut ServerSideConnection, &mut ConfigurationStep)>,
+    mut buffers: Local<ConnectionBuffers>,
     mut commands: Commands,
 ) {
     for message in prepared.read() {
@@ -206,20 +233,22 @@ fn finish_prepared_joins(
         if !join.is_for(placement.place()) {
             continue;
         }
-        commands.entity(anchor).insert(join);
+        commands.entity(anchor).try_insert(join);
         let connection = connection.entity();
         if let Ok((mut con, step)) = connections.get_mut(connection)
             && *step == ConfigurationStep::Preparing
         {
-            finish(&mut con, step);
+            finish(&mut con, &mut buffers, step);
         }
         commands.trigger(EntryDue { connection });
     }
 }
 
 fn refuse_out_of_step(mut commands: Commands, connection: Entity, con: &mut ServerSideConnection) {
-    con.kick(Text::translate("disconnect.packetError", Vec::new()));
-    commands.entity(connection).remove::<ServerSideConnection>();
+    con.kick(
+        commands.entity(connection),
+        Text::translate("disconnect.packetError", Vec::new()),
+    );
 }
 
 #[derive(EntityEvent, Clone, Copy, Debug)]
@@ -265,32 +294,27 @@ fn begin_entry(
         return;
     };
     let ready = joins.get(own).is_ok_and(|(placement, prepared)| {
-        let place = placement.place();
-        place.in_world() || prepared.is_some_and(|prepared| prepared.is_for(place))
+        prepared.is_some_and(|prepared| prepared.is_for(placement.place()))
     });
     if *step != ConfigurationStep::Acknowledged || !ready {
         return;
     }
     let in_play = |connection| states.get(connection) == Ok(&ConnectionState::Game);
     if sessions.in_world(profile.id, Some(own), in_play) {
-        con.kick(duplicate_login_reason());
-        commands
-            .entity(due.connection)
-            .remove::<ServerSideConnection>();
+        con.kick(commands.entity(due.connection), duplicate_login_reason());
         return;
     }
-    request_admission(commands, due.connection, profile.clone());
+    request_entry(commands, due.connection);
 }
 
-fn on_game_configuration_ack(
+fn refuse_configuration_ack(
     event: On<Received<ServerboundConfigurationAcknowledged>>,
-    mut query: Query<(Entity, &mut ConnectionState)>,
+    mut connections: Query<&mut ServerSideConnection>,
+    commands: Commands,
 ) {
-    let Ok((entity, mut state)) = query.get_mut(event.entity) else {
-        return;
-    };
-    info!("Player {:?} acknowledged reconfiguration", entity);
-    state.set_if_neq(ConnectionState::Configuration);
+    if let Ok(mut con) = connections.get_mut(event.entity) {
+        refuse_out_of_step(commands, event.entity, &mut con);
+    }
 }
 
 fn prepare_joins() -> ScheduleConfigs<ScheduleSystem> {

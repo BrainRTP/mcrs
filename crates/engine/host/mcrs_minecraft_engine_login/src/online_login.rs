@@ -15,7 +15,7 @@ use bevy_ecs::system::{Commands, Res, ResMut, SystemParam};
 use bevy_tasks::futures::check_ready;
 use bevy_tasks::{AsyncComputeTaskPool, Task};
 use mcrs_engine_link::{Link, Placement};
-use mcrs_minecraft_engine_connection::ServerSideConnection;
+use mcrs_minecraft_engine_connection::{ConnectionBuffers, ServerSideConnection};
 use mcrs_minecraft_engine_packet_events::Received;
 use mcrs_minecraft_engine_shared::{GameProfile, WorldHost};
 use mcrs_minecraft_key_exchange::{
@@ -31,7 +31,7 @@ use mcrs_minecraft_session::{HasJoinedClass, SessionCall};
 
 use mcrs_minecraft_text::Text;
 
-use crate::admission_request::request_admission;
+use crate::admission_request::request_auth;
 use crate::has_joined_stage::{HasJoinedAnswer, HasJoinedInput, HasJoinedJob, HasJoinedStage};
 use crate::login_clock::elapsed;
 use crate::login_settings::LoginSettings;
@@ -139,16 +139,6 @@ fn internal_exception(detail: impl fmt::Display) -> Text {
     )
 }
 
-pub(crate) fn refuse_login(
-    mut commands: Commands,
-    connection: Entity,
-    con: &mut ServerSideConnection,
-    reason: Text,
-) {
-    con.kick(reason);
-    commands.entity(connection).remove::<ServerSideConnection>();
-}
-
 #[derive(SystemParam)]
 pub(crate) struct OnlineStart<'w> {
     settings: Res<'w, LoginSettings>,
@@ -184,12 +174,14 @@ impl OnlineStart<'_> {
                     name,
                 );
                 let data = exchange.key_data();
-                con.write_packet(&ClientboundKey {
-                    salt: data.salt,
-                    server_id: Bounded(X25519_SERVER_ID),
-                    server_key: Bounded(&data.server_key),
-                    authenticate: true,
-                });
+                con.raw
+                    .writer(&mut ConnectionBuffers::default())
+                    .write_packet(&ClientboundKey {
+                        salt: data.salt,
+                        server_id: Bounded(X25519_SERVER_ID),
+                        server_key: Bounded(&data.server_key),
+                        authenticate: true,
+                    });
                 KeyExchange::X25519(exchange)
             }
             KeyForm::Rsa => {
@@ -198,12 +190,14 @@ impl OnlineStart<'_> {
                 };
                 let exchange = RsaExchange::begin(&mut rng);
                 let data = exchange.key_data();
-                con.write_packet(&login_26_3::ClientboundHello {
-                    server_id: Bounded(RSA_SERVER_ID),
-                    public_key: rsa.public_der(),
-                    verify_token: &data.challenge,
-                    authenticate: true,
-                });
+                con.raw
+                    .writer(&mut ConnectionBuffers::default())
+                    .write_packet(&login_26_3::ClientboundHello {
+                        server_id: Bounded(RSA_SERVER_ID),
+                        public_key: rsa.public_der(),
+                        verify_token: &data.challenge,
+                        authenticate: true,
+                    });
                 con.raw.hold_inbound_after(login_26_3::ServerboundKey::ID);
                 KeyExchange::Rsa(exchange)
             }
@@ -240,24 +234,24 @@ fn start_key_task(
 ) {
     let Some(task) = task else {
         let reason = internal_exception("no task pool for the key exchange");
-        refuse_login(commands, connection, con, reason);
+        con.kick(commands.entity(connection), reason);
         return;
     };
     commands
         .entity(connection)
-        .remove::<AwaitingKey>()
-        .insert(KeyTask { task, name });
+        .try_remove::<AwaitingKey>()
+        .try_insert(KeyTask { task, name });
 }
 
 fn unexpected_packet(
-    commands: Commands,
+    mut commands: Commands,
     connection: Entity,
     con: &mut ServerSideConnection,
     packet: &str,
 ) {
     tracing::info!(packet, "login refused: packet in the wrong state");
     let reason = internal_exception(format_args!("unexpected {packet}"));
-    refuse_login(commands, connection, con, reason);
+    con.kick(commands.entity(connection), reason);
 }
 
 pub(crate) fn handle_key_packet(
@@ -321,7 +315,7 @@ pub(crate) fn finish_key_tasks(mut logins: Query<(Entity, &mut KeyTask)>, mut co
             continue;
         };
         let name = mem::take(&mut key_task.name);
-        commands.entity(connection).remove::<KeyTask>();
+        commands.entity(connection).try_remove::<KeyTask>();
         commands.trigger(KeyTaskFinished {
             connection,
             name,
@@ -353,10 +347,8 @@ pub(crate) fn complete_key_exchange(
                 let keys = StreamKeyPair::shared_secret(*secret.as_bytes());
                 con.raw.switch_cipher_outbound(keys.outbound);
             }
-            refuse_login(
-                commands.reborrow(),
-                connection,
-                &mut con,
+            con.kick(
+                commands.entity(connection),
                 internal_exception(KEY_EXCHANGE_FAILED),
             );
             return;
@@ -381,7 +373,7 @@ pub(crate) fn complete_key_exchange(
         client_ip,
         call: settings.has_joined_call,
     }));
-    commands.entity(connection).insert(HasJoinedPending {
+    commands.entity(connection).try_insert(HasJoinedPending {
         name,
         deferred_keys,
     });
@@ -413,19 +405,17 @@ pub(crate) fn finish_has_joined_calls(mut link: ResMut<HasJoinedLink>, mut comma
 
 pub(crate) fn complete_has_joined_call(
     mut finished: On<HasJoinedFinished>,
-    mut calls: Query<(&mut HasJoinedPending, Option<&mut ServerSideConnection>)>,
+    mut calls: Query<(&mut HasJoinedPending, &mut ServerSideConnection)>,
     host: Option<Res<WorldHost>>,
     mut commands: Commands,
 ) {
     let connection = finished.connection;
-    let class = finished.event_mut().class.take();
-    let Ok((mut call, con)) = calls.get_mut(connection) else {
+    let (Some(class), Ok((mut call, mut con))) =
+        (finished.event_mut().class.take(), calls.get_mut(connection))
+    else {
         return;
     };
-    commands.entity(connection).remove::<HasJoinedPending>();
-    let (Some(class), Some(mut con)) = (class, con) else {
-        return;
-    };
+    commands.entity(connection).try_remove::<HasJoinedPending>();
     let name = mem::take(&mut call.name);
     let profile = match class {
         HasJoinedClass::Verified(verified) => GameProfile {
@@ -437,44 +427,36 @@ pub(crate) fn complete_has_joined_call(
             match hello_profile(&name, host.as_deref(), con.remote_addr().ip()) {
                 Ok(profile) => profile,
                 Err(reason) => {
-                    refuse_login(commands.reborrow(), connection, &mut con, reason);
+                    con.kick(commands.entity(connection), reason);
                     return;
                 }
             }
         }
         HasJoinedClass::Unavailable => {
             tracing::info!(%name, "login refused: the session server is unavailable");
-            refuse_login(
-                commands.reborrow(),
-                connection,
-                &mut con,
-                authservers_down_reason(),
-            );
+            con.kick(commands.entity(connection), authservers_down_reason());
             return;
         }
         HasJoinedClass::NotVerified => {
             tracing::info!(%name, "login refused: the session server did not confirm the join");
-            refuse_login(
-                commands.reborrow(),
-                connection,
-                &mut con,
-                unverified_reason(),
-            );
+            con.kick(commands.entity(connection), unverified_reason());
             return;
         }
     };
     let Some(keys) = call.deferred_keys.take() else {
-        request_admission(commands.reborrow(), connection, profile);
+        request_auth(commands.reborrow(), connection, profile);
         return;
     };
-    con.write_packet(&ClientboundApplyOptions {
-        options: OptionFlags::new().with_cipher(true),
-    });
+    con.raw
+        .writer(&mut ConnectionBuffers::default())
+        .write_packet(&ClientboundApplyOptions {
+            options: OptionFlags::new().with_cipher(true),
+        });
     con.raw
         .switch_cipher_inbound_after(ServerboundOptionsApplied::ID, keys.inbound.clone());
     commands
         .entity(connection)
-        .insert(AwaitingOptionsApplied(Some(Release { profile, keys })));
+        .try_insert(AwaitingOptionsApplied(Some(Release { profile, keys })));
 }
 
 pub(crate) fn handle_options_applied(
@@ -497,8 +479,8 @@ pub(crate) fn handle_options_applied(
     con.raw.switch_cipher_outbound(keys.outbound);
     commands
         .entity(connection)
-        .remove::<AwaitingOptionsApplied>();
-    request_admission(commands.reborrow(), connection, profile);
+        .try_remove::<AwaitingOptionsApplied>();
+    request_auth(commands.reborrow(), connection, profile);
 }
 
 #[cfg(test)]
@@ -513,8 +495,8 @@ mod tests {
     use mcrs_minecraft_session::{HasJoinedRequest, VerifiedProfile};
 
     use super::*;
-    use crate::admission_request::AwaitingAdmission;
     use crate::has_joined_stage::HasJoinedCall;
+    use mcrs_minecraft_engine_connection::server_side_connection_event::Auth;
 
     static RUNNING: AtomicUsize = AtomicUsize::new(0);
     static HIGHEST: AtomicUsize = AtomicUsize::new(0);
@@ -614,38 +596,38 @@ mod tests {
         );
     }
 
+    #[derive(Resource, Default)]
+    struct Finished(usize);
+
+    #[derive(Resource, Default)]
+    struct Admissions(usize);
+
     #[test]
     fn an_answer_for_a_closed_connection_has_no_effect() {
         let mut app = App::new();
         app.insert_resource(HasJoinedLink::new(1, SessionCall::new()));
+        app.init_resource::<Finished>();
+        app.init_resource::<Admissions>();
         app.add_systems(Update, finish_has_joined_calls);
         app.add_observer(complete_has_joined_call);
-        let timed_out = app
-            .world_mut()
-            .spawn(HasJoinedPending {
-                name: "Steve".to_owned(),
-                deferred_keys: None,
-            })
-            .id();
-        let despawned = app.world_mut().spawn_empty().id();
-        app.world_mut().despawn(despawned);
-        {
-            let mut link = app.world_mut().resource_mut::<HasJoinedLink>();
-            link.0
-                .send(HasJoinedInput::Start(job(timed_out, instant_verified)));
-            link.0
-                .send(HasJoinedInput::Start(job(despawned, instant_verified)));
-        }
+        app.add_observer(|_: On<HasJoinedFinished>, mut finished: ResMut<Finished>| {
+            finished.0 += 1;
+        });
+        app.add_observer(|_: On<Auth>, mut admissions: ResMut<Admissions>| {
+            admissions.0 += 1;
+        });
+        let closed = app.world_mut().spawn_empty().id();
+        app.world_mut().despawn(closed);
+        app.world_mut()
+            .resource_mut::<HasJoinedLink>()
+            .0
+            .send(HasJoinedInput::Start(job(closed, instant_verified)));
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.world().entity(timed_out).contains::<HasJoinedPending>()
-            && Instant::now() < deadline
-        {
+        while app.world().resource::<Finished>().0 == 0 && Instant::now() < deadline {
             app.update();
             thread::sleep(Duration::from_millis(2));
         }
-        app.update();
-        let mut admissions = app.world_mut().query::<&AwaitingAdmission>();
-        assert_eq!(admissions.iter(app.world()).count(), 0);
-        assert!(!app.world().entity(timed_out).contains::<HasJoinedPending>());
+        assert_eq!(app.world().resource::<Finished>().0, 1);
+        assert_eq!(app.world().resource::<Admissions>().0, 0);
     }
 }

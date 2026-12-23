@@ -60,7 +60,6 @@ pub(crate) fn add_entity_packet(
 ) -> Result<Handled, TranslateError> {
     add_entity(
         &c.hop.down,
-        &mut c.session.edits,
         target::ADD_ENTITY,
         |_| None,
         frame.body,
@@ -70,9 +69,9 @@ pub(crate) fn add_entity_packet(
 }
 
 fn note_spectator(c: &mut Ctx<'_, State>, spectator: bool) {
-    let facts = &mut c.session.reader_facts;
-    if facts.get().spectator != spectator {
-        facts.edit().spectator = spectator;
+    let known = &mut c.session.spectator;
+    if *known.get() != spectator {
+        *known.edit() = spectator;
     }
 }
 
@@ -95,7 +94,7 @@ pub(crate) fn set_time(
     let mut input = frame.body;
     let game_time = i64::decode(&mut input).map_err(|_| MALFORMED)?;
     let clocks = VarInt::decode(&mut input).map_err(|_| MALFORMED)?.0;
-    let session_clock = session.writer_facts.get().clock;
+    let session_clock = session.registries.writer.get().clock;
     let clock = &mut c.state.world_clock;
     for _ in 0..clocks {
         let id = VarInt::decode(&mut input).map_err(|_| MALFORMED)?.0;
@@ -120,7 +119,7 @@ pub(crate) fn set_time(
     };
     clock.day_time = day_time;
     c.out
-        .edit(&mut session.edits, target::SET_TIME, &[], |e| {
+        .edit(target::SET_TIME, &[], |e| {
             let here = e.here();
             e.insert(&here, &(game_time, day_time, advances))
         })
@@ -160,7 +159,7 @@ pub(crate) fn low_disk_space(
             part(TRANSLATE, LOW_DISK_SPACE_DESCRIPTION),
         ],
     );
-    out.edit(&mut session.edits, target::SYSTEM_CHAT, &[], |e| {
+    out.edit(target::SYSTEM_CHAT, &[], |e| {
         let here = e.here();
         e.insert(&here, &(NbtTag::Compound(content), false))
     })?;

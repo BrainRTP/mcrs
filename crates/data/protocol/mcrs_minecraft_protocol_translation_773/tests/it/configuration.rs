@@ -10,6 +10,7 @@ use mcrs_minecraft_protocol::{Decode, VarInt};
 use mcrs_minecraft_protocol_clientbound::packet_ids::v773 as clientbound_v773;
 use mcrs_minecraft_protocol_clientbound::packet_ids::v774 as clientbound_v774;
 use mcrs_minecraft_protocol_translation::Hop;
+use mcrs_minecraft_protocol_translation_core::Edits;
 use mcrs_minecraft_protocol_translation_core::{
     Frame, HopContext, Phase, Records, Schema, SessionState, Settings, TranslateError,
 };
@@ -27,19 +28,6 @@ const CONFIGURATION: u8 = 3;
 const BIOME: &str = "minecraft:worldgen/biome";
 const DIMENSION_TYPE: &str = "minecraft:dimension_type";
 
-fn records_of(buf: &[u8]) -> Packets {
-    let mut rest = buf;
-    let mut packets = Vec::new();
-    while let Some((length, tail)) = rest.split_first_chunk::<4>() {
-        let (packet, tail) = tail
-            .split_at_checked(usize::try_from(u32::from_be_bytes(*length)).unwrap())
-            .unwrap();
-        rest = tail;
-        packets.push(split(packet));
-    }
-    packets
-}
-
 fn newer_configuration() -> Packets {
     let path = format!(
         "{}/{CAPTURE}",
@@ -56,6 +44,7 @@ fn newer_configuration() -> Packets {
     .unwrap();
     let mut states = mcrs_minecraft_protocol_translation::HopStates::default();
     let stage = Hop::V774.route().last().unwrap().down;
+    let (mut edits, mut rebuilt) = (Edits::default(), Vec::new());
     let mut packets = Vec::new();
     while let Some((header, tail)) = rest.split_first_chunk::<HEADER>() {
         let length = usize::try_from(u32::from_be_bytes(*header[14..].first_chunk().unwrap()));
@@ -72,14 +61,18 @@ fn newer_configuration() -> Packets {
             &mut states,
             Phase::Configuration,
             Frame { id, body: &body },
-            Records { buf: &mut buf },
+            Records {
+                buf: &mut buf,
+                edits: &mut edits,
+            },
+            &mut rebuilt,
         )
         .unwrap();
         if translated == Translated::Unchanged {
             let plan = hop.plans.down(Phase::Configuration).unwrap();
             packets.push((plan.renumber(id).unwrap(), body));
         } else {
-            packets.extend(records_of(&buf));
+            packets.extend(crate::harness::packets(&buf));
         }
     }
     packets

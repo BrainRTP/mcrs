@@ -4,10 +4,11 @@ use std::sync::LazyLock;
 use mcrs_minecraft_protocol::bytes::{Bytes, BytesMut};
 use mcrs_minecraft_protocol::configuration::ClientboundRegistryData;
 use mcrs_minecraft_protocol::frame::{PacketFrame, Translated};
-use mcrs_minecraft_protocol::{Decode, VarInt};
+use mcrs_minecraft_protocol::{Decode, VarInt, record_packets};
 use mcrs_minecraft_protocol_clientbound::packet_ids::v778 as clientbound_v778;
 use mcrs_minecraft_protocol_serverbound::packet_ids::v776 as serverbound_v776;
 use mcrs_minecraft_protocol_serverbound::packet_ids::v778 as serverbound_v778;
+use mcrs_minecraft_protocol_translation::TranslationBuffers;
 use mcrs_minecraft_protocol_translation::{Hop, Session, down, session_down, up};
 use mcrs_minecraft_protocol_translation_core::{
     Counters, Malformed, Phase, Settings, TranslateError,
@@ -59,14 +60,7 @@ pub(crate) fn split(packet: &[u8]) -> (i32, &[u8]) {
 }
 
 pub(crate) fn records_of(records: &[u8]) -> Vec<&[u8]> {
-    let mut rest = records;
-    let mut packets = Vec::new();
-    while let Some((length, tail)) = rest.split_first_chunk::<4>() {
-        let (packet, tail) = tail.split_at(u32::from_be_bytes(*length) as usize);
-        packets.push(packet);
-        rest = tail;
-    }
-    packets
+    record_packets(records).map(Result::unwrap).collect()
 }
 
 struct Replay {
@@ -81,6 +75,7 @@ fn replay() -> Replay {
     let route = Hop::V776.route();
     let mut queue = Hop::V776.session(Settings::default()).unwrap();
     let mut writer = Hop::V776.session(Settings::default()).unwrap();
+    let mut buffers = TranslationBuffers::default();
     let mut result = Replay {
         translated: Vec::new(),
         clientbound: 0,
@@ -94,7 +89,8 @@ fn replay() -> Replay {
             if record.state == 3
                 && id == serverbound_v778::configuration_serverbound::SELECT_KNOWN_PACKS
             {
-                result.rewritten_known_packs += select_known_packs(route, &mut queue, body);
+                result.rewritten_known_packs +=
+                    select_known_packs(route, &mut queue, body, &mut buffers);
             } else {
                 result.unanswered_known_packs += 1;
             }
@@ -103,7 +99,7 @@ fn replay() -> Replay {
         result.clientbound += 1;
         let mut queued = BytesMut::new();
         let packets: Vec<Vec<u8>> =
-            match down(route, &mut queue, &record.packet, &mut queued).unwrap() {
+            match down(route, &mut queue, &record.packet, &mut queued, &mut buffers).unwrap() {
                 Translated::Unchanged => vec![record.packet.clone()],
                 Translated::Written => records_of(&queued)
                     .into_iter()
@@ -112,7 +108,7 @@ fn replay() -> Replay {
             };
         for packet in packets {
             let mut sent = BytesMut::new();
-            match session_down(route, &mut writer, &packet, &mut sent).unwrap() {
+            match session_down(route, &mut writer, &packet, &mut sent, &mut buffers).unwrap() {
                 Translated::Unchanged => result.translated.push((record.state, packet)),
                 Translated::Written => result.translated.extend(
                     records_of(&sent)
@@ -122,13 +118,8 @@ fn replay() -> Replay {
             }
         }
     }
-    let (queued, written) = (queue.shared.counters, writer.shared.counters);
-    result.counters = Counters {
-        dropped: queued.dropped + written.dropped,
-        degraded: queued.degraded + written.degraded,
-        pruned: queued.pruned + written.pruned,
-        ..Counters::default()
-    };
+    result.counters = queue.shared.counters;
+    result.counters.add(writer.shared.counters);
     result
 }
 
@@ -136,6 +127,7 @@ fn select_known_packs(
     route: &[mcrs_minecraft_protocol_translation::HopRules],
     queue: &mut Session,
     body: &[u8],
+    buffers: &mut TranslationBuffers,
 ) -> usize {
     assert_eq!(queue.shared.phase, Phase::Configuration);
     let frame = PacketFrame {
@@ -144,7 +136,7 @@ fn select_known_packs(
     };
     let mut out = Vec::new();
     assert_eq!(
-        up(route, queue, &frame, &mut out).unwrap(),
+        up(route, queue, &frame, &mut out, buffers).unwrap(),
         Translated::Written
     );
     assert_eq!(out.len(), 1);
@@ -171,7 +163,14 @@ fn configuration_session() -> Session {
         clientbound_v778::login_clientbound::LOGIN_FINISHED as u8,
     ]]
     .concat();
-    down(route, &mut queue, &login_finished, &mut BytesMut::new()).unwrap();
+    down(
+        route,
+        &mut queue,
+        &login_finished,
+        &mut BytesMut::new(),
+        &mut TranslationBuffers::default(),
+    )
+    .unwrap();
     queue
 }
 
@@ -179,7 +178,15 @@ fn configuration_session() -> Session {
 fn a_vanilla_known_pack_answer_becomes_an_empty_list() {
     let mut queue = configuration_session();
     let body = [vec![1], string("minecraft"), string("core"), string("26.2")].concat();
-    assert_eq!(select_known_packs(Hop::V776.route(), &mut queue, &body), 1);
+    assert_eq!(
+        select_known_packs(
+            Hop::V776.route(),
+            &mut queue,
+            &body,
+            &mut TranslationBuffers::default()
+        ),
+        1
+    );
 }
 
 #[test]
@@ -193,7 +200,14 @@ fn a_dimension_type_entry_without_data_is_a_malformed_body() {
         vec![0],
     ]
     .concat();
-    let error = down(Hop::V776.route(), &mut queue, &body, &mut BytesMut::new()).unwrap_err();
+    let error = down(
+        Hop::V776.route(),
+        &mut queue,
+        &body,
+        &mut BytesMut::new(),
+        &mut TranslationBuffers::default(),
+    )
+    .unwrap_err();
     assert_eq!(error, TranslateError::Malformed(Malformed::Body));
 }
 

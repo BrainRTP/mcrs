@@ -7,7 +7,7 @@ use mcrs_minecraft_protocol::configuration::{
 };
 use mcrs_minecraft_protocol::frame::Translated;
 use mcrs_minecraft_protocol::nbt::nbt_tag::{NbtCompound, NbtTag};
-use mcrs_minecraft_protocol::{Decode, Encode, VarInt};
+use mcrs_minecraft_protocol::{Decode, Encode, VarInt, record_packets};
 use mcrs_minecraft_protocol_clientbound::packet_ids::v771::configuration_clientbound as target_configuration;
 use mcrs_minecraft_protocol_clientbound::packet_ids::v771::play_clientbound as target;
 use mcrs_minecraft_protocol_clientbound::packet_ids::v772::configuration_clientbound as configuration;
@@ -17,6 +17,7 @@ use mcrs_minecraft_protocol_serverbound::packet_ids::v771::configuration_serverb
 use mcrs_minecraft_protocol_serverbound::packet_ids::v772::configuration_serverbound as newer;
 use mcrs_minecraft_protocol_translation_771::HOP;
 use mcrs_minecraft_protocol_translation_core::EXPLOSION_CENTER_BYTES;
+use mcrs_minecraft_protocol_translation_core::Edits;
 use mcrs_minecraft_protocol_translation_core::{
     Frame, HopContext, Phase, Records, Schema, SessionState, Settings,
 };
@@ -46,6 +47,8 @@ fn string(text: &str) -> Vec<u8> {
 struct Run {
     hop: HopContext,
     session: SessionState,
+    edits: Edits,
+    rebuilt: Vec<u8>,
 }
 
 impl Run {
@@ -53,6 +56,8 @@ impl Run {
         Self {
             hop: HopContext::new(schema(772), schema(771)).unwrap(),
             session: SessionState::new(Settings::default(), schema(772), schema(771)).unwrap(),
+            edits: Edits::default(),
+            rebuilt: Vec::new(),
         }
     }
 
@@ -64,7 +69,11 @@ impl Run {
                 &self.hop,
                 &mut self.session,
                 &mut (),
-                Records { buf: &mut buf },
+                Records {
+                    buf: &mut buf,
+                    edits: &mut self.edits,
+                },
+                &mut self.rebuilt,
             ),
             phase,
             Frame { id, body },
@@ -82,7 +91,11 @@ impl Run {
                 &self.hop,
                 &mut self.session,
                 &mut (),
-                Records { buf: &mut buf },
+                Records {
+                    buf: &mut buf,
+                    edits: &mut self.edits,
+                },
+                &mut self.rebuilt,
             ),
             phase,
             Frame { id, body },
@@ -92,13 +105,10 @@ impl Run {
     }
 }
 
-fn records(mut rest: &[u8]) -> Vec<(i32, Vec<u8>)> {
+fn records(records: &[u8]) -> Vec<(i32, Vec<u8>)> {
     let mut packets = Vec::new();
-    while let Some((length, tail)) = rest.split_first_chunk::<4>() {
-        let (mut packet, tail) = tail
-            .split_at_checked(usize::try_from(u32::from_be_bytes(*length)).unwrap())
-            .unwrap();
-        rest = tail;
+    for packet in record_packets(records) {
+        let mut packet = packet.unwrap();
         let id = VarInt::decode(&mut packet).unwrap().0;
         packets.push((id, packet.to_vec()));
     }

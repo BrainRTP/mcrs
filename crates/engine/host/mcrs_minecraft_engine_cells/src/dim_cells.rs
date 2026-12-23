@@ -94,6 +94,8 @@ enum SavePhase {
     Idle,
     Requested,
     Complete,
+    LastRequested,
+    Closed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,8 +136,14 @@ struct Retiring {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RetireStage {
-    Marked,
+    Leaving,
+    Saving,
     Saved,
+}
+
+pub(crate) struct Retired {
+    pub(crate) label: Entity,
+    pub(crate) cells: Vec<CellId>,
 }
 
 struct Dim {
@@ -264,6 +272,13 @@ impl DiskStore for ColumnDisk {
         }
     }
 
+    fn begin_flush(&mut self) {
+        match self {
+            Self::Memory(disk) => disk.begin_flush(),
+            Self::Region(disk) => disk.begin_flush(),
+        }
+    }
+
     fn force_next(&mut self) -> ForceOutcome<RegionDiskError> {
         match self {
             Self::Memory(disk) => disk.force_next(),
@@ -275,7 +290,7 @@ impl DiskStore for ColumnDisk {
 struct Cell {
     label: Entity,
     store_answers: Vec<ColumnStoreOutput>,
-    generated: Vec<ColumnStoreOutput>,
+    generated: Vec<GenerationAnswer>,
 }
 
 impl Default for DimCells {
@@ -374,13 +389,14 @@ impl DimCells {
             label,
             Retiring {
                 dim,
-                stage: RetireStage::Marked,
+                stage: RetireStage::Leaving,
             },
         );
         true
     }
 
-    fn retire_saved(&mut self) {
+    pub(crate) fn retire_saved(&mut self) -> Vec<Retired> {
+        let mut retired = Vec::new();
         let saved = self
             .retiring
             .extract_if(.., |_, retiring| retiring.stage == RetireStage::Saved);
@@ -392,7 +408,7 @@ impl DimCells {
                 pending,
                 ..
             } = retiring.dim;
-            for cell in cells {
+            for &cell in &cells {
                 self.cells.remove(&cell);
                 #[cfg(feature = "world-access")]
                 worlds.lent.remove(&cell);
@@ -404,7 +420,9 @@ impl DimCells {
                 store,
                 pending,
             });
+            retired.push(Retired { label, cells });
         }
+        retired
     }
 
     fn settle_closing(&mut self) {
@@ -496,9 +514,17 @@ impl DimCells {
         self.save_failed = false;
     }
 
+    pub fn request_last_save(&mut self) {
+        self.save = SavePhase::LastRequested;
+    }
+
     #[must_use]
     pub fn save_complete(&self) -> bool {
-        matches!(self.save, SavePhase::Idle | SavePhase::Complete) && self.retiring.is_empty()
+        matches!(
+            self.save,
+            SavePhase::Idle | SavePhase::Complete | SavePhase::Closed
+        ) && self.retiring.is_empty()
+            && self.closing.is_empty()
     }
 
     #[must_use]
@@ -558,7 +584,8 @@ impl DimCells {
         answer: GenerationAnswer,
         askers: &[CellId],
     ) {
-        if let GenerationOutcome::Generated(stored) = &answer.outcome
+        if self.save != SavePhase::Closed
+            && let GenerationOutcome::Generated(stored) = &answer.outcome
             && let Some(dim) = dim_mut(&mut self.dims, &mut self.retiring, label)
             && let Some(owner) = dim.owner()
         {
@@ -578,23 +605,20 @@ impl DimCells {
         };
         for asker in rest {
             if let Some(cell) = self.cells.get_mut(asker) {
-                cell.generated.push(answer.clone().into());
+                cell.generated.push(answer.clone());
             }
         }
         if let Some(cell) = self.cells.get_mut(last) {
-            cell.generated.push(answer.into());
+            cell.generated.push(answer);
         }
     }
 
     pub(crate) fn take_outputs(&mut self) -> Vec<DimTicked> {
-        self.retire_saved();
-        let mut outputs = mem::take(&mut self.outputs);
-        let cells = &self.cells;
-        outputs.retain(|ticked| cells.contains_key(&ticked.cell));
-        outputs
+        mem::take(&mut self.outputs)
     }
 
-    pub(crate) fn cells_of(&self, label: Entity) -> impl Iterator<Item = CellId> + '_ {
+    #[cfg(feature = "world-access")]
+    fn cells_of(&self, label: Entity) -> impl Iterator<Item = CellId> + '_ {
         self.dims
             .get(&label)
             .into_iter()
@@ -602,7 +626,10 @@ impl DimCells {
     }
 
     fn owner(&self, label: Entity) -> Option<CellId> {
-        self.dims.get(&label)?.owner()
+        self.dims
+            .get(&label)
+            .or_else(|| self.retiring.get(&label).map(|retiring| &retiring.dim))?
+            .owner()
     }
 
     fn tick(
@@ -611,7 +638,12 @@ impl DimCells {
         mut input: impl FnMut(CellId, Option<SaveRequest>) -> DimInput,
     ) {
         self.settle_closing();
-        let save_all = self.save == SavePhase::Requested;
+        let players_leave = self
+            .retiring
+            .values()
+            .any(|retiring| retiring.stage == RetireStage::Leaving);
+        let save_all =
+            matches!(self.save, SavePhase::Requested | SavePhase::LastRequested) && !players_leave;
         let request = if save_all {
             Some(SaveRequest::All)
         } else {
@@ -633,10 +665,11 @@ impl DimCells {
         let cells = &mut self.cells;
         let retiring = &self.retiring;
         let ticked = block_on(worlds.cells.tick(self.tick, |cell| {
-            let closing = cells
+            let saves_last = cells
                 .get(&cell)
-                .is_some_and(|place| retiring.contains_key(&place.label));
-            let save = if closing {
+                .and_then(|place| retiring.get(&place.label))
+                .is_some_and(|retiring| retiring.stage != RetireStage::Leaving);
+            let save = if saves_last {
                 Some(SaveRequest::All)
             } else {
                 request
@@ -657,7 +690,10 @@ impl DimCells {
             }
         };
         for retiring in self.retiring.values_mut() {
-            retiring.stage = RetireStage::Saved;
+            retiring.stage = match retiring.stage {
+                RetireStage::Leaving => RetireStage::Saving,
+                RetireStage::Saving | RetireStage::Saved => RetireStage::Saved,
+            };
         }
         for ticked in outputs {
             let Some(cell) = self.cells.get(&ticked.cell) else {
@@ -698,11 +734,17 @@ impl DimCells {
         for dim in self.dims.values_mut() {
             ok &= block_on(dim.store.flushed());
         }
-        self.save = SavePhase::Complete;
+        self.save = match self.save {
+            SavePhase::LastRequested => SavePhase::Closed,
+            _ => SavePhase::Complete,
+        };
         self.save_failed |= !ok;
     }
 
     fn send_to_stores(&mut self) {
+        if self.save == SavePhase::Closed {
+            return;
+        }
         for ticked in &mut self.outputs {
             let Some(dim) = dim_mut(&mut self.dims, &mut self.retiring, ticked.label) else {
                 continue;

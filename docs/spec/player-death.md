@@ -1223,6 +1223,37 @@ empty. A player that keeps its inventory (PLD-DRP-001) sends no such packet.
 - **Test:** a differential test does not compare a command of the table of PLD-DTH-007 when a
   player is dead. It does not send `change_game_mode` for a dead player.
 
+### PLD-DEV-010: A spawn column with no blocks gives the bottom centre of the world spawn
+
+- **Rule:** PLD-RSP-005 and PLD-RSP-007.
+- **Reference:** the spawn placement always has the blocks of the column of `S`.
+- **Behavior:** the server can hold no blocks of a column, because it cannot read the saved column
+  (`persistence.md`, SAVE-QUARANTINE-002) or because the generation of the column failed. This is
+  also true for an absent column of a dimension that has no world generator. The respawn does not
+  wait for such a column, and the column is not a valid candidate. When no candidate is valid and the column of `S` has no blocks,
+  the result is the bottom centre of `S`. The server does no height fix there. It does not find the
+  position again when the column loads.
+- **Reason:** a height fix without blocks gives the minimum height of the dimension. The player is
+  then inside the terrain when the column loads.
+- **Visible to the client:** yes. The player stands at the world spawn in an empty column.
+- **Bug reference:** `none`.
+- **Test:** a differential test does not use a save with an unreadable column at the world spawn.
+
+### PLD-DEV-011: A respawn does not wait for the spawn columns
+
+- **Rule:** PLD-RSP-007.
+- **Reference:** the tick of the respawn request waits for the columns.
+- **Behavior:** when the spawn placement needs columns that the server still loads, the respawn
+  completes at the bottom centre of `S`. A column of PLD-DEV-010 is not such a column. This is the
+  same in the dimension of the player and in another dimension. The player loads the columns from
+  there. When the columns are ready, the server does the spawn placement and sends a second position
+  to the client. A teleport of the player by a command before that time cancels the second position.
+- **Reason:** the tick never waits for a column. The spawn placement without the columns puts the
+  player inside the terrain.
+- **Visible to the client:** yes. The client gets two positions.
+- **Bug reference:** `none`.
+- **Test:** a differential test compares the last position of the respawn.
+
 ## 12. Unresolved
 
 

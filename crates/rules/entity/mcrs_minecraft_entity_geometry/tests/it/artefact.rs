@@ -1,0 +1,50 @@
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+pub struct ModelArtefact {
+    pub layers: Vec<LayerRecord>,
+}
+
+#[derive(Deserialize)]
+pub struct LayerRecord {
+    pub model: String,
+    pub layer: String,
+    pub texture_width: f64,
+    pub texture_height: f64,
+    pub root: Part,
+}
+
+#[derive(Deserialize)]
+pub struct Part {
+    pub name: String,
+    pub pivot: [f64; 3],
+    pub rotation: [f64; 3],
+    pub scale: [f64; 3],
+    pub cubes: Vec<Cube>,
+    pub children: Vec<Part>,
+}
+
+#[derive(Deserialize)]
+pub struct Cube {
+    pub corner: [f64; 3],
+    pub size: [f64; 3],
+    pub inflate: [f64; 3],
+    pub uv: [f64; 2],
+    pub uv_scale: [f64; 2],
+    pub mirror: bool,
+    pub visible_faces: Vec<String>,
+    pub faces: Vec<Face>,
+}
+
+#[derive(Deserialize)]
+pub struct Face {
+    pub internal_direction: String,
+    pub normal: [f64; 3],
+    pub vertices: Vec<[Option<f64>; 5]>,
+}
+
+impl ModelArtefact {
+    pub fn parse(text: &str) -> Self {
+        serde_json::from_str(&text.replace("NaN", "null")).unwrap()
+    }
+}

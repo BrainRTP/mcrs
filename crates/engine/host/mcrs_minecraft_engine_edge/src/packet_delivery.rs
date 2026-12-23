@@ -49,7 +49,7 @@ fn closes_connection(packet: &OutboundPlayerPacket) -> bool {
     )
 }
 
-fn disconnect(world: &mut World, session: PlayerSession, reason: Text) {
+pub(crate) fn disconnect(world: &mut World, session: PlayerSession, reason: Text) {
     let Some(connection) = world
         .get_resource::<SessionAnchors>()
         .and_then(|anchors| anchors.get(session))
@@ -58,13 +58,13 @@ fn disconnect(world: &mut World, session: PlayerSession, reason: Text) {
     else {
         return;
     };
-    let Some(mut socket) = world.get_mut::<ServerSideConnection>(connection) else {
-        return;
-    };
-    socket.kick(reason);
-    world
-        .entity_mut(connection)
-        .remove::<ServerSideConnection>();
+    let (mut entities, mut commands) = world.entities_and_commands();
+    if let Ok(mut entity) = entities.get_mut(connection)
+        && let Some(mut socket) = entity.get_mut::<ServerSideConnection>()
+    {
+        socket.kick(commands.entity(connection), reason);
+    }
+    world.flush();
 }
 
 #[derive(Clone, Copy, Debug)]

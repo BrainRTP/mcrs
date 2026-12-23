@@ -1,12 +1,17 @@
+use bevy::ecs::query::QueryItem;
 use bevy::prelude::*;
-use mcrs_minecraft_entity_animation::{EntityAnimation, EntityQuery, Pose};
+use mcrs_minecraft_entity_animation::{
+    EntityAnimation, EntityProperties, Pose, QuerySource, ScopeRate,
+};
 use mcrs_minecraft_entity_kind::FireImmune;
+use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_visual::{
     ClientEntity, Equipment, EquippableAsset, HURT_TICKS, Living, Motion, PlayerPoseTicks,
     SyncedData, TickRun,
 };
 use mcrs_minecraft_entity_visual_frame::{
-    EntityLight, RenderInputs, RenderInputsQuery, SleepingBed, TickVelocity,
+    ArmSwing, EntityLight, FrameValues, RenderInputs, RenderInputsQuery, SleepingBed, TickVelocity,
+    WardenEvents,
 };
 use mcrs_minecraft_item_equipment::EquipmentSlot;
 use mcrs_minecraft_item_equipment::Equippable;
@@ -14,19 +19,20 @@ use mcrs_minecraft_item_shape::Holds;
 use mcrs_minecraft_item_stack::{Count, ItemTemplate, Kind};
 use mcrs_minecraft_item_table::{ItemTable, StackWithTable};
 use mcrs_minecraft_motion_state::Age;
+use mcrs_minecraft_pose::Pose as DataPose;
 use mcrs_minecraft_render_controller::{RenderQuery, TextureChoice};
 use mcrs_molang::{Value, string_hash};
 use mcrs_molang_vm::ScalarVm;
 
-use crate::entity_assets::{EntityAssets, texture_identifier};
+use crate::entity_assets::{EntityAssets, TickProperties};
 use crate::entity_views::EntityViews;
 use crate::frame_posed::FramePosed;
-use crate::player_skin::{PlayerModel, SkinSlot, skin_entry};
+use crate::game_look::GameLook;
+use crate::player_skin::{PlayerModel, SkinSlot};
 use crate::slot_upload::{Freshness, SlotArena};
 use mcrs_minecraft_entity_library::{
     CULL_FULL_RIG_ONLY, CULL_VALID, CullRecord, FrameQueries, InputFrame, MAX_LAYERS, STATE_BABY,
-    STATE_DYING, STATE_HIDDEN_SHIFT, STATE_STOPPED, TickRecord, VariantEntry, f16_up, input_record,
-    pose_name,
+    STATE_DYING, STATE_STOPPED, TickRecord, VariantInfo, f16_up, input_record,
 };
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +43,9 @@ pub struct EntitySlot {
 
 #[derive(Component, Clone, Debug)]
 pub struct CpuAnimation(pub EntityAnimation);
+
+#[derive(Component, Clone, Debug)]
+pub(crate) struct LayerScripts(EntityAnimation);
 
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FrameAnimated;
@@ -64,6 +73,7 @@ pub(crate) struct EntityVm {
 }
 
 const MOVEMENT_MARGIN: f32 = 0.25;
+const BURIED_WARDEN_REACH: Vec3 = Vec3::new(3.25, 5.0, 3.25);
 const NEVER_HURT: f32 = -1.0e9;
 
 pub(crate) fn advance_clock(mut clock: ResMut<EntityClock>) {
@@ -79,13 +89,10 @@ pub(crate) fn frame_clock(time: Res<Time<Fixed>>, mut clock: ResMut<EntityClock>
 
 pub(crate) fn assign_slots(
     mut commands: Commands,
-    assets: Option<Res<EntityAssets>>,
+    assets: Res<EntityAssets>,
     mut arena: ResMut<SlotArena>,
     entities: Query<(Entity, &ClientEntity), Without<EntitySlot>>,
 ) {
-    let Some(assets) = assets else {
-        return;
-    };
     let input_values = assets.library.input_values();
     if arena.input_values() != input_values {
         arena.set_input_values(input_values);
@@ -95,26 +102,35 @@ pub(crate) fn assign_slots(
             continue;
         };
         let slot = arena.allocate();
-        let mut spawned = commands.entity(entity);
-        spawned.insert(EntitySlot {
+        commands.entity(entity).insert(EntitySlot {
             slot,
             definition: definition as u16,
         });
-        let program = assets
-            .library
-            .definitions
-            .get(definition)
-            .and_then(|tables| tables.program.as_ref().ok());
-        if let (Some(program), Some(entry)) = (program, assets.pack.entities.get(definition))
-            && program.inputs.is_used()
-        {
-            spawned.insert(CpuAnimation(EntityAnimation::new(
-                &entry.rig,
-                u64::from(client.network_id.cast_unsigned()),
-            )));
-            if program.inputs.needs_frame_update(&entry.rig) {
-                spawned.insert(FrameAnimated);
-            }
+    }
+}
+
+pub(crate) fn add_animation(
+    added: On<Add<EntitySlot>>,
+    mut commands: Commands,
+    assets: Option<Res<EntityAssets>>,
+    slots: Query<(&EntitySlot, &ClientEntity)>,
+) {
+    let (Some(assets), Ok((slot, client))) = (assets, slots.get(added.entity)) else {
+        return;
+    };
+    let definition = usize::from(slot.definition);
+    let tables = assets.library.definitions.get(definition);
+    if let (Some(tables), Some(entry)) = (tables, assets.pack.entities.get(definition)) {
+        let mut entity = commands.entity(added.entity);
+        let animation =
+            EntityAnimation::new(&entry.rig, u64::from(client.network_id.cast_unsigned()));
+        if tables.pace == ScopeRate::Change {
+            entity.insert(LayerScripts(animation));
+            return;
+        }
+        entity.insert(CpuAnimation(animation));
+        if tables.pace == ScopeRate::Frame {
+            entity.insert(FrameAnimated);
         }
     }
 }
@@ -184,6 +200,15 @@ type TickChanged = Or<(
     Added<EntitySlot>,
 )>;
 
+fn extra_culling_radius(kind: EntityType, pose: DataPose) -> f32 {
+    match (kind, pose) {
+        (EntityType::Warden, DataPose::Emerging | DataPose::Digging) => {
+            BURIED_WARDEN_REACH.length()
+        }
+        _ => 0.0,
+    }
+}
+
 fn write_entity_tick(
     clock: EntityClock,
     assets: &EntityAssets,
@@ -233,13 +258,16 @@ fn write_entity_tick(
         },
     );
 
-    let scale = data.scale as f32;
+    let Some(mut state) = arena.state(slot.slot).copied() else {
+        return;
+    };
     let radius = assets
         .radii
         .get(usize::from(slot.definition))
         .copied()
         .unwrap_or(1.0)
-        * scale
+        .max(extra_culling_radius(client.kind, data.pose))
+        * state.drawn_scale()
         + MOVEMENT_MARGIN;
     let death_time = living.map_or(0, |living| living.death_time);
     arena.write_cull(
@@ -257,9 +285,6 @@ fn write_entity_tick(
         },
     );
 
-    let Some(mut state) = arena.state(slot.slot).copied() else {
-        return;
-    };
     let age_now = age.get() as i32;
     state.clock_offset = clock.tick as i32 - age_now;
     state.hurt_start = match living {
@@ -279,7 +304,6 @@ fn write_entity_tick(
     } else {
         state.flags &= !STATE_DYING;
     }
-    state.scale = f16_up(scale);
     let light = light.copied().unwrap_or(EntityLight::OPEN_SKY);
     state.sky_light = light.sky.min(15);
     state.block_light = if data.is_on_fire(FireImmune::of(client.kind)) {
@@ -292,13 +316,10 @@ fn write_entity_tick(
 
 pub(crate) fn write_ticks(
     clock: Res<EntityClock>,
-    assets: Option<Res<EntityAssets>>,
+    assets: Res<EntityAssets>,
     mut arena: ResMut<SlotArena>,
     entities: Query<TickInputs, TickChanged>,
 ) {
-    let Some(assets) = assets else {
-        return;
-    };
     for entity in &entities {
         write_entity_tick(*clock, &assets, &mut arena, entity);
     }
@@ -321,67 +342,164 @@ fn equipment_asset(
     }
 }
 
-fn render_query(
-    query: &RenderQuery,
+fn equipment_texture(
     assets: &EntityAssets,
-    variant: Option<VariantEntry>,
-    data: &SyncedData,
     equipment: Option<&Equipment>,
     items: Option<&ItemTable>,
-) -> Option<Value> {
-    let flag = |value: bool| Value::Number(if value { 1.0 } else { 0.0 });
-    let text = |value: &str| Value::String(string_hash(value));
-    let empty = || Value::String(string_hash(""));
-    Some(match query {
-        RenderQuery::Entity(EntityQuery::IsBaby) => flag(data.baby),
-        RenderQuery::Entity(EntityQuery::Variant) => {
-            Value::Number(variant.map_or(0.0, |variant| variant.id))
-        }
-        RenderQuery::Entity(EntityQuery::VariantIdentifier) => {
-            variant.map_or_else(empty, |variant| Value::String(variant.identifier))
-        }
-        RenderQuery::Entity(EntityQuery::VariantAsset) => {
-            variant.map_or_else(empty, |variant| Value::String(variant.asset))
-        }
-        RenderQuery::Entity(EntityQuery::VariantModel) => {
-            variant.map_or_else(empty, |variant| Value::String(variant.model))
-        }
-        RenderQuery::Entity(EntityQuery::Pose) => text(pose_name(data.pose)),
-        RenderQuery::Entity(EntityQuery::IsSaddled) => {
-            flag(equipment.is_some_and(Equipment::is_saddled))
-        }
-        RenderQuery::Entity(EntityQuery::IsAlive) => flag(!data.is_dying()),
-        RenderQuery::EquipmentTexture { slot, layer } => {
-            let asset = slot
-                .parse::<EquipmentSlot>()
-                .ok()
-                .and_then(|slot| equipment_asset(equipment, slot, items));
-            let texture = asset.and_then(|asset| assets.equipment_texture(asset, layer.clone()));
-            text(texture.unwrap_or(""))
-        }
-        RenderQuery::Entity(_) => Value::Number(0.0),
-    })
+    slot: &str,
+    layer: &str,
+) -> Value {
+    let asset = slot
+        .parse::<EquipmentSlot>()
+        .ok()
+        .and_then(|slot| equipment_asset(equipment, slot, items));
+    let texture = asset.and_then(|asset| assets.equipment_texture(asset, layer.to_owned()));
+    Value::String(string_hash(texture.unwrap_or("")))
 }
 
 type LayerInputs = (
+    Entity,
     &'static EntitySlot,
-    &'static ClientEntity,
-    &'static SyncedData,
-    Option<&'static Equipment>,
     Option<&'static PlayerModel>,
     Option<&'static SkinSlot>,
+    Option<&'static EntityProperties>,
+    &'static TickRun,
+    RenderInputsQuery,
 );
+
+fn tick_age(run: &TickRun, age: &Age) -> Option<u32> {
+    (*run == TickRun::Ticks).then(|| age.get())
+}
+
+struct LayerWriters<'a, 'w, 's> {
+    assets: &'a EntityAssets,
+    items: Option<&'a ItemTable>,
+    vm: &'a mut ScalarVm,
+    scripts: Query<'w, 's, &'static mut LayerScripts>,
+    arena: &'a mut SlotArena,
+    written_properties: &'a mut Vec<Option<u64>>,
+}
+
+fn frame_queries<'a>(
+    assets: &EntityAssets,
+    frame: &'a FrameValues,
+    variant: Option<VariantInfo>,
+    properties: TickProperties<'a>,
+) -> FrameQueries<'a> {
+    FrameQueries {
+        frame,
+        variant: variant.map(|variant| variant.entry(frame.baby)),
+        properties: properties.held,
+        climate: assets.pack.climate,
+        age: properties.age,
+    }
+}
+
+fn write_entity_layers(
+    writers: &mut LayerWriters<'_, '_, '_>,
+    (row, slot, model, skin, properties, run, inputs): QueryItem<'_, '_, LayerInputs>,
+    animation: Option<&mut EntityAnimation>,
+) {
+    let assets = writers.assets;
+    let inputs = RenderInputs::from(inputs);
+    let data = inputs.data;
+    let (Some(entity), Some(tables)) = (
+        assets.pack.entities.get(usize::from(slot.definition)),
+        assets.library.definitions.get(usize::from(slot.definition)),
+    ) else {
+        return;
+    };
+    let variant = assets.variant(inputs.entity.kind, data.variant);
+    let look = GameLook::of(inputs.entity.kind, variant, model.copied(), skin.copied());
+    let frame = inputs.frame(1.0);
+    let properties = TickProperties {
+        held: properties,
+        age: tick_age(run, inputs.age),
+    };
+    let source = frame_queries(assets, &frame, variant, properties);
+    let vm = &mut *writers.vm;
+    let animation = if let Some(animation) = animation {
+        animation
+    } else if let Ok(scripts) = writers.scripts.get_mut(row) {
+        let scripts = &mut scripts.into_inner().0;
+        scripts.update_scripts(&entity.rig, vm, frame.clock, &source);
+        scripts
+    } else {
+        return;
+    };
+    let script_scale = animation.scale().x;
+    let mut choices = entity
+        .controllers
+        .evaluate(vm, animation, |query| match query {
+            RenderQuery::Entity(query) => source.query(*query),
+            RenderQuery::EquipmentTexture { slot, layer } => Some(equipment_texture(
+                assets,
+                inputs.equipment,
+                writers.items,
+                slot,
+                layer,
+            )),
+        });
+    for choice in &mut choices {
+        choice.geometry = look.geometry(entity, choice.geometry);
+    }
+    let Some(mut state) = writers.arena.state(slot.slot).copied() else {
+        return;
+    };
+    state.definition = slot.definition;
+    state.layer_mask = 0;
+    state.layers = [[0; 2]; MAX_LAYERS];
+    state.hidden = [0; MAX_LAYERS];
+    let drawn = choices.iter().filter(|choice| tables.draws(choice));
+    for (layer, choice) in drawn.take(MAX_LAYERS).enumerate() {
+        let Some(Some(model)) = tables.models.get(choice.geometry) else {
+            continue;
+        };
+        let texture = match choice.texture {
+            TextureChoice::Identifier(hash) => assets.texture(hash),
+            TextureChoice::Named(short) => look.texture(assets, slot.definition, short),
+        };
+        if let Some(target) = state.layers.get_mut(layer) {
+            *target = [*model, texture];
+        }
+        if let Some(hidden) = state.hidden.get_mut(layer) {
+            *hidden = tables.hidden_mask(choice);
+        }
+        state.layer_mask |= 1 << layer;
+    }
+    state.flags = (state.flags & !STATE_BABY) | if data.baby { STATE_BABY } else { 0 };
+    let base_scale = if data.baby { tables.baby_scale } else { 1.0 };
+    state.scale = f16_up((data.scale as f32 * base_scale * script_scale).max(0.0));
+    state.input = u32::MAX;
+    if tables
+        .program
+        .as_ref()
+        .is_ok_and(|program| program.inputs.is_used())
+    {
+        state.input = slot.slot;
+    }
+    writers.arena.write_state(slot.slot, state);
+    if let Some(read) = assets.layer_properties(slot.definition, properties) {
+        let at = slot.slot as usize;
+        if writers.written_properties.len() <= at {
+            writers.written_properties.resize(at + 1, None);
+        }
+        if let Some(written) = writers.written_properties.get_mut(at) {
+            *written = Some(read);
+        }
+    }
+}
 
 #[cfg_attr(
     mcrs_lint,
     expect(
         mcrs::alloc_in_tick,
-        reason = "the controllers allocate only for an entity whose data, equipment, model or skin changed, or after an asset reload"
+        reason = "the controllers allocate only for an entity whose data, equipment, model, skin or read properties changed, or after an asset reload"
     )
 )]
-#[cfg_attr(mcrs_lint, mcrs::alloc_sites(9))]
+#[cfg_attr(mcrs_lint, mcrs::alloc_sites(4))]
 pub(crate) fn write_layers(
-    assets: Option<Res<EntityAssets>>,
+    assets: Res<EntityAssets>,
     items: Option<Res<ItemTable>>,
     mut vm: ResMut<EntityVm>,
     mut arena: ResMut<SlotArena>,
@@ -398,93 +516,86 @@ pub(crate) fn write_layers(
             Changed<SkinSlot>,
         )>,
     >,
+    holds_properties: Query<
+        LayerInputs,
+        (
+            With<EntityProperties>,
+            Or<(Changed<EntityProperties>, Changed<Age>, Changed<TickRun>)>,
+        ),
+    >,
+    mut removed_properties: RemovedComponents<EntityProperties>,
+    mut written_properties: Local<Vec<Option<u64>>>,
     all: Query<LayerInputs>,
+    mut animations: Query<(Entity, &mut CpuAnimation)>,
+    scripts: Query<&'static mut LayerScripts>,
 ) {
-    let Some(assets) = assets else {
-        return;
-    };
     let rebuilt = *last_generation != Some(assets.generation);
     *last_generation = Some(assets.generation);
-    let items = items.as_deref();
-    let mut write = |(slot, client, data, equipment, model, skin_slot): (
-        &EntitySlot,
-        &ClientEntity,
-        &SyncedData,
-        Option<&Equipment>,
-        Option<&PlayerModel>,
-        Option<&SkinSlot>,
-    )| {
-        let (Some(entity), Some(tables)) = (
-            assets.pack.entities.get(usize::from(slot.definition)),
-            assets.library.definitions.get(usize::from(slot.definition)),
-        ) else {
-            return;
-        };
-        let variant = match model {
-            Some(model) => Some(skin_entry(*model, skin_slot, &assets)),
-            None => assets
-                .variant(client.kind, data.variant)
-                .map(|variant| variant.entry(data.baby)),
-        };
-        let choices = entity.controllers.evaluate(&mut vm.vm, |query| {
-            render_query(query, &assets, variant, data, equipment, items)
-        });
-        let Some(mut state) = arena.state(slot.slot).copied() else {
-            return;
-        };
-        state.definition = slot.definition;
-        state.layer_mask = 0;
-        state.layers = [[0; 2]; MAX_LAYERS];
-        let mut hidden = 0u16;
-        for (layer, choice) in choices.iter().take(MAX_LAYERS).enumerate() {
-            let Some(Some(model)) = tables.models.get(choice.geometry) else {
-                continue;
-            };
-            let texture = match choice.texture {
-                TextureChoice::Identifier(hash) => assets.texture(hash),
-                TextureChoice::Named(short) => {
-                    let path = entity
-                        .resources
-                        .textures
-                        .get(short)
-                        .map(|(_, path)| path.as_str());
-                    assets.texture(string_hash(&texture_identifier(path.unwrap_or(""))))
-                }
-            };
-            if let Some(target) = state.layers.get_mut(layer) {
-                *target = [*model, texture];
-            }
-            state.layer_mask |= 1 << layer;
-            hidden |= tables.hidden_mask(choice);
-        }
-        state.flags = (state.flags & 0xffff & !STATE_BABY)
-            | if data.baby { STATE_BABY } else { 0 }
-            | (u32::from(hidden) << STATE_HIDDEN_SHIFT);
-        state.section = u32::MAX;
-        state.input = u32::MAX;
-        if tables
-            .program
-            .as_ref()
-            .is_ok_and(|program| program.inputs.is_used())
-        {
-            state.input = slot.slot;
-        }
-        arena.write_state(slot.slot, state);
+    let mut writers = LayerWriters {
+        assets: &assets,
+        items: items.as_deref(),
+        vm: &mut vm.vm,
+        scripts,
+        arena: &mut arena,
+        written_properties: &mut written_properties,
     };
     if rebuilt {
-        for entity in &all {
-            write(entity);
+        for row in &all {
+            write_entity_layers(&mut writers, row, animation_of(&mut animations, row.0));
         }
     } else {
-        for entity in &changed {
-            write(entity);
+        for (entity, mut animation) in &mut animations {
+            if !animation.is_changed() {
+                continue;
+            }
+            let Ok(row) = all.get(entity) else {
+                continue;
+            };
+            let Some(read) = assets.pack.entities.get(usize::from(row.1.definition)) else {
+                continue;
+            };
+            let animation = &mut animation.bypass_change_detection().0;
+            if animation.observe_change(read.controllers.variables()) && !changed.contains(entity) {
+                write_entity_layers(&mut writers, row, Some(animation));
+            }
         }
-        for entity in removed_models.read().chain(removed_slots.read()) {
-            if let Ok(entity) = all.get(entity) {
-                write(entity);
+        for row in &changed {
+            write_entity_layers(&mut writers, row, animation_of(&mut animations, row.0));
+        }
+        let removed = removed_models
+            .read()
+            .chain(removed_slots.read())
+            .chain(removed_properties.read());
+        for entity in removed {
+            if !changed.contains(entity)
+                && let Ok(row) = all.get(entity)
+            {
+                write_entity_layers(&mut writers, row, animation_of(&mut animations, entity));
+            }
+        }
+        for row in &holds_properties {
+            let (entity, slot, _, _, properties, run, (_, _, age, ..)) = row;
+            let read = assets.layer_properties(
+                slot.definition,
+                TickProperties {
+                    held: properties,
+                    age: tick_age(run, age),
+                },
+            );
+            let written = writers.written_properties.get(slot.slot as usize);
+            if read.is_some() && written != Some(&read) {
+                write_entity_layers(&mut writers, row, animation_of(&mut animations, entity));
             }
         }
     }
+}
+
+fn animation_of<'a>(
+    animations: &'a mut Query<(Entity, &mut CpuAnimation)>,
+    entity: Entity,
+) -> Option<&'a mut EntityAnimation> {
+    let (_, animation) = animations.get_mut(entity).ok()?;
+    Some(&mut animation.into_inner().0)
 }
 
 type InputRows = (
@@ -493,6 +604,7 @@ type InputRows = (
     &'static mut CpuAnimation,
     Option<&'static RecordedClips>,
     &'static TickRun,
+    Option<&'static EntityProperties>,
     RenderInputsQuery,
 );
 
@@ -509,57 +621,39 @@ type InputChanged = Or<(
     Changed<TickVelocity>,
     Changed<SleepingBed>,
     Changed<PlayerModel>,
+    Changed<EntityProperties>,
+    Changed<ArmSwing>,
+    Changed<WardenEvents>,
 )>;
 
 type FramePaced = Or<(With<FrameAnimated>, With<RecordedClips>)>;
 type TickPaced = (Without<FrameAnimated>, Without<RecordedClips>);
 
-struct InputWriters<'a> {
+struct AnimationWriters<'a> {
     assets: &'a EntityAssets,
     clock: EntityClock,
-    vm: &'a mut EntityVm,
-    arena: &'a mut SlotArena,
+    vm: &'a mut ScalarVm,
 }
 
-fn write_entity_input(
-    writers: &mut InputWriters<'_>,
-    slot: &EntitySlot,
-    animation: &mut CpuAnimation,
-    recorded: Option<&RecordedClips>,
-    run: &TickRun,
-    inputs: RenderInputs<'_>,
+fn update_animation(
+    writers: &mut AnimationWriters<'_>,
+    (_, slot, mut animation, recorded, run, properties, inputs): QueryItem<'_, '_, InputRows>,
 ) {
-    let (Some(entity), Some(Ok(program))) = (
-        writers
-            .assets
-            .pack
-            .entities
-            .get(usize::from(slot.definition)),
-        writers
-            .assets
-            .library
-            .definitions
-            .get(usize::from(slot.definition))
-            .map(|tables| tables.program.as_ref()),
-    ) else {
+    let assets = writers.assets;
+    let Some(entity) = assets.pack.entities.get(usize::from(slot.definition)) else {
         return;
     };
-    let Some(state) = writers.arena.state(slot.slot).copied() else {
-        return;
-    };
+    let inputs = RenderInputs::from(inputs);
     let frame = inputs.frame(run.partial_tick(writers.clock.partial_tick));
-    let variant = writers
-        .assets
-        .variant(inputs.entity.kind, inputs.data.variant)
-        .map(|variant| variant.entry(frame.baby));
-    let source = FrameQueries {
-        frame: &frame,
-        variant,
-        time_of_day: 0.0,
-        in_water: false,
+    let variant = assets.variant(inputs.entity.kind, inputs.data.variant);
+    let properties = TickProperties {
+        held: properties,
+        age: tick_age(run, inputs.age),
     };
-    let EntityVm { vm, pose, record } = &mut *writers.vm;
-    animation.0.update(&entity.rig, vm, frame.clock, &source);
+    let source = frame_queries(assets, &frame, variant, properties);
+    animation
+        .0
+        .update(&entity.rig, writers.vm, frame.clock, &source);
     for clip in recorded.iter().flat_map(|recorded| &recorded.0) {
         if let Some(entry) = entity.rig.entry(&clip.entry) {
             animation.0.set_weight(entry, 1.0);
@@ -568,79 +662,95 @@ fn write_entity_input(
                 .set_time(&entity.rig, entry, clip.elapsed_ticks / 20.0);
         }
     }
-    input_record(
-        InputFrame {
-            layout: &program.inputs,
-            rig: &entity.rig,
-            state: &state,
-            clock: frame.clock,
-        },
-        &mut animation.0,
-        vm,
-        pose,
-        record,
-    );
-    writers.arena.write_input(slot.slot, record);
 }
 
-pub(crate) fn write_inputs(
-    assets: Option<Res<EntityAssets>>,
+pub(crate) fn update_animations(
+    assets: Res<EntityAssets>,
     clock: Res<EntityClock>,
     mut vm: ResMut<EntityVm>,
-    mut arena: ResMut<SlotArena>,
     mut last_generation: Local<Option<u32>>,
     dirty_frame: Query<(), (FramePaced, InputChanged)>,
+    mut removed_properties: RemovedComponents<EntityProperties>,
     mut queries: ParamSet<(
         Query<InputRows, FramePaced>,
         Query<InputRows, (TickPaced, InputChanged)>,
         Query<InputRows, TickPaced>,
     )>,
 ) {
-    let Some(assets) = assets else {
-        return;
-    };
     let rebuilt = *last_generation != Some(assets.generation);
     *last_generation = Some(assets.generation);
-    let mut writers = InputWriters {
+    let mut writers = AnimationWriters {
         assets: &assets,
         clock: *clock,
-        vm: &mut vm,
-        arena: &mut arena,
+        vm: &mut vm.vm,
     };
-    for (entity, slot, mut animation, recorded, run, inputs) in &mut queries.p0() {
-        if rebuilt || *run == TickRun::Ticks || dirty_frame.contains(entity) {
-            write_entity_input(
-                &mut writers,
-                slot,
-                &mut animation,
-                recorded,
-                run,
-                RenderInputs::from(inputs),
-            );
+    for row in &mut queries.p0() {
+        if rebuilt
+            || *row.4 == TickRun::Ticks
+            || row.2.0.is_unsettled()
+            || dirty_frame.contains(row.0)
+        {
+            update_animation(&mut writers, row);
         }
     }
     if rebuilt {
-        for (_, slot, mut animation, recorded, run, inputs) in &mut queries.p2() {
-            write_entity_input(
-                &mut writers,
-                slot,
-                &mut animation,
-                recorded,
-                run,
-                RenderInputs::from(inputs),
-            );
+        for row in &mut queries.p2() {
+            update_animation(&mut writers, row);
         }
     } else {
-        for (_, slot, mut animation, recorded, run, inputs) in &mut queries.p1() {
-            write_entity_input(
-                &mut writers,
-                slot,
-                &mut animation,
-                recorded,
-                run,
-                RenderInputs::from(inputs),
-            );
+        for row in &mut queries.p1() {
+            update_animation(&mut writers, row);
         }
+    }
+    for entity in removed_properties.read() {
+        if let Ok(row) = queries.p0().get_mut(entity) {
+            if !row.2.is_changed() {
+                update_animation(&mut writers, row);
+            }
+        } else if let Ok(row) = queries.p2().get_mut(entity)
+            && !row.2.is_changed()
+        {
+            update_animation(&mut writers, row);
+        }
+    }
+}
+
+pub(crate) fn write_inputs(
+    assets: Res<EntityAssets>,
+    clock: Res<EntityClock>,
+    mut vm: ResMut<EntityVm>,
+    mut arena: ResMut<SlotArena>,
+    mut updated: Query<(&EntitySlot, &mut CpuAnimation, &TickRun, &Age), Changed<CpuAnimation>>,
+) {
+    let EntityVm { vm, pose, record } = &mut *vm;
+    for (slot, mut animation, run, age) in &mut updated {
+        let definition = usize::from(slot.definition);
+        let (Some(entity), Some(tables), Some(state)) = (
+            assets.pack.entities.get(definition),
+            assets.library.definitions.get(definition),
+            arena.state(slot.slot).copied(),
+        ) else {
+            continue;
+        };
+        let Ok(program) = &tables.program else {
+            continue;
+        };
+        if !program.inputs.is_used() {
+            continue;
+        }
+        input_record(
+            InputFrame {
+                layout: &program.inputs,
+                rig: &entity.rig,
+                state: &state,
+                clock: age.get() as f32 + run.partial_tick(clock.partial_tick),
+            },
+            &mut animation.bypass_change_detection().0,
+            vm,
+            pose,
+            record,
+        );
+        arena.write_input(slot.slot, record);
     }
 }
 
@@ -649,7 +759,8 @@ mod tests {
     use std::time::Duration;
 
     use bevy::time::TimeUpdateStrategy;
-    use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
+    use mcrs_minecraft_entity_animation::{PropertyDeclarations, PropertyKind};
+    use mcrs_molang::Literal;
 
     use super::*;
     use crate::slot_upload::SCATTER_FRESH;
@@ -657,22 +768,11 @@ mod tests {
     use crate::{EntityPasses, EntityViewPlugin};
     use mcrs_minecraft_entity_library::CULL_VIEWS_SHIFT;
     use mcrs_minecraft_entity_library::{EntityPack, TextureImage};
+    use mcrs_minecraft_pose::Pose;
 
     #[test]
     fn the_cull_record_holds_the_views_and_a_frame_posed_entity_writes_fresh_ticks() {
-        let mut assets = EntityAssets::default();
-        let white = TextureImage {
-            identifier: "test:white".into(),
-            width: std::num::NonZero::new(16).unwrap(),
-            height: 16,
-            rgba: vec![255; 16 * 16 * 4],
-        };
-        assets.add_pack(EntityPack::repository(), vec![white], 2048);
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, EntityViewPlugin))
-            .insert_resource(assets);
-        app.finish();
-        app.insert_resource(EntityPasses(true));
+        let mut app = test_app(EntityPack::corpus().unwrap().clone());
         let world = app.world_mut().spawn(living_entity(EntityType::Pig)).id();
         let figure = app
             .world_mut()
@@ -737,29 +837,47 @@ mod tests {
         app
     }
 
-    fn spinner_pack(rotation: &str) -> EntityPack {
-        const ENTITY: &str = r#"{"minecraft:client_entity": {"description": {"identifier": "minecraft:pig",
-            "geometry": {"default": "geometry.spinner"}, "textures": {"default": "spinner"},
-            "animations": {"spin": "animation.spinner.spin"},
-            "scripts": {"initialize": ["v.speed = 90;"], "animate": ["spin"]},
-            "render_controllers": ["controller.render.spinner"]}}}"#;
+    fn pig_pack(
+        animations: &str,
+        texture: &str,
+        files: &[(&str, &str)],
+        properties: &PropertyDeclarations,
+    ) -> EntityPack {
         const GEOMETRY: &str = r#"{"format_version": "1.12.0", "minecraft:geometry": [{
-            "description": {"identifier": "geometry.spinner", "texture_width": 16, "texture_height": 16},
-            "bones": [{"name": "body", "pivot": [0, 0, 0]}]}]}"#;
-        const CONTROLLERS: &str = r#"{"render_controllers": {"controller.render.spinner": {
-            "geometry": "Geometry.default", "textures": ["Texture.default"]}}}"#;
+            "description": {"identifier": "geometry.test", "texture_width": 16, "texture_height": 16},
+            "bones": [{"name": "body", "pivot": [0, 0, 0],
+                "cubes": [{"origin": [0, 0, 0], "size": [1, 1, 1], "uv": [0, 0]}]}]}]}"#;
+        let entity = format!(
+            r#"{{"minecraft:client_entity": {{"description": {{"identifier": "minecraft:pig",
+            "geometry": {{"default": "geometry.test"}}, "textures": {{"default": "test"}}, {animations}
+            "render_controllers": ["controller.render.test"]}}}}}}"#
+        );
+        let render = format!(
+            r#"{{"render_controllers": {{"controller.render.test": {{
+            "geometry": "Geometry.default", "textures": ["{texture}"]}}}}}}"#
+        );
+        let shared = [
+            ("entity/pig.entity.json", entity.as_str()),
+            ("models/test.json", GEOMETRY),
+            ("render_controllers/test.json", render.as_str()),
+        ];
+        let pack = EntityPack::load(shared.into_iter().chain(files.iter().copied()), properties);
+        assert!(pack.diagnostics.is_empty(), "{:?}", pack.diagnostics);
+        pack
+    }
+
+    fn spinner_pack(rotation: &str) -> EntityPack {
         let animations = format!(
             r#"{{"format_version": "1.8.0", "animations": {{"animation.spinner.spin": {{
             "loop": true, "bones": {{"body": {{"rotation": ["{rotation}", 0, 0]}}}}}}}}}}"#
         );
-        let pack = EntityPack::load([
-            ("entity/pig.entity.json", ENTITY),
-            ("geometry/spinner.json", GEOMETRY),
-            ("render_controllers/spinner.json", CONTROLLERS),
-            ("animations/spinner.json", animations.as_str()),
-        ]);
-        assert!(pack.diagnostics.is_empty(), "{:?}", pack.diagnostics);
-        pack
+        pig_pack(
+            r#""animations": {"spin": "animation.spinner.spin"},
+            "scripts": {"initialize": ["v.speed = 90;"], "animate": ["spin"]},"#,
+            "Texture.default",
+            &[("animations/spinner.json", &animations)],
+            &PropertyDeclarations::default(),
+        )
     }
 
     fn uploaded_inputs(app: &mut App) -> Vec<f32> {
@@ -782,23 +900,171 @@ mod tests {
 
     #[test]
     fn stopped_frame_animated_entity_evaluates_only_on_change() {
-        let mut app = test_app(EntityPack::repository());
+        let mut app = test_app(EntityPack::corpus().unwrap().clone());
         let entity = app
             .world_mut()
             .spawn((living_entity(EntityType::Frog), TickRun::Stopped))
             .id();
         app.update();
         assert!(app.world().get::<FrameAnimated>(entity).is_some());
-        assert!(!evaluates_in_next_frame(&mut app, entity));
+        let settle = |app: &mut App| [(); 2].map(|()| evaluates_in_next_frame(app, entity));
+        assert_eq!(settle(&mut app), [true, false]);
 
         let mut living = app.world_mut().get_mut::<Living>(entity).unwrap();
         living.walk.speed.current = 0.4;
-        assert!(evaluates_in_next_frame(&mut app, entity));
-        assert!(!evaluates_in_next_frame(&mut app, entity));
+        assert_eq!(
+            [(); 3].map(|()| evaluates_in_next_frame(&mut app, entity)),
+            [true, true, false]
+        );
 
         *app.world_mut().get_mut::<TickRun>(entity).unwrap() = TickRun::Ticks;
         assert!(evaluates_in_next_frame(&mut app, entity));
         assert!(evaluates_in_next_frame(&mut app, entity));
+    }
+
+    #[test]
+    fn a_frog_plays_the_clip_of_its_pose() {
+        let cases: [(Pose, &[&str]); 4] = [
+            (Pose::Standing, &[]),
+            (Pose::Croaking, &["croak"]),
+            (Pose::UsingTongue, &["tongue"]),
+            (Pose::LongJumping, &["jump"]),
+        ];
+        let mut app = test_app(EntityPack::corpus().unwrap().clone());
+        for (pose, clips) in cases {
+            let entity = app
+                .world_mut()
+                .spawn((living_entity(EntityType::Frog), TickRun::Ticks))
+                .insert(SyncedData {
+                    pose,
+                    ..SyncedData::default()
+                })
+                .id();
+            app.update();
+            app.update();
+            let assets = app.world().resource::<EntityAssets>();
+            let slot = app.world().get::<EntitySlot>(entity).unwrap();
+            let rig = &assets.pack.entities[usize::from(slot.definition)].rig;
+            let animation = &app.world().get::<CpuAnimation>(entity).unwrap().0;
+            let mut playing: Vec<&str> = rig
+                .animate
+                .iter()
+                .enumerate()
+                .filter(|(entry, _)| animation.summed_weight(rig, *entry) > 0.0)
+                .map(|(_, entry)| entry.short_name.as_str())
+                .collect();
+            playing.sort_unstable();
+            assert_eq!(playing, clips, "{pose:?}");
+        }
+    }
+
+    #[test]
+    fn a_stopped_entity_runs_a_chain_of_transitions_and_then_settles() {
+        const ANIMATIONS: &str = r#"{"format_version": "1.8.0", "animations": {"animation.chain.a": {
+            "loop": true, "bones": {"body": {"rotation": ["q.life_time", 0, 0]}}}}}"#;
+        const CONTROLLERS: &str = r#"{"format_version": "1.10.0", "animation_controllers": {
+            "controller.animation.chain": {"states": {
+                "default": {"animations": ["a"], "transitions": [{"second": "q.all_animations_finished"}]},
+                "second": {"transitions": [{"third": "q.all_animations_finished"}]},
+                "third": {}}}}}"#;
+        let pack = pig_pack(
+            r#""animations": {"a": "animation.chain.a", "main": "controller.animation.chain"},
+            "scripts": {"animate": ["main"]},"#,
+            "Texture.default",
+            &[
+                ("animations/chain.json", ANIMATIONS),
+                ("animation_controllers/chain.json", CONTROLLERS),
+            ],
+            &PropertyDeclarations::default(),
+        );
+        let mut app = test_app(pack);
+        let entity = app
+            .world_mut()
+            .spawn((living_entity(EntityType::Pig), TickRun::Stopped))
+            .id();
+        app.update();
+        let evaluations = [(); 4].map(|()| evaluates_in_next_frame(&mut app, entity));
+        assert_eq!(evaluations, [true, true, true, false]);
+        let animation = &app.world().get::<CpuAnimation>(entity).unwrap().0;
+        let rig = &app.world().resource::<EntityAssets>().pack.entities[0].rig;
+        let state = animation.controller_state(rig, 0).map(|held| held.state);
+        assert_eq!(state, Some(2));
+    }
+
+    #[test]
+    fn the_layers_follow_the_value_of_the_tick_of_each_property_that_they_read() {
+        let mut declarations = PropertyDeclarations::default();
+        let [read, unread] = ["test:read", "test:unread"].map(|name| {
+            declarations
+                .declare(name, PropertyKind::SteppedNumber)
+                .unwrap()
+        });
+        let pack = pig_pack(
+            "",
+            "q.property('test:read') > 0 ? Texture.default : Texture.default",
+            &[],
+            &declarations,
+        );
+        let mut app = test_app(pack);
+        let entity = app
+            .world_mut()
+            .spawn((
+                living_entity(EntityType::Pig),
+                TickRun::Ticks,
+                EntityProperties::default(),
+            ))
+            .id();
+        app.update();
+        let slot = app.world().get::<EntitySlot>(entity).unwrap().slot;
+        let mut writes_layers = |change: &dyn Fn(&mut EntityWorldMut)| {
+            let mut arena = app.world_mut().resource_mut::<SlotArena>();
+            let mut state = *arena.state(slot).unwrap();
+            let written = state.layer_mask;
+            state.layer_mask = 0;
+            arena.write_state(slot, state);
+            change(&mut app.world_mut().entity_mut(entity));
+            app.update();
+            let mut arena = app.world_mut().resource_mut::<SlotArena>();
+            let mut state = *arena.state(slot).unwrap();
+            let wrote = state.layer_mask != 0;
+            state.layer_mask = written;
+            arena.write_state(slot, state);
+            wrote
+        };
+        let set = |id, value, age| {
+            let declarations = &declarations;
+            move |entity: &mut EntityWorldMut| {
+                entity
+                    .get_mut::<EntityProperties>()
+                    .unwrap()
+                    .set_at_age(declarations, id, Literal::Number(value), age)
+                    .unwrap();
+            }
+        };
+        let cases: [(&str, &dyn Fn(&mut EntityWorldMut), bool); 7] = [
+            ("an unread property", &set(unread, 1.0, 0), false),
+            ("a read property", &set(read, 1.0, 0), true),
+            ("the same value", &set(read, 1.0, 0), false),
+            ("an unread property again", &set(unread, 2.0, 0), false),
+            ("a value for the next tick", &set(read, 5.0, 1), false),
+            (
+                "the tick of that value",
+                &|entity| {
+                    entity.insert(Age::new(1));
+                },
+                true,
+            ),
+            (
+                "a replaced component",
+                &|entity| {
+                    *entity.get_mut::<EntityProperties>().unwrap() = EntityProperties::default();
+                },
+                true,
+            ),
+        ];
+        for (name, change, expected) in cases {
+            assert_eq!(writes_layers(change), expected, "{name}");
+        }
     }
 
     #[test]

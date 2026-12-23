@@ -23,11 +23,11 @@ pub use builder::{Coverage, Entry, EntryTable, RegistriesBuilder, RegistryInput,
 pub use declaration::{Content, DataDeclaration, Declaration, DeclarationSources};
 pub use diagnostics::{Diagnostic, Diagnostics, Missing, Referrer};
 pub use mcrs_minecraft_registries_derive::{FromWire, Resolve, dispatch, registry_value};
-pub use mcrs_minecraft_resource_id::{MissingRef, Namer, Resolve, ResolveError, Resolver};
+pub use mcrs_minecraft_resource_id::{Namer, Resolve, ResolveError, Resolver};
 pub use mcrs_minecraft_static_registry as static_key;
 pub use mcrs_minecraft_static_registry::{StaticEntry, static_registry};
-pub use mcrs_minecraft_wire::{BlockStates, FromWire, WireId, WireNames, wire_as_named};
-pub use network::NetworkSnapshot;
+pub use mcrs_minecraft_wire::{FromWire, WireId, WireNames, wire_as_named};
+pub use network::{ClientPacks, NetworkSnapshot};
 pub use origin::Origin;
 pub use refs::{Checked, IdSet, Inline, KeySet, Named, Ref, Refs, Resolved, Wire, WireSet};
 pub use registries::{Holding, Registries, Stage};

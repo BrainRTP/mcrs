@@ -10,8 +10,8 @@ use mcrs_minecraft_protocol_serverbound::packet_ids::v771::configuration_serverb
 use mcrs_minecraft_protocol_serverbound::packet_ids::v771::play_serverbound as newer;
 use mcrs_minecraft_protocol_translation_770::{HOP, State};
 use mcrs_minecraft_protocol_translation_core::{
-    Counters, Domain, Frame, HopContext, Phase, Records, Registry, Remap, Schema, SessionState,
-    Settings, next_record,
+    Counters, Domain, Edits, Frame, HopContext, Phase, Records, Registry, Remap, Schema,
+    SessionState, Settings, record_frames,
 };
 use mcrs_minecraft_protocol_translation_rules::{self as rules, Ctx, direct_sound};
 use serde::Deserialize;
@@ -41,11 +41,16 @@ impl Link {
 
     fn run(&mut self, up: bool, phase: Phase, packet: i32, body: &[u8]) -> Sent {
         let mut buf = Vec::new();
+        let (mut edits, mut rebuilt) = (Edits::default(), Vec::new());
         let mut ctx = Ctx::new(
             &self.hop,
             &mut self.session,
             &mut self.state,
-            Records { buf: &mut buf },
+            Records {
+                buf: &mut buf,
+                edits: &mut edits,
+            },
+            &mut rebuilt,
         );
         let frame = Frame { id: packet, body };
         let translated = if up {
@@ -57,12 +62,10 @@ impl Link {
         if translated == Translated::Unchanged {
             return vec![(packet, body.to_vec())];
         }
-        let mut rest = buf.as_slice();
-        let mut sent = Vec::new();
-        while let Some(record) = next_record(&mut rest).unwrap() {
-            sent.push((record.id, record.body.to_vec()));
-        }
-        sent
+        record_frames(&buf)
+            .map(|record| record.unwrap())
+            .map(|record| (record.id, record.body.to_vec()))
+            .collect()
     }
 
     fn play(&mut self, packet: i32, body: &[u8]) -> Sent {

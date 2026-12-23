@@ -1,5 +1,5 @@
 use mcrs_minecraft_entity_gpu::{DrawTargets, EntityGpu, RigBuffer};
-use mcrs_minecraft_entity_library::{Capacities, EntityLibrary, EntityPack, TextureImage};
+use mcrs_minecraft_entity_library::{Capacities, EntityLibrary, TextureImage};
 use wgpu::CommandEncoderDescriptor;
 
 pub struct Gpu {
@@ -98,12 +98,6 @@ impl Gpu {
         staging.unmap();
         bytes
     }
-}
-
-pub fn pack() -> EntityPack {
-    let pack = EntityPack::repository();
-    assert!(pack.diagnostics.is_empty(), "{:#?}", pack.diagnostics);
-    pack
 }
 
 pub fn white_texture() -> TextureImage {

@@ -7,13 +7,14 @@ use mcrs_minecraft_protocol::nbt::nbt_tag::{NbtCompound, NbtTag};
 use mcrs_minecraft_protocol::{Decode, Encode, VarInt};
 use mcrs_minecraft_protocol_clientbound::packet_ids::v775 as clientbound_v775;
 use mcrs_minecraft_protocol_clientbound::packet_ids::v776 as clientbound_v776;
+use mcrs_minecraft_protocol_translation_core::Edits;
 use mcrs_minecraft_protocol_translation_core::{
     Counters, Frame, HopContext, Phase, Records, Schema, SessionState, Settings,
 };
 
 use mcrs_minecraft_resource::ResourceLocation;
 
-use crate::capture::{Record, records, split};
+use crate::capture::{Record, packets, records};
 
 const TRANSLATED: [&str; 8] = [
     "minecraft:add_entity",
@@ -81,21 +82,15 @@ fn run(state: &mut SessionState, hop: &HopContext, phase: Phase, id: i32, body: 
         state,
         phase,
         Frame { id, body },
-        &mut Records { buf: &mut buf },
+        &mut Records {
+            buf: &mut buf,
+            edits: &mut Edits::default(),
+        },
     )
     .unwrap();
-    let mut records = Vec::new();
-    let mut rest = buf.as_slice();
-    while let Some((length, tail)) = rest.split_first_chunk::<4>() {
-        let (packet, tail) = tail
-            .split_at_checked(u32::from_be_bytes(*length) as usize)
-            .unwrap();
-        records.push(split(packet));
-        rest = tail;
-    }
     Run {
         translated,
-        records,
+        records: packets(&buf),
         counters: state.counters,
     }
 }

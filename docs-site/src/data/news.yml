@@ -2,10 +2,10 @@
   date: '2026-12-23'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 22ed9f4ad
-  commits: 125
-  prs: 125
-  authors: 4
+  to: d1a1c17d2
+  commits: 136
+  prs: 136
+  authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
     ru: "Целевая версия теперь релиз 26.4, а сервер по умолчанию проверяет аккаунты в онлайн-режиме; для локальной работы его можно запустить офлайн, а владелец встроенного сервера входит без аккаунта."
@@ -23,8 +23,8 @@
     ru: "Команда effect выдает и снимает эффекты, а клиент рисует туман дождя, тьму пустоты и туман среды, в которой находится камера, с учетом слепоты и тьмы."
     prs: [1345]
     issues: [339]
-  - en: "Entity selectors find every loaded entity, so commands reach item entities and falling blocks; summon can spawn a warden, which stands still and is not drawn by the native client yet."
-    ru: "Селекторы находят любую загруженную сущность, поэтому команды достают до предметов на земле и падающих блоков; summon создает вардена, но он стоит на месте, и нативный клиент его пока не рисует."
+  - en: "Entity selectors find every loaded entity, so commands reach item entities and falling blocks; summon can spawn a warden, which stands still."
+    ru: "Селекторы находят любую загруженную сущность, поэтому команды достают до предметов на земле и падающих блоков; summon создает вардена, но он стоит на месте."
     prs: [1315, 1415]
     issues: []
     states: {"1415": "partial"}
@@ -44,6 +44,10 @@
     ru: "Клиент показывает здоровье, пузырьки воздуха, полосу опыта, прицел и экран смерти; мертвый игрок не может действовать в мире до возрождения."
     prs: [1209, 1348, 1367, 1382]
     issues: [1196]
+  - en: "The client draws the frog, the pig, the player and the warden from the original Bedrock files of the game, which it downloads itself, and plays their animation controllers; the mobs look and move as in the Bedrock edition."
+    ru: "Клиент рисует лягушку, свинью, игрока и вардена по исходным файлам Bedrock из игры, которые скачивает сам, и проигрывает их контроллеры анимаций; мобы выглядят и двигаются как в Bedrock Edition."
+    prs: [1431]
+    issues: []
   - en: "Item tooltips show enchantment lines, F3+H toggles advanced tooltips, italic text is drawn, and keybind text shows the default key of its binding."
     ru: "В подсказках предметов видны строки зачарований, F3+H включает расширенные подсказки, курсив рисуется, а текст keybind показывает клавишу по умолчанию."
     prs: [1358, 1359, 1386, 1391]
@@ -61,10 +65,14 @@
     ru: "Предпросмотр генерации мира записывает область в файлы регионов Anvil, а климат в JSON, и может снять климат большой области без ее генерации."
     prs: [1176, 1236]
     issues: [1175, 1235]
-  - en: "Column loading no longer hangs or loses writes when a dimension closes: a failed generation is retried up to 3 times, and a region record is written in place instead of rewriting the file."
-    ru: "Загрузка колонок больше не зависает и не теряет записи при закрытии измерения: неудачная генерация повторяется до 3 раз, а запись региона пишется на место без перезаписи всего файла."
-    prs: [1225, 1238, 1240]
+  - en: "Column loading no longer hangs or loses writes when a dimension closes, a failed generation is retried up to 3 times, and an I/O error of a region file no longer counts as damage: the server reads the column again."
+    ru: "Загрузка колонок больше не зависает и не теряет записи при закрытии измерения, неудачная генерация повторяется до 3 раз, а ошибка ввода-вывода файла региона больше не считается повреждением: сервер читает колонку снова."
+    prs: [1225, 1238, 1240, 1460]
     issues: [1239]
+  - en: "An idle connection no longer keeps the buffers of its join, the latency of a player is the real round trip, a client that stops answering sees a timeout text, and a closing dimension disconnects its players."
+    ru: "Простаивающее соединение больше не держит буферы своего входа, пинг игрока равен реальному времени туда и обратно, клиент, который перестал отвечать, видит текст о тайм-ауте, а закрывающееся измерение отключает своих игроков."
+    prs: [1432, 1438, 1439]
+    issues: []
   - en: "The web client reads vanilla assets from the client jar in ranges, downloads only the assets it uses and reports the loading progress."
     ru: "Веб-клиент читает ванильные ассеты из jar клиента по диапазонам, скачивает только нужные и сообщает о ходе загрузки."
     prs: [1283, 1291]
@@ -85,53 +93,67 @@
     ru: "Игрок в креативе, который вышел в полете, после входа снова летит, а плагин меняет режим игры игрока событием ChangeGameMode."
     prs: [1390]
     issues: [1214]
+  - en: "A plugin can refuse a login and react to a join or a leave through the Auth, Login, Join and Leave events, and it can change or turn off the join and leave lines in chat."
+    ru: "Плагин может отказать во входе и реагировать на вход и выход игрока через события Auth, Login, Join и Leave, а строки о входе и выходе в чате можно изменить или выключить."
+    prs: [1464]
+    issues: [283]
   - en: "A plugin can place entities without physics or AI, such as displays, item frames and armor stands: it builds them from components and changes a value with insert; the mcrs client does not draw them yet."
     ru: "Плагин может ставить сущности без физики и ИИ, например дисплеи, рамки и стойки для брони: собирает их из компонентов и меняет значение через insert; клиент mcrs их пока не рисует."
     prs: [1426]
     issues: [1416]
-  - en: "A program that builds the client can pass resource packs that load above the vanilla pack, and a broken file of a pack affects only what that file gives."
-    ru: "Программа, которая собирает клиент, может передать ресурс-паки, и они загружаются поверх ванильного пака, а сломанный файл пака влияет только на то, что этот файл дает."
-    prs: [1380]
-    issues: [1300]
-  - en: "Crates now live in folders by layer under crates/, there are eight layers, and many crates were cut or renamed by capability, so paths and crate names change in code that depends on mcrs."
-    ru: "Крейты разложены по папкам слоев в crates/, слоев стало восемь, многие крейты разделены или переименованы по назначению, поэтому в зависимом коде меняются пути и имена крейтов."
-    prs: [1248, 1251, 1262]
-    issues: []
-  - en: "A dimension is one world: support for several cells in one dimension and the switch for their count are removed."
-    ru: "Измерение стало одним миром: поддержка нескольких ячеек в одном измерении и переключатель их числа удалены."
-    prs: [1280]
+  - en: "A program that builds the client can pass resource packs that load above the vanilla pack, a client plugin can take mouse wheel notches before the hotbar scrolls, and the offscreen frame period is a field of OffscreenPlugin."
+    ru: "Программа, которая собирает клиент, может передать ресурс-паки поверх ванильного пака, клиентский плагин может забрать щелчки колеса мыши до прокрутки хотбара, а период кадра без окна задается полем OffscreenPlugin."
+    prs: [1380, 1373, 1409]
+    issues: [1300, 1303]
+  - en: "Crates now live in folders by layer under crates/, with eight layers and many crates renamed by capability, so paths and crate names change in dependent code; a dimension is one world, without cells."
+    ru: "Крейты разложены по папкам слоев в crates/, слоев стало восемь, многие крейты переименованы по назначению, поэтому в зависимом коде меняются пути и имена крейтов; измерение стало одним миром, без ячеек."
+    prs: [1248, 1251, 1262, 1280]
     issues: [1271]
   - en: "Mob AI runs as one parallel pass over mob components and applies a decision in the same tick; the pathfinding library adds a ground node evaluator, a path search and a multi-node follower, but no mob calls the search yet."
     ru: "ИИ мобов работает одним параллельным проходом по компонентам и применяет решение в том же тике; в библиотеке поиска пути появились оценка узлов на земле, сам поиск и следование по нескольким узлам, но мобы поиск пока не вызывают."
     prs: [1121, 1204, 1205, 1207, 1266, 1267, 1290]
     issues: []
     states: {"1204": "partial"}
-  - en: "Health, body state and attributes of an entity are components with one owner plugin each; other plugins change them through requests."
-    ru: "Здоровье, тело и атрибуты сущности стали компонентами, у каждого один плагин-владелец; остальные плагины меняют их через запросы."
-    prs: [1337, 1350]
-    issues: []
+  - en: "Health, body state and attributes of an entity are components with one owner plugin each, and a plugin registers a persisted component once, in the main app; add_persistence_plugin is removed."
+    ru: "Здоровье, тело и атрибуты сущности стали компонентами, у каждого один плагин-владелец, а сохраняемый компонент плагин регистрирует один раз, в главном приложении; add_persistence_plugin удален."
+    prs: [1337, 1350, 1372]
+    issues: [1304]
   - en: "The server syncs a menu only for changed slots, and a plugin can write a player inventory slot in any game mode and read the result in the same tick."
     ru: "Сервер синхронизирует меню только по изменившимся слотам, а плагин может записать слот инвентаря игрока в любом режиме игры и прочитать результат в том же тике."
     prs: [1342, 1379]
     issues: [1319, 1302]
-  - en: "A plugin registers a persisted component once, in the main app; the host copies the list of codecs to each dimension, and add_persistence_plugin is removed."
-    ru: "Плагин регистрирует сохраняемый компонент один раз, в главном приложении; хост копирует список кодеков в каждое измерение, а add_persistence_plugin удален."
-    prs: [1372]
-    issues: [1304]
   - en: "Custom payloads of the play state and the title, team, map, boss bar and sound packets are typed, and the client draws titles and boss bars."
     ru: "Custom payload игрового состояния и пакеты title, team, map, boss bar и sound типизированы, а клиент рисует заголовки и боссбары."
     prs: [1378, 1428]
     issues: [1301, 1417]
-  - en: "The packet, connection and login crates return their own error types instead of anyhow, so a caller can match on a failure, and a check keeps anyhow out of the dependencies of library crates."
-    ru: "Крейты пакетов, соединения и логина возвращают собственные типы ошибок вместо anyhow, так что вызывающий код разбирает сбой через match, а проверка не пускает anyhow в зависимости библиотечных крейтов."
-    prs: [1422]
+  - en: "The packet, connection and login crates return their own error types instead of anyhow; the portability check is removed, so no automatic check confirms that a crate builds without Bevy, without std or for wasm32."
+    ru: "Крейты пакетов, соединения и логина возвращают собственные типы ошибок вместо anyhow; проверка portability удалена, поэтому сборку крейта без Bevy, без std и под wasm32 больше ничто автоматически не подтверждает."
+    prs: [1422, 1470]
     issues: []
-  - en: "A client plugin can take mouse wheel notches before the hotbar scrolls, and the offscreen frame period is a field of OffscreenPlugin that MCRS_OFFSCREEN_FPS also sets."
-    ru: "Клиентский плагин может забрать щелчки колеса мыши до прокрутки хотбара, а период кадра без окна задается полем OffscreenPlugin или переменной MCRS_OFFSCREEN_FPS."
-    prs: [1373, 1409]
-    issues: [1303]
   breaking: []
   all:
+  - pr: 1470
+    title: "test!: remove repeated tests, share set-ups and drop the portability check"
+  - pr: 1469
+    title: "fix(player)!: tell a player the properties of its own profile"
+  - pr: 1464
+    title: "feat(login)!: public connection events and removable join and leave announcers"
+  - pr: 1460
+    title: "fix(persistence)!: never treat an I/O error of a region file as damage"
+  - pr: 1459
+    title: "fix(client-jar): build without warnings on Windows"
+  - pr: 1450
+    title: "refactor!: typed conversion errors, private region state and GUI fixtures out of the library"
+  - pr: 1439
+    title: "fix(bridge): despawn the socket entity on disconnect"
+  - pr: 1438
+    title: "fix(protocol)!: keep no working memory for an idle connection"
+  - pr: 1435
+    title: "feat(translation)!: prepare the registries once for each client version"
+  - pr: 1432
+    title: "fix(network): measure keep-alive in the connection tasks"
+  - pr: 1431
+    title: "feat(entity): draw the mobs from the original Bedrock files and play animation controllers"
   - pr: 1433
     title: "feat(translation): join from vanilla clients 1.21.4 and 1.21.5"
   - pr: 1428

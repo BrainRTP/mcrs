@@ -55,7 +55,7 @@ use mcrs_minecraft_network::Instant;
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::configuration::ServerboundFinishConfiguration;
 use mcrs_minecraft_protocol::uuid::Uuid;
-use mcrs_minecraft_protocol::{Decode, Encode, Packet, VarInt};
+use mcrs_minecraft_protocol::{Decode, Encode, Packet, VarInt, record_packets};
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundLogin;
 use mcrs_minecraft_protocol_serverbound::serverbound::ServerboundPlayerLoaded;
 use mcrs_minecraft_text::Text;
@@ -100,7 +100,6 @@ pub fn make_host_app() -> App {
     app.init_state::<AppState>();
 
     app.add_message::<OutboundPlayerPacket>();
-    app.add_message::<InboundPlayerPacket>();
     app.add_message::<InboundPlayerDespawn>();
     app.init_resource::<SessionAnchors>();
     app.add_schedule(Schedule::new(OutboundFlush));
@@ -347,14 +346,13 @@ impl PlayServer {
         let trigger = PacketDispatcher::serverbound()
             .with_play(mcrs_minecraft_engine_edge::GAME_SERVERBOUND)
             .dispatch(ConnectionState::Game, P::ID, &data)
-            .unwrap();
+            .unwrap()
+            .expect("the packet has a structure");
         let world = self.app.world_mut();
-        if let (Some(trigger), Some(connection)) = (
-            trigger,
-            world
-                .get::<SessionConnection>(anchor)
-                .map(SessionConnection::entity),
-        ) {
+        if let Some(connection) = world
+            .get::<SessionConnection>(anchor)
+            .map(SessionConnection::entity)
+        {
             trigger.raise(world.commands(), connection, data.clone());
             world.flush();
         }
@@ -363,11 +361,10 @@ impl PlayServer {
             .and_then(|placement| placement.place().dim())
             .unwrap_or(self.dim);
         let session = self.session_of(anchor).expect("the anchor has a session");
-        let sent = self
-            .app
+        self.app
             .world_mut()
             .resource_mut::<DimInputs>()
-            .try_send_serverbound(
+            .send_serverbound(
                 dim,
                 InboundPlayerPacket {
                     session,
@@ -378,7 +375,6 @@ impl PlayServer {
                     arrival,
                 },
             );
-        assert!(sent.is_ok(), "the dimension takes the packet");
     }
 
     pub fn send<P: Packet + Encode>(&mut self, anchor: Entity, packet: &P) -> Vec<PacketPayload> {
@@ -573,16 +569,12 @@ pub fn replicated(packets: &[PacketPayload]) -> Vec<(i32, Vec<u8>)> {
             continue;
         };
         for chunk in chunks {
-            let mut rest: &[u8] = chunk;
-            while let Some((length, tail)) = rest.split_first_chunk::<4>() {
-                let (mut packet, tail) = tail
-                    .split_at_checked(u32::from_be_bytes(*length) as usize)
-                    .expect("a record holds its whole length");
+            for packet in record_packets(chunk) {
+                let mut packet = packet.expect("a record holds its whole length");
                 let id = VarInt::decode(&mut packet)
                     .expect("a record starts with its id")
                     .0;
                 out.push((id, packet.to_vec()));
-                rest = tail;
             }
         }
     }

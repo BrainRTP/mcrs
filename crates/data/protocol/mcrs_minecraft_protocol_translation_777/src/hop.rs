@@ -68,7 +68,7 @@ const DOWN: &[HookRow<State>] = &[
         Phase::Configuration,
         configuration_source::REGISTRY_DATA,
         |c, f| {
-            chunk::configure(&mut c.session.dimensions, f.body)?;
+            chunk::configure(&mut c.session.registries, f.body)?;
             configuration::registry_data(c, f.body).map(|()| Handled::Done)
         },
     ),
@@ -95,11 +95,11 @@ const DOWN: &[HookRow<State>] = &[
         },
     ),
     HookRow::play(source::LOGIN, |c, f| {
-        c.session.dimensions.enter_login(f.body)?;
+        c.session.enter_login(f.body)?;
         clientbound::login(c.session, f.body, &mut c.out)
     }),
     HookRow::play(source::RESPAWN, |c, f| {
-        c.session.dimensions.enter_respawn(f.body)?;
+        c.session.enter_respawn(f.body)?;
         clientbound::respawn(c.session, f.body, &mut c.out)
     }),
     HookRow::play(source::LEVEL_CHUNK_WITH_LIGHT, chunk::level_chunk_packet),
@@ -129,23 +129,13 @@ const DOWN: &[HookRow<State>] = &[
         )
     }),
     HookRow::play(source::ENTITY_POSITION_SYNC, |c, f| {
-        clientbound::position_sync(&mut c.session.edits, f.body, &mut c.out)
+        clientbound::position_sync(f.body, &mut c.out)
     }),
     HookRow::play(source::MOVE_ENTITY_POS, |c, f| {
-        clientbound::relative_move(
-            &mut c.session.edits,
-            target::MOVE_ENTITY_POS,
-            f.body,
-            &mut c.out,
-        )
+        clientbound::relative_move(target::MOVE_ENTITY_POS, f.body, &mut c.out)
     }),
     HookRow::play(source::MOVE_ENTITY_POS_ROT, |c, f| {
-        clientbound::relative_move(
-            &mut c.session.edits,
-            target::MOVE_ENTITY_POS_ROT,
-            f.body,
-            &mut c.out,
-        )
+        clientbound::relative_move(target::MOVE_ENTITY_POS_ROT, f.body, &mut c.out)
     }),
     HookRow::play(source::EXPLODE, |c, f| {
         clientbound::lossy(c, f, clientbound::explosion)

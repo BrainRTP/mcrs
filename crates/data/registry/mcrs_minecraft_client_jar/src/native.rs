@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use crate::schedule::{Chunk, Plan, Ranges, Stepped, WORKERS};
 use crate::{
-    Artifact, AssetObject, Directory, Files, INDEX_OBJECTS, IndexLayer, JarError, Progress,
-    RELEASE, Release, VanillaDataError, font_files, lock, verify,
+    Artifact, AssetObject, Directory, Files, JarError, PinnedGroup, PinnedLayer, Progress, RELEASE,
+    Release, VanillaDataError, font_files, lock, verify,
 };
 
 const CHUNK: u64 = 1 << 20;
@@ -20,10 +20,6 @@ const OBJECT_ATTEMPTS: u32 = 4;
 const MIN_BODY_RATE: u64 = 128 << 10;
 const MIN_BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub(crate) fn home() -> Option<PathBuf> {
-    std::env::home_dir()
-}
-
 #[cfg_attr(
     windows,
     expect(
@@ -33,11 +29,11 @@ pub(crate) fn home() -> Option<PathBuf> {
 )]
 pub fn official_dir() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
-    return home().map(|home| home.join("Library/Application Support/minecraft"));
+    return std::env::home_dir().map(|home| home.join("Library/Application Support/minecraft"));
     #[cfg(windows)]
     return std::env::var_os("APPDATA").map(|data| PathBuf::from(data).join(".minecraft"));
     #[cfg(not(any(target_os = "macos", windows)))]
-    return home().map(|home| home.join(".minecraft"));
+    return std::env::home_dir().map(|home| home.join(".minecraft"));
 }
 
 pub(crate) fn download_dir() -> Result<PathBuf, VanillaDataError> {
@@ -46,7 +42,7 @@ pub(crate) fn download_dir() -> Result<PathBuf, VanillaDataError> {
         .ok_or(VanillaDataError::NoLauncherDir)
 }
 
-pub fn candidates() -> Vec<PathBuf> {
+pub(crate) fn candidates() -> Vec<PathBuf> {
     let id = RELEASE.id;
     let installed = format!("versions/{id}/{id}.jar");
     let mut paths: Vec<PathBuf> = official_dir()
@@ -59,7 +55,7 @@ pub fn candidates() -> Vec<PathBuf> {
 
 #[cfg(target_os = "macos")]
 fn third_party_launcher_jars(id: &str, installed: &str) -> Vec<PathBuf> {
-    let Some(home) = home() else {
+    let Some(home) = std::env::home_dir() else {
         return Vec::new();
     };
     let support = home.join("Library/Application Support");
@@ -142,27 +138,30 @@ pub fn resolve(pick: impl FnMut(&str) -> bool) -> Result<Files, VanillaDataError
     Err(VanillaDataError::NotInstalled { id: RELEASE.id })
 }
 
-pub fn index_assets(objects: &str) -> IndexLayer {
+pub fn pinned_assets(group: PinnedGroup, objects: &str) -> PinnedLayer {
     let store = official_dir().map(|dir| dir.join("assets").join("objects"));
     std::thread::scope(|scope| {
-        let tasks: Vec<_> = INDEX_OBJECTS
-            .iter()
-            .map(|object| scope.spawn(|| font_object(object, objects, store.as_deref())))
+        let pinned = || group.objects().iter();
+        let tasks: Vec<_> = pinned()
+            .map(|object| {
+                let url = group.url(object, objects);
+                let store = store.as_deref();
+                scope.spawn(move || pinned_object(object, &url, store))
+            })
             .collect();
-        IndexLayer::gather(INDEX_OBJECTS.iter().zip(tasks).map(|(object, task)| {
-            let bytes = task
-                .join()
-                .unwrap_or_else(|_| Err("the fetch panicked".to_owned()));
-            (object, bytes)
-        }))
+        PinnedLayer::gather(
+            group,
+            pinned().zip(tasks).map(|(object, task)| {
+                let bytes = task
+                    .join()
+                    .unwrap_or_else(|_| Err("the fetch panicked".to_owned()));
+                (object, bytes)
+            }),
+        )
     })
 }
 
-fn font_object(
-    object: &AssetObject,
-    objects: &str,
-    store: Option<&Path>,
-) -> Result<Vec<u8>, String> {
+fn pinned_object(object: &AssetObject, url: &str, store: Option<&Path>) -> Result<Vec<u8>, String> {
     let kept = store.map(|store| store.join(object.directory()).join(object.sha1));
     if let Some(bytes) = kept
         .as_ref()
@@ -171,17 +170,16 @@ fn font_object(
     {
         return Ok(bytes);
     }
-    let bytes = fetch_object(object, objects)?;
+    let bytes = fetch_object(object, url)?;
     if let Some(path) = &kept
         && let Err(error) = keep_object(path, &bytes)
     {
-        tracing::warn!(path = %path.display(), "cannot keep a font object: {error}");
+        tracing::warn!(path = %path.display(), "cannot keep a pinned object: {error}");
     }
     Ok(bytes)
 }
 
-fn fetch_object(object: &AssetObject, objects: &str) -> Result<Vec<u8>, String> {
-    let url = object.url(objects);
+fn fetch_object(object: &AssetObject, url: &str) -> Result<Vec<u8>, String> {
     let agent = agent_with(OBJECT_BODY_TIMEOUT);
     let mut backoff = FIRST_BACKOFF;
     let mut failure = String::new();
@@ -191,7 +189,7 @@ fn fetch_object(object: &AssetObject, objects: &str) -> Result<Vec<u8>, String> 
             backoff = (backoff * 2).min(MAX_BACKOFF);
         }
         let body = agent
-            .get(&url)
+            .get(url)
             .call()
             .map_err(|error| error.to_string())
             .and_then(|response| {
@@ -207,7 +205,7 @@ fn fetch_object(object: &AssetObject, objects: &str) -> Result<Vec<u8>, String> 
             Ok(_) => failure = "it is not the pinned object".to_owned(),
             Err(error) => failure = error,
         }
-        tracing::debug!(%url, attempt, "a font object failed: {failure}");
+        tracing::debug!(%url, attempt, "a pinned object failed: {failure}");
     }
     Err(format!("{url}: {failure}"))
 }
@@ -761,7 +759,7 @@ fn write_at(file: &File, mut bytes: &[u8], mut at: u64) -> std::io::Result<()> {
     use std::os::windows::fs::FileExt;
     while !bytes.is_empty() {
         let written = file.seek_write(bytes, at)?;
-        bytes = &bytes[written..];
+        bytes = bytes.get(written..).unwrap_or_default();
         at += written as u64;
     }
     Ok(())
@@ -775,7 +773,9 @@ fn read_at(file: &File, mut bytes: &mut [u8], mut at: u64) -> std::io::Result<()
         if read == 0 {
             return Err(std::io::ErrorKind::UnexpectedEof.into());
         }
-        bytes = &mut bytes[read..];
+        bytes = std::mem::take(&mut bytes)
+            .get_mut(read..)
+            .unwrap_or_default();
         at += read as u64;
     }
     Ok(())
@@ -1367,63 +1367,6 @@ mod tests {
                 expected == fetched,
                 "the hint covers the same files the directory yields"
             );
-        }
-    }
-
-    mod online {
-        use super::*;
-
-        #[test]
-        fn downloads_the_pinned_jar() {
-            let _ = tracing_subscriber::fmt()
-                .with_max_level(tracing::Level::DEBUG)
-                .with_test_writer()
-                .try_init();
-            let workers = std::env::var("MCRS_JAR_WORKERS")
-                .ok()
-                .and_then(|workers| workers.parse().ok())
-                .unwrap_or(WORKERS);
-            let dir = std::env::temp_dir().join("mcrs-client-jar-download");
-            if dir.join(format!("{}.jar", RELEASE.id)).exists() {
-                fs::remove_dir_all(&dir).unwrap();
-            }
-            let held = load_ranges(
-                &dir.join(format!("{}.jar.part.ranges", RELEASE.id)),
-                RELEASE.jar.size,
-            );
-            println!(
-                "{} holds {} bytes before the run: {held:?}",
-                dir.display(),
-                held.len()
-            );
-            let started = Instant::now();
-            let mut download = into_dir(&RELEASE, &dir, workers);
-            let mut fonts_in = false;
-            let needed = loop {
-                let stepped = download.step().unwrap();
-                if stepped.fonts.is_some() && !fonts_in {
-                    fonts_in = true;
-                    println!(
-                        "fonts after {:?}, {} of {} bytes in",
-                        started.elapsed(),
-                        stepped.done,
-                        stepped.total
-                    );
-                }
-                if let Some(files) = &stepped.assets {
-                    println!(
-                        "ready: {} asset files after {:?} with {workers} workers",
-                        files.len(),
-                        started.elapsed()
-                    );
-                    break stepped.total;
-                }
-            };
-            println!("{needed} bytes of the jar needed");
-            finish(&mut download);
-            println!("complete after {:?}", started.elapsed());
-
-            assert_complete(&dir, &RELEASE);
         }
     }
 }

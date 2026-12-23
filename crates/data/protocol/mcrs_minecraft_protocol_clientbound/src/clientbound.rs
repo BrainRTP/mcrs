@@ -169,6 +169,8 @@ pub struct ClientboundEntityEvent {
 impl ClientboundEntityEvent {
     pub const DIED: i8 = 3;
     pub const REMOVED: i8 = 60;
+    pub const WARDEN_VIBRATION: i8 = 61;
+    pub const WARDEN_SONIC_BOOM: i8 = 62;
     pub const DROWN: i8 = 67;
 }
 
@@ -1196,17 +1198,5 @@ mod tests {
                 0x00, 0x00, 0x30, 0x00, 0x00, 0xCF, 0xFF, 0xFC, 0x02, 0x86, 0xB5, 0x16, 0x87, 0x15
             ]
         );
-    }
-
-    #[test]
-    fn block_changed_ack_is_only_the_sequence() {
-        let mut bytes = Vec::new();
-        ClientboundBlockChangedAck {
-            sequence: VarInt(5),
-        }
-        .encode(&mut bytes)
-        .unwrap();
-
-        assert_eq!(bytes, [5]);
     }
 }

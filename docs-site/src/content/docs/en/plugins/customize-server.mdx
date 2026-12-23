@@ -43,7 +43,7 @@ sources:
   - crates/vanilla/server/mcrs_minecraft_server/src/vanilla_blocks.rs
 verified:
   snapshot: "26.4"
-  commit: 22ed9f4ad
+  commit: d1a1c17d2
   date: 2026-12-23
 ---
 
@@ -61,7 +61,7 @@ In Paper you start from a finished server and add plugins. In mcrs you start fro
 
 <Example file="crates/vanilla/server/mcrs_minecraft_server/src/minecraft_server_plugins.rs" from="pub struct MinecraftServerPlugins {" title="The fields of the group" />
 
-`build()` adds the rest of the vanilla server. The members, in the order `build()` adds them, are the server core, world generation registries, the command engine, vanilla commands, server state and its commands, the locate command, dimension worlds, chat, entity physics, player pose, entity attributes and player vitals, respawn, death drops, death messages, the sprint attribute, creative reach, item entities, falling blocks, block drops and support, mob AI, inventory saving, block placement, arm swings, player attacks, generation, world generation, flat world generation, the generator order, lighting and the network.[^279]
+`build()` adds the rest of the vanilla server. The members, in the order `build()` adds them, are the server core, world generation registries, the command engine, vanilla commands, server state and its commands, the join and leave lines, the locate command, dimension worlds, chat, entity physics, player pose, entity attributes and player vitals, respawn, death drops, death messages, the sprint attribute, creative reach, item entities, falling blocks, block drops and support, mob AI, inventory saving, block placement, arm swings, player attacks, generation, world generation, flat world generation, the generator order, lighting and the network.[^279]
 
 <Example file="crates/vanilla/server/mcrs_minecraft_server/src/minecraft_server_plugins.rs" from="impl PluginGroup for MinecraftServerPlugins" title="The members of the group" />
 

@@ -334,8 +334,11 @@ so that a later RFD adds it without a new boundary. Where each point sits is the
 proposal.
 
 - **A dimension that opens or closes at run time.** `Dimensions` is a versioned datum, so a
-  new row is a new version. The steps that move or save the content of a closed dimension are
-  not designed here.
+  new row is a new version. The host disconnects each player that is in a dimension that closes or
+  joins it (`docs/spec/login.md`, LOGIN-JOIN-004). The dimension then ticks two times. In the first
+  tick it takes its last input and the players leave. In the second tick it saves its content and
+  waits for the player files. The host sends `DimClosed` after it delivered the output of the second
+  tick, and only then forgets the dimension. A move of the players to another dimension is not designed here.
 - **An override of a rule or of the weather for one dimension.** A read of a rule resolves in
   one place. That place returns the value of the dimension, else the value of the server.
   Today it returns the value of the server.
@@ -493,10 +496,10 @@ whitelist and the login gate go to the crate `mcrs_minecraft_vanilla_access`. Th
 the default game mode and the default operator level stay for `vanilla_player`. The value types
 `BanList`, `Whitelist` and `OpList` stay in `engine_shared`.
 
-The plugin point for the login gate is in `engine_server`, in `login.rs`. The engine triggers
-the event `LoginGate` on the connection two times for one join: when the profile is known, and
-at the entry to the world. The `ConnectionState` of the connection tells which one it is:
-`Login` or `Configuration`. A gate observer puts `LoginRefusal` on the connection to refuse it.
+The plugin point for the login gate is the module `server_side_connection_event` of
+`engine_connection`. The engine triggers `Auth` on the connection when the profile is known, and `Login`
+at the entry to the world. An observer sets the field `refusal` of the event to refuse the
+connection.
 This answers open question 6 for the ban list and the whitelist. When step 3 of this RFD moves
 the value types up, `set.rs` of `vanilla_command_set` reads the banned names through a lookup of
 the engine. Then the set does not depend on `vanilla_access`. See RFD 41, section "The changes

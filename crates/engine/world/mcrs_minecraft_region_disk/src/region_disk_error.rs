@@ -1,6 +1,9 @@
 use mcrs_minecraft_anvil::ChunkError;
 use mcrs_minecraft_region_file::{RegionError, RegionErrorKind};
-use mcrs_voxel::{ColumnPos, RegionPos};
+use mcrs_voxel::RegionPos;
+
+use crate::column_damage::RegionDamage;
+use crate::quarantine::CopyFailure;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RegionDiskError {
@@ -26,18 +29,27 @@ pub enum RegionDiskError {
     BlockEntity(#[from] mcrs_minecraft_nbt::Error),
     #[error("the record was encoded for another disk")]
     OtherDisk,
-    #[error("region {0:?} is not open")]
-    NoRegion(RegionPos),
-    #[error("column {0:?} is unreadable and the copy of its region failed")]
-    Unreadable(ColumnPos),
     #[error("a full column lacks one of its four heightmaps")]
     MissingHeightmaps,
     #[error("the container of a section cannot be built")]
     Container,
-    #[error("region {x},{z} cannot be quarantined: {source}")]
+    #[error(
+        "region {},{} is damaged ({damage}) and its copy to quarantine failed: {cause}",
+        region.x,
+        region.z
+    )]
     Quarantine {
-        x: i32,
-        z: i32,
-        source: std::io::Error,
+        region: RegionPos,
+        damage: RegionDamage,
+        cause: CopyFailure,
+    },
+    #[error(
+        "region {},{} is damaged and waits for a new attempt of its copy to quarantine, the last attempt failed: {cause}",
+        region.x,
+        region.z
+    )]
+    CopyPaused {
+        region: RegionPos,
+        cause: CopyFailure,
     },
 }

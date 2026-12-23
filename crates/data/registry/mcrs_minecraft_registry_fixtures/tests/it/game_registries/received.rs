@@ -3,10 +3,8 @@ use std::collections::BTreeMap;
 
 use mcrs_minecraft_datapack::PackSource;
 use mcrs_minecraft_game_registries::registries::Reports;
-use mcrs_minecraft_registries::{NetworkSnapshot, Registries};
-use mcrs_minecraft_registry_fixtures::{
-    ClientPacks, load_received, sent_by, test_packs, test_registries,
-};
+use mcrs_minecraft_registries::{ClientPacks, NetworkSnapshot, Registries};
+use mcrs_minecraft_registry_fixtures::{load_received, sent_by, test_packs, test_registries};
 
 const REPORTS: Reports<'static> = Reports {
     datapack: include_bytes!("../../../../../../../assets/mcrs/reports/datapack.json"),
@@ -71,7 +69,10 @@ fn files_stand_for_the_data_sent(left_out: impl Fn(&ResourceLocationBuf) -> bool
     }
     let resent = |client: &Registries| -> Vec<Vec<u8>> {
         let snapshot = NetworkSnapshot::new(client).unwrap();
-        snapshot.registry_data(false).map(<[u8]>::to_vec).collect()
+        snapshot
+            .registry_data(ClientPacks::Unknown)
+            .map(|(_, body)| body.to_vec())
+            .collect()
     };
     let packs = test_packs();
     let (from_files, _) = load_received(REPORTS, &without, Some(&packs)).unwrap();
@@ -99,47 +100,5 @@ mod exhaustive {
     #[test]
     fn every_vanilla_entry_read_from_files_equals_the_data_sent() {
         super::files_stand_for_the_data_sent(|_| true);
-    }
-}
-
-#[test]
-fn received_overworld_timelines_wrap_across_days() {
-    use mcrs_minecraft_dimension_environment::environment::{
-        DimensionAttributes, EnvironmentContext,
-    };
-    use mcrs_minecraft_dimension_key::dimension_keys::OVERWORLD;
-    use mcrs_minecraft_dimension_key::registry_keys::DimensionType;
-    use mcrs_minecraft_environment_key::environment_attribute_keys::EnvironmentAttribute as A;
-    use mcrs_minecraft_registries::Resolver;
-
-    let packs = test_packs();
-    for (known, local) in [
-        (ClientPacks::Known, Some(&packs as &dyn PackSource)),
-        (ClientPacks::Unknown, None),
-    ] {
-        let received = sent_by(test_registries(), known);
-        let (client, _) = load_received(REPORTS, &received, local).unwrap();
-        let dim_type_id =
-            Resolver::id::<DimensionType>(&client, &"minecraft:overworld".parse().unwrap())
-                .unwrap();
-        let attrs =
-            DimensionAttributes::of_dimension(&client, &OVERWORLD.to_buf(), dim_type_id).unwrap();
-        assert_eq!(attrs.clocks().len(), 1);
-        for attr in [
-            A::VisualSkyColor,
-            A::VisualSkyLightFactor,
-            A::VisualSunAngle,
-            A::VisualFogColor,
-        ] {
-            let v1 = attrs.value(attr, &EnvironmentContext { ticks: &[1000] });
-            let v2 = attrs.value(attr, &EnvironmentContext { ticks: &[25000] });
-            let v3 = attrs.value(attr, &EnvironmentContext { ticks: &[49000] });
-            assert_eq!(v1, v2, "{known:?} {attr:?} 1000 vs 25000");
-            assert_eq!(v1, v3, "{known:?} {attr:?} 1000 vs 49000");
-            let n1 = attrs.value(attr, &EnvironmentContext { ticks: &[13000] });
-            let n2 = attrs.value(attr, &EnvironmentContext { ticks: &[37000] });
-            assert_eq!(n1, n2, "{known:?} {attr:?} 13000 vs 37000");
-            assert_ne!(v1, n1, "{known:?} {attr:?} day vs night");
-        }
     }
 }

@@ -9,6 +9,8 @@ stability: changing
 tracking: [17, 18, 330, 331, 332, 334, 335, 336, 337, 344, 346, 506, 1059, 1150, 1202]
 sources:
   - docs/entity-render.md
+  - docs/rfd/0069-entity-pose-model.md
+  - pr:1431
   - docs/entity-render-budget.md
   - crates/render/world/mcrs_minecraft_render_terrain/src/arenas.rs
   - crates/render/world/mcrs_minecraft_render_terrain/src/cull.rs
@@ -21,7 +23,7 @@ sources:
   - crates/render/world/mcrs_minecraft_render_terrain/src/lib.rs
   - crates/render/world/mcrs_minecraft_render_frame/src/render_path.rs
   - docs/spec/client-player-render.md
-  - assets/mcrs/entity/animations/player.animation.json
+  - crates/data/registry/mcrs_minecraft_client_jar/src/bedrock_objects.json
   - issue:330
   - issue:337
   - issue:344
@@ -70,7 +72,7 @@ sources:
   - crates/app/client/mcrs_minecraft_client_entity_view/src/name_tag.rs
 verified:
   snapshot: "26.4"
-  commit: 22ed9f4ad
+  commit: d1a1c17d2
   date: 2026-12-23
 ---
 
@@ -112,6 +114,8 @@ The design in `docs/entity-render.md` aims at 100,000 mobs in one world without 
 
 The ECS holds the state of each mob, and the GPU holds a projection of that state in a persistent slot. The CPU writes a slot only when something changes, which means a packet, a tick or a script input. The GPU does the rest, and only for visible mobs: it culls, computes the poses, expands the faces and draws. The poses come from Molang, the expression language that the client entity definitions use, and `mcrs_molang` lowers the Molang channels to WGSL shader code.
 
+The models and animations are the unmodified Bedrock files of the frog, the pig, the player and the warden. The repository keeps no copy of them: `bedrock_objects.json` in `mcrs_minecraft_client_jar` pins a tag of the `Mojang/bedrock-samples` repository with the size and SHA-1 of each file, and the client fetches the files itself. Without a connection on the first start, the client draws no mob and writes one line to the log. A mob therefore looks and moves as in the Bedrock edition, not as in the Java edition. Animation controllers play as well: the state of a controller lives on the CPU, and the GPU blends the poses of its states.[^pr1431] [RFD 69](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0069-entity-pose-model.md) records the decision.
+
 The note defines three execution paths of the mobs for graphics adapters of different capabilities.
 
 | Path | What it needs |
@@ -128,7 +132,7 @@ A mob that is far away does not need its full rig, the set of bones that poses t
 
 <Media src="picture/client-mobs-near-and-far.png" alt="Fifty pigs on a flat world, from a few blocks away to the horizon" caption="Pigs from 8 to 125 blocks away" />
 
-A player draws through the same passes. Its skin is a layer of the entity textures that the renderer writes when the skin arrives, so a new skin needs no rebuild. A player with a skin keeps the full rig at each distance, because a baked view would keep an old skin. The server sends the pose of each player, and the client draws another player sneaking, swimming, crawling, sleeping, gliding or in a spin attack with the animations in `assets/mcrs/entity/animations/player.animation.json`. The camera and the ray that finds the target block follow the eye height of the pose of the local player.[^970] A program with no server, such as a world viewer, adds a player with `host_living_entity` from `mcrs_minecraft_engine_entity_visual`, moves it through its `Motion` component from `mcrs_minecraft_entity_visual`, and gives it a model with the `PlayerModel` component and a skin with the `PlayerSkin` component, both from `mcrs_minecraft_entity_view`. The rules are in `docs/spec/client-player-render.md`.
+A player draws through the same passes. Its skin is a layer of the entity textures that the renderer writes when the skin arrives, so a new skin needs no rebuild. A player with a skin keeps the full rig at each distance, because a baked view would keep an old skin. The server sends the pose of each player, and the client draws another player sneaking, swimming, crawling, sleeping, gliding or in a spin attack with the animations of the pinned Bedrock files. The camera and the ray that finds the target block follow the eye height of the pose of the local player.[^970] A program with no server, such as a world viewer, adds a player with `host_living_entity` from `mcrs_minecraft_engine_entity_visual`, moves it through its `Motion` component from `mcrs_minecraft_entity_visual`, and gives it a model with the `PlayerModel` component and a skin with the `PlayerSkin` component, both from `mcrs_minecraft_entity_view`. The rules are in `docs/spec/client-player-render.md`.
 
 <div class="mcrs-media-row">
 <Media src="picture/client-player-pose-standing.png" alt="Another player named Alex standing" caption="Another player standing" />
@@ -178,4 +182,5 @@ Two more pieces of work are planned: a bound on memory at 96 columns, and render
 [^506]: <Status issue={506} /> Tracks rendering that embeds in a host app, which owns the window and the camera.
 [^1062]: <Status pr={1062} state="works" /> Adds name tags with host inputs and records the inputs the client does not yet supply.
 [^1056]: <Status pr={1056} state="works" /> Culls sign text seen from behind its plane.
+[^pr1431]: <Status pr={1431} state="works" /> Draws the mobs from the original Bedrock files and plays animation controllers.
 [^1392]: <Status pr={1392} state="works" /> Fits the entity frame buffers to the storage limits of the device.

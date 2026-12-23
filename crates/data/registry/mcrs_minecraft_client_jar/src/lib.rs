@@ -1,11 +1,3 @@
-#![cfg_attr(
-    test,
-    expect(
-        clippy::disallowed_methods,
-        reason = "a test takes its worker count from the environment"
-    )
-)]
-
 use std::fmt::Write;
 use std::io::Read;
 use std::ops::Range;
@@ -21,10 +13,10 @@ mod asset_object;
 #[cfg(not(target_family = "wasm"))]
 mod data;
 mod fonts;
-mod index_layer;
 mod jar_error;
 #[cfg(not(target_family = "wasm"))]
 mod native;
+mod pinned_layer;
 mod resource;
 mod schedule;
 #[cfg(all(feature = "test-support", not(target_family = "wasm")))]
@@ -42,10 +34,10 @@ pub use asset_object::{AssetObject, INDEX_OBJECTS, OBJECTS};
 #[cfg(not(target_family = "wasm"))]
 pub use data::{ClientJar, english, vanilla_data};
 pub use fonts::{FontHint, font_files};
-pub use index_layer::{IndexLayer, ObjectFailure};
 pub use jar_error::JarError;
 #[cfg(not(target_family = "wasm"))]
 pub use native::*;
+pub use pinned_layer::{ObjectFailure, PinnedGroup, PinnedLayer};
 pub use resource::{is_resource, is_web_resource};
 pub use schedule::Stepped;
 #[cfg(all(feature = "test-support", not(target_family = "wasm")))]
@@ -57,7 +49,7 @@ pub use vanilla_dir::vanilla_dir;
 #[cfg(all(feature = "test-support", not(target_family = "wasm")))]
 pub use vanilla_round_trip::assert_vanilla_round_trip;
 #[cfg(target_family = "wasm")]
-pub use web::{Download, font_objects_size, index_assets};
+pub use web::{Download, pinned_assets, web_objects_size};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Artifact<'a> {
@@ -93,7 +85,7 @@ pub struct Progress {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock(mutex: &Mutex<String>) -> MutexGuard<'_, String> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

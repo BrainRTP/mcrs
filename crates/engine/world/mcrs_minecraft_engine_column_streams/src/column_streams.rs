@@ -678,9 +678,11 @@ mod tests {
     use bevy_ecs::world::Mut;
     use mcrs_engine_store::{StoreInput, StoreOutput};
     use mcrs_minecraft_engine_block_update::BlockPlaced;
+    use mcrs_minecraft_engine_bus::WallClock;
     use mcrs_minecraft_engine_column_lifecycle::LOADING_RINGS;
     use mcrs_minecraft_engine_columns::{
-        ColumnStorePlugin, PendingColumnHeightmaps, StoredColumnLandSet,
+        ColumnStorePlugin, GenerationAnswer, GenerationOutcome, PendingColumnHeightmaps,
+        StoredColumnLandSet,
     };
     use mcrs_minecraft_engine_dimension::Dimension;
     use mcrs_minecraft_engine_section::{ColumnSections, ColumnSlot, SectionIndex};
@@ -697,6 +699,7 @@ mod tests {
         app.add_message::<SectionStageChanged>();
         app.add_message::<ColumnLightSettled>();
         app.init_resource::<PendingColumnHeightmaps>();
+        app.insert_resource(WallClock { unix_millis: 0 });
         app
     }
 
@@ -861,6 +864,7 @@ mod tests {
             app.world_mut().run_schedule(FixedUpdate);
             let mut store = app.world_mut().resource_mut::<ColumnStoreLink>();
             let mut answers = Vec::new();
+            let mut generated = Vec::new();
             store.take_sent(&mut sent);
             for input in sent.drain(..) {
                 if let StoreInput::Get { key } = input
@@ -872,9 +876,13 @@ mod tests {
             store.take_generation_asks(&mut asks);
             for ask in asks.drain(..) {
                 *asked.entry(ask.column).or_default() += 1;
-                answers.push(StoreOutput::Failed { key: ask.column });
+                generated.push(GenerationAnswer {
+                    column: ask.column,
+                    outcome: GenerationOutcome::Failed,
+                });
             }
             store.receive(answers);
+            store.receive_generated(generated);
         }
 
         delivered.extend(

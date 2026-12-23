@@ -11,8 +11,8 @@
     ru: "Совпадение проверено на эталонных сидах и чанках, а не на любом сиде. Сущности из сгенерированных структур не сделаны."
   state: works
   issues: [170, 523, 173, 1009, 299, 1175, 1235]
-  evidence: "crates/rules/worldgen/mcrs_minecraft_worldgen_generator/tests/it/biome/biome_parity.rs; crates/rules/worldgen/mcrs_minecraft_worldgen_generator/src/world_tables.rs; crates/rules/worldgen/mcrs_minecraft_worldgen_generator/src/generate_area.rs; examples/worldgen_preview/tests/it/main.rs; crates/vanilla/server/mcrs_minecraft_server/benches/worldgen_throughput.rs; tools/fixtures.json"
-  verified: 2026-12-22
+  evidence: "crates/rules/worldgen/mcrs_minecraft_worldgen_generator/tests/it/biome/biome_parity.rs; crates/rules/worldgen/mcrs_minecraft_worldgen_generator/src/world_tables.rs; crates/rules/worldgen/mcrs_minecraft_worldgen_generator/src/generate_area.rs; crates/vanilla/server/mcrs_minecraft_server/benches/worldgen_throughput.rs; tools/fixtures.json"
+  verified: 2026-12-23
 
 - id: lighting
   title: { en: Lighting, ru: Свет }
@@ -33,8 +33,8 @@
     en: "The native client draws terrain and mobs and shows inventories, health, food and a death screen."
     ru: "Нативный клиент рисует мир и мобов, показывает инвентарь, здоровье, еду и экран смерти."
   works:
-    en: "Terrain, sky, clouds, fog, light, mobs, players with skins and poses, name tags, sign text, F3, chat, local worlds, pause and options screens. The inventory and eight generic container screens handle mouse and key clicks, drag previews, double clicks and tooltips with enchantment lines. Creative tabs have scrolling, search and a player figure in the survival inventory tab. The native client has a hotbar, a crosshair with an attack indicator, creative breaking, entity attacks, health and food bars with absorption hearts and blinking, air bubbles, an experience bar, titles, boss bars, and a death screen with respawn. It takes the rain and thunder level and the world clocks from the server and draws rain fog. F3 chords reload chunks, clear the chat, switch to spectator and toggle advanced tooltips. It can render off screen for capture and accept scripted keys and pointer input through the optional control feature. Render distance is 96 columns by default and changes in video settings."
-    ru: "Рельеф, небо, облака, туман, свет, мобы, игроки со скинами и позами, подписи, текст табличек, F3, чат, локальные миры, меню паузы и настройки. Инвентарь и восемь типовых экранов контейнеров обрабатывают клики мышью и клавишами, предпросмотр перетаскивания, двойные клики и подсказки со строками зачарований. У творческих вкладок есть прокрутка, поиск и фигурка игрока во вкладке инвентаря выживания. В нативном клиенте есть хотбар, прицел с индикатором атаки, ломание в креативе, атаки сущностей, полосы здоровья и еды с сердцами поглощения и миганием, пузырьки воздуха, полоса опыта, заголовки, боссбары, экран смерти с возрождением. Клиент получает от сервера уровень дождя и грозы и мировые часы и рисует туман дождя. Сочетания с F3 перезагружают чанки, очищают чат, включают режим наблюдателя и расширенные подсказки. Клиент умеет рисовать без окна для захвата кадров и принимать клавиши и движения указателя через необязательный feature-флаг control. Дальность по умолчанию 96 колонок, ее меняют настройки графики."
+    en: "Terrain, sky, clouds, fog, light, players with skins and poses, pigs, frogs and wardens drawn from the original Bedrock files with their animation controllers, name tags, sign text, F3, chat, local worlds, pause and options screens. The inventory and eight generic container screens handle mouse and key clicks, drag previews, double clicks and tooltips with enchantment lines. Creative tabs have scrolling, search and a player figure in the survival inventory tab. The native client has a hotbar, a crosshair with an attack indicator, creative breaking, entity attacks, health and food bars with absorption hearts and blinking, air bubbles, an experience bar, titles, boss bars, and a death screen with respawn. It takes the rain and thunder level and the world clocks from the server and draws rain fog. F3 chords reload chunks, clear the chat, switch to spectator and toggle advanced tooltips. It can render off screen for capture and accept scripted keys and pointer input through the optional control feature. Render distance is 96 columns by default and changes in video settings."
+    ru: "Рельеф, небо, облака, туман, свет, игроки со скинами и позами, свиньи, лягушки и вардены по исходным файлам Bedrock с их контроллерами анимаций, подписи, текст табличек, F3, чат, локальные миры, меню паузы и настройки. Инвентарь и восемь типовых экранов контейнеров обрабатывают клики мышью и клавишами, предпросмотр перетаскивания, двойные клики и подсказки со строками зачарований. У творческих вкладок есть прокрутка, поиск и фигурка игрока во вкладке инвентаря выживания. В нативном клиенте есть хотбар, прицел с индикатором атаки, ломание в креативе, атаки сущностей, полосы здоровья и еды с сердцами поглощения и миганием, пузырьки воздуха, полоса опыта, заголовки, боссбары, экран смерти с возрождением. Клиент получает от сервера уровень дождя и грозы и мировые часы и рисует туман дождя. Сочетания с F3 перезагружают чанки, очищают чат, включают режим наблюдателя и расширенные подсказки. Клиент умеет рисовать без окна для захвата кадров и принимать клавиши и движения указателя через необязательный feature-флаг control. Дальность по умолчанию 96 колонок, ее меняют настройки графики."
   missing:
     en: "Web CPU/GPU frame times are not measured; WebGL2 draws no mobs, and the browser entry point adds no GUI, health HUD or death screen. No sound or particles; rain, snow and lightning are not drawn. Own-player knockback and camera hurt tilt are absent. Poisoned and withered hearts and the regeneration wave are missing. Name tags do not yet receive crosshair or passenger inputs. Creative saved hotbars are missing. Special item models draw no icon. Displays, item frames and armor stands are not drawn. The experience bar stays empty on the mcrs server, which does not send experience. Tooltips can undercount components. There is no chat settings screen; the chat options come only from the options file."
     ru: "Время кадра на CPU и GPU в веб-сборке не измерено; WebGL2 не рисует мобов, а браузерная точка входа не добавляет GUI, индикаторы здоровья и экран смерти. Нет звука и частиц; дождь, снег и молнии не рисуются. Нет отбрасывания своего игрока и наклона камеры при уроне. Нет сердец отравления и иссушения и волны регенерации. Подписи пока не получают данные о цели под прицелом и пассажирах. Нет сохраненных творческих хотбаров. Особые модели предметов не рисуют значок. Дисплеи, рамки и стойки для брони не рисуются. С сервером mcrs полоса опыта остается пустой: опыт он не отправляет. В подсказках число компонентов может быть занижено. Нет экрана настроек чата; опции чата задаются только в файле настроек."
@@ -78,15 +78,15 @@
     en: "Changed chunks and player data survive restarts, with autosave and saving on clean shutdown."
     ru: "Измененные чанки и данные игроков сохраняются между запусками; работают автосохранение и сохранение при штатной остановке."
   works:
-    en: "Reads an existing Java Edition world and writes changed chunks back to its region files. Autosave runs every 6000 ticks, and a clean shutdown saves the world and the players. A damaged region is copied aside before anything is written over it."
-    ru: "Читает существующий мир Java Edition и записывает измененные чанки обратно в его файлы регионов. Автосохранение идет каждые 6000 тиков, а чистое выключение сохраняет мир и игроков. Поврежденный регион копируется в сторону до того, как поверх него что-то запишется."
+    en: "Reads an existing Java Edition world and writes changed chunks back to its region files. Autosave runs every 6000 ticks, and a clean shutdown saves the world and the players. A damaged region is copied aside before anything is written over it. An I/O error of a region file is not damage: the server leaves the file alone and reads the column again."
+    ru: "Читает существующий мир Java Edition и записывает измененные чанки обратно в его файлы регионов. Автосохранение идет каждые 6000 тиков, а чистое выключение сохраняет мир и игроков. Поврежденный регион копируется в сторону до того, как поверх него что-то запишется. Ошибка ввода-вывода файла региона повреждением не считается: сервер не трогает файл и читает колонку снова."
   missing:
     en: "Container contents changed in play and entities in chunks are not saved yet. A world of another data version does not load, and there are no datafixers."
     ru: "Измененное в игре содержимое контейнеров и сущности в чанках пока не сохраняются. Мир другой версии данных не загружается, датафиксеров нет."
   state: partial
   issues: [910]
-  evidence: "crates/vanilla/server/mcrs_minecraft_server/tests/it/block/anvil_block_states.rs"
-  verified: 2026-11-17
+  evidence: "crates/vanilla/server/mcrs_minecraft_server/tests/it/block/anvil_block_states.rs; crates/engine/world/mcrs_minecraft_region_disk/src/region_disk.rs"
+  verified: 2026-12-23
 
 - id: gameplay
   title: { en: Gameplay, ru: Геймплей }
@@ -159,7 +159,7 @@
     ru: "Перезагрузка датапака на ходу."
   state: works
   issues: [316, 1098]
-  evidence: "crates/data/registry/mcrs_minecraft_datapack/src/root.rs; crates/vanilla/server/mcrs_minecraft_server/src/lib.rs; crates/app/mcrs_minecraft_server_settings/src/server_settings.rs; examples/worldgen_preview/tests/it/main.rs"
+  evidence: "crates/data/registry/mcrs_minecraft_datapack/src/root.rs; crates/vanilla/server/mcrs_minecraft_server/src/lib.rs; crates/app/mcrs_minecraft_server_settings/src/server_settings.rs"
   verified: 2026-11-30
 
 - id: molang
@@ -191,12 +191,12 @@
 - id: library
   title: { en: Crates as a library, ru: Крейты как библиотека }
   works:
-    en: "{crates} crates. CI checks that {crates_no_bevy} packages build without Bevy, {crates_no_std} without std and {crates_wasm32} for wasm32. Seven library examples in examples/, each with a check of its dependency tree, among them a status ping, a player file viewer and a world-generation preview without Bevy and an inventory bot without a window. Rule presets are available as a standalone library API."
-    ru: "Крейтов: {crates}. CI проверяет сборку пакетов без Bevy ({crates_no_bevy}), без std ({crates_no_std}) и под wasm32 ({crates_wasm32}). Семь примеров библиотеки в examples/, у каждого проверяется дерево зависимостей, среди них status ping, просмотр файла игрока и предпросмотр генерации мира без Bevy и бот инвентаря без окна. Пресеты правил доступны через отдельный библиотечный API."
+    en: "{crates} crates. Seven library examples in examples/, each with a check of its dependency tree, among them a status ping, a player file viewer and a world-generation preview without Bevy and an inventory bot without a window. Rule presets are available as a standalone library API."
+    ru: "Крейтов: {crates}. Семь примеров библиотеки в examples/, у каждого проверяется дерево зависимостей, среди них status ping, просмотр файла игрока и предпросмотр генерации мира без Bevy и бот инвентаря без окна. Пресеты правил доступны через отдельный библиотечный API."
   missing:
-    en: "Nothing is published on crates.io, the server, lobby and arena examples are not written, and the API is not stable. Rule presets are not wired into gameplay."
-    ru: "На crates.io ничего не опубликовано, примеров сервера, лобби и арены нет, API не стабилен. Пресеты правил не подключены к геймплею."
+    en: "Nothing is published on crates.io, the server, lobby and arena examples are not written, and the API is not stable. Rule presets are not wired into gameplay. No automatic check confirms that a crate builds without Bevy, without std or for wasm32."
+    ru: "На crates.io ничего не опубликовано, примеров сервера, лобби и арены нет, API не стабилен. Пресеты правил не подключены к геймплею. Сборку крейта без Bevy, без std и под wasm32 автоматически ничто не подтверждает."
   state: partial
   issues: [180, 287, 321, 299, 669, 677]
-  evidence: "xtask/src/checks.rs; examples/dependencies.json; examples/worldgen_preview/tests/it/main.rs; crates/data/world/mcrs_minecraft_game_rule/tests/presets.rs"
-  verified: 2026-12-22
+  evidence: "xtask/src/dependency_tree.rs; examples/dependencies.json; crates/data/world/mcrs_minecraft_game_rule/tests/presets.rs"
+  verified: 2026-12-23

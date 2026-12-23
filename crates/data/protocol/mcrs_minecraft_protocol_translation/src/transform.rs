@@ -3,14 +3,12 @@ use alloc::vec::Vec;
 
 use mcrs_minecraft_protocol::ConnectionState;
 use mcrs_minecraft_protocol::bytes::{Bytes, BytesMut};
-use mcrs_minecraft_protocol::frame::{
-    CloseClass, FrameTransform, PacketFrame, TransformFault, Translated,
-};
+use mcrs_minecraft_protocol::frame::{FrameTransform, PacketFrame, TransformFault, Translated};
 use mcrs_minecraft_protocol_translation_core::{Counters, FACT_RECORD, TranslateError, split_id};
 
 use crate::chain;
 use crate::hop::Hop;
-use crate::session::Session;
+use crate::session::{Session, TranslationBuffers};
 
 #[derive(Clone, Debug, Default)]
 pub enum Transform {
@@ -68,6 +66,17 @@ impl Drop for Transform {
     }
 }
 
+pub(crate) fn queued(
+    hop: Hop,
+    session: &mut Session,
+    packet: &[u8],
+    records: &mut BytesMut,
+    buffers: &mut TranslationBuffers,
+) -> Result<Translated, TransformFault> {
+    chain::down(hop.route(), session, packet, records, buffers)
+        .map_err(|error| fault_of(packet, error))
+}
+
 fn fault_of(packet: &[u8], error: TranslateError) -> TransformFault {
     let id = split_id(packet).map_or(-1, |frame| frame.id);
     TransformFault {
@@ -77,19 +86,29 @@ fn fault_of(packet: &[u8], error: TranslateError) -> TransformFault {
 }
 
 impl FrameTransform for Transform {
+    type Buffers = TranslationBuffers;
+
+    #[inline]
+    fn capacity(buffers: &TranslationBuffers) -> usize {
+        buffers.capacity()
+    }
+
     #[inline]
     fn inbound(
         &mut self,
         frame: &PacketFrame,
         out: &mut Vec<PacketFrame>,
+        buffers: &mut TranslationBuffers,
     ) -> Result<Translated, TransformFault> {
         match self {
             Self::Native => Ok(Translated::Unchanged),
             Self::Translated(hop, session, role) => {
                 *role = Some(Role::Reader);
-                chain::up(hop.route(), session, frame, out).map_err(|error| TransformFault {
-                    id: frame.id,
-                    kind: error.into(),
+                chain::up(hop.route(), session, frame, out, buffers).map_err(|error| {
+                    TransformFault {
+                        id: frame.id,
+                        kind: error.into(),
+                    }
                 })
             }
         }
@@ -100,13 +119,13 @@ impl FrameTransform for Transform {
         &mut self,
         packet: &[u8],
         records: &mut BytesMut,
+        buffers: &mut TranslationBuffers,
     ) -> Result<Translated, TransformFault> {
         match self {
             Self::Native => Ok(Translated::Unchanged),
             Self::Translated(hop, session, role) => {
                 *role = Some(Role::Queue);
-                chain::down(hop.route(), session, packet, records)
-                    .map_err(|error| fault_of(packet, error))
+                queued(*hop, session, packet, records, buffers)
             }
         }
     }
@@ -116,12 +135,13 @@ impl FrameTransform for Transform {
         &mut self,
         packet: &[u8],
         records: &mut BytesMut,
+        buffers: &mut TranslationBuffers,
     ) -> Result<Translated, TransformFault> {
         match self {
             Self::Native => Ok(Translated::Unchanged),
             Self::Translated(hop, session, role) => {
                 *role = Some(Role::Writer);
-                chain::session_down(hop.route(), session, packet, records)
+                chain::session_down(hop.route(), session, packet, records, buffers)
                     .map_err(|error| fault_of(packet, error))
             }
         }
@@ -135,7 +155,7 @@ impl FrameTransform for Transform {
     fn take_inbound_fact(&mut self) -> Option<Bytes> {
         match self {
             Self::Native => None,
-            Self::Translated(_, session, _) => match session.shared.reader_facts.take()? {
+            Self::Translated(_, session, _) => match session.shared.take_reader_facts()? {
                 Ok(fact) => Some(fact),
                 Err(error) => {
                     tracing::warn!("the facts for the reader copy do not encode: {error:?}");
@@ -151,8 +171,7 @@ impl FrameTransform for Transform {
             Self::Translated(_, session, _) => {
                 session
                     .shared
-                    .reader_facts
-                    .read(fact)
+                    .read_reader_facts(fact)
                     .map_err(|error| TransformFault {
                         id: FACT_RECORD,
                         kind: error.into(),
@@ -162,16 +181,16 @@ impl FrameTransform for Transform {
     }
 
     #[inline]
-    fn disconnect<'a>(
+    fn connection_packet<'a>(
         &'a mut self,
         state: ConnectionState,
-        _class: CloseClass,
         native: &'a [u8],
+        buffers: &'a mut TranslationBuffers,
     ) -> &'a [u8] {
         match self {
             Self::Native => native,
             Self::Translated(_, session, _) => {
-                chain::disconnect(&mut session.shared, &session.hops, state, native)
+                chain::connection_packet(&mut buffers.rebuilt, &session.hops, state, native)
             }
         }
     }

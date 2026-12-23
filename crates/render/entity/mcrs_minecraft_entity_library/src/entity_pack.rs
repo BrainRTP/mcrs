@@ -1,15 +1,39 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use mcrs_minecraft_entity_animation::{ClipLibrary, Rig};
+use mcrs_minecraft_entity_animation::{
+    ClipLibrary, ControllerLibrary, PropertyDeclarations, PropertyId, Rig,
+};
 use mcrs_minecraft_entity_geometry::{Diagnostic, Geometry, GeometryFile, resolve_parents};
 use mcrs_minecraft_entity_model::BakedGeometry;
 use mcrs_minecraft_pack_file::ClientEntityFile;
 use mcrs_minecraft_render_controller::{RenderControllerLibrary, RenderControllers};
+use mcrs_minecraft_resource_pack::PackFiles;
+#[cfg(any(test, feature = "test-support"))]
+use {
+    crate::climate::host_properties,
+    mcrs_minecraft_entity_animation::PropertyError,
+    mcrs_minecraft_resource_set::resource_set::{PackLoadError, ResourceSet},
+};
 
+use crate::climate::CLIMATE_VARIANT;
+use crate::entity_diagnostic::{EntityDiagnostic, FileProblem};
 use crate::entity_library::DefinitionSource;
-include!(concat!(env!("OUT_DIR"), "/repository_pack.rs"));
+
+const NAMESPACE: &str = "bedrock:";
+
+const FOLDERS: [&str; 5] = [
+    "animation_controllers",
+    "animations",
+    "entity",
+    "models",
+    "render_controllers",
+];
 
 pub const DEATH_FLIP: f32 = 90.0;
+
+fn slim_geometry(entity: &str) -> Option<&'static str> {
+    (entity == "minecraft:player").then_some("geometry.humanoid.customSlim")
+}
 
 #[derive(Clone, Debug)]
 pub struct PackEntity {
@@ -17,85 +41,167 @@ pub struct PackEntity {
     pub rig: Rig,
     pub controllers: RenderControllers,
     pub geometries: Vec<Option<BakedGeometry>>,
+    pub slim_geometry: Option<usize>,
+}
+
+impl PackEntity {
+    #[must_use]
+    pub fn geometry(&self, identifier: &str) -> Option<usize> {
+        self.geometries.iter().position(|geometry| {
+            geometry
+                .as_ref()
+                .is_some_and(|geometry| geometry.identifier.eq_ignore_ascii_case(identifier))
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct EntityPack {
     pub entities: Vec<PackEntity>,
-    pub diagnostics: Vec<String>,
+    pub climate: Option<PropertyId>,
+    pub diagnostics: Vec<EntityDiagnostic>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug)]
+pub enum CorpusError {
+    Resources(&'static PackLoadError),
+    Properties(PropertyError),
 }
 
 impl EntityPack {
     #[must_use]
-    pub fn repository() -> Self {
-        Self::load(REPOSITORY_PACK)
+    pub fn read(files: &PackFiles, properties: &PropertyDeclarations) -> Self {
+        let mut texts = Vec::new();
+        let mut unreadable = Vec::new();
+        for folder in FOLDERS {
+            for (identifier, bytes) in files.entries(folder, "json") {
+                let Some(name) = identifier.strip_prefix(NAMESPACE) else {
+                    continue;
+                };
+                let path = format!("{folder}/{name}.json");
+                match std::str::from_utf8(bytes) {
+                    Ok(text) => texts.push((path, text)),
+                    Err(error) => unreadable.push(EntityDiagnostic::File {
+                        path,
+                        problem: FileProblem::NotUtf8(error),
+                    }),
+                }
+            }
+        }
+        let mut pack = Self::load(
+            texts.iter().map(|(path, text)| (path.as_str(), *text)),
+            properties,
+        );
+        pack.diagnostics.extend(unreadable);
+        pack
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn corpus() -> Result<&'static Self, &'static CorpusError> {
+        static PACK: std::sync::LazyLock<Result<EntityPack, CorpusError>> =
+            std::sync::LazyLock::new(|| {
+                let resources = ResourceSet::corpus().map_err(CorpusError::Resources)?;
+                let properties = host_properties().map_err(CorpusError::Properties)?;
+                Ok(EntityPack::read(resources.files(), &properties))
+            });
+        PACK.as_ref()
     }
 
     #[must_use]
-    pub fn load<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
-        let mut pack = Self::default();
+    pub fn load<'a>(
+        files: impl IntoIterator<Item = (&'a str, &'a str)>,
+        properties: &PropertyDeclarations,
+    ) -> Self {
+        let mut pack = Self {
+            climate: properties.id(CLIMATE_VARIANT),
+            ..Self::default()
+        };
         let mut clips = ClipLibrary::new();
+        let mut animation_controllers = ControllerLibrary::new();
         let mut controllers = RenderControllerLibrary::new();
-        let mut read: Vec<Geometry> = Vec::new();
-        let mut geometry_paths: HashMap<String, &str> = HashMap::new();
-        let mut entities: Vec<(&str, &str)> = Vec::new();
+        let mut read = GeometrySources::default();
+        let mut parsed = Vec::new();
         for (path, text) in files {
-            if path.starts_with("animations/") {
-                if let Err(error) = clips.add_file(text) {
-                    pack.diagnostics.push(format!("{path}: {error}"));
-                }
+            let added = if path.starts_with("animations/") {
+                clips.add_file(text)
+            } else if path.starts_with("animation_controllers/") {
+                animation_controllers.add_file(text)
             } else if path.starts_with("render_controllers/") {
-                if let Err(error) = controllers.add_file(text) {
-                    pack.diagnostics.push(format!("{path}: {error}"));
-                }
-            } else if path.starts_with("geometry/") && !path.starts_with("geometry/block/") {
-                read_geometry_file(
-                    path,
-                    text,
-                    &mut read,
-                    &mut geometry_paths,
-                    &mut pack.diagnostics,
-                );
+                controllers.add_file(text)
+            } else if path.starts_with("models/") {
+                read.add_file(path, text, &mut pack.diagnostics);
+                Ok(())
             } else if path.starts_with("entity/") {
-                entities.push((path, text));
+                ClientEntityFile::parse(text).map(|resources| parsed.push((path, resources)))
+            } else {
+                Ok(())
+            };
+            if let Err(error) = added {
+                let problem = FileProblem::PackFile(error);
+                pack.diagnostics.push(EntityDiagnostic::file(path, problem));
             }
         }
-        let geometries = bake_geometries(read, &geometry_paths, &mut pack.diagnostics);
-        for (path, text) in entities {
-            let resources = match ClientEntityFile::parse(text) {
-                Ok(resources) => resources,
-                Err(error) => {
-                    pack.diagnostics.push(format!("{path}: {error}"));
-                    continue;
-                }
-            };
+        let used = parsed.iter().flat_map(|(_, resources)| {
+            resources
+                .geometries
+                .iter()
+                .map(|(_, identifier)| identifier.as_str())
+                .chain(slim_geometry(&resources.identifier))
+        });
+        let geometries = read.bake(used, &mut pack.diagnostics);
+        for (path, resources) in parsed {
             let mut diagnostics = Vec::new();
-            let rig = Rig::compile(&resources, &clips, &mut diagnostics);
-            let compiled = RenderControllers::compile(&resources, &controllers, &mut diagnostics);
+            let mut rig = Rig::compile(
+                &resources,
+                &clips,
+                &animation_controllers,
+                properties,
+                &mut diagnostics,
+            );
+            let compiled = RenderControllers::compile(
+                &resources,
+                &controllers,
+                properties,
+                &mut rig,
+                &mut diagnostics,
+            );
+            if resources.scripts.scale.iter().skip(1).any(Option::is_some) {
+                pack.diagnostics
+                    .push(EntityDiagnostic::file(path, FileProblem::AxisScale));
+            }
             pack.diagnostics.extend(
                 diagnostics
-                    .iter()
-                    .map(|diagnostic| format!("{path}: {diagnostic}")),
+                    .into_iter()
+                    .map(|diagnostic| EntityDiagnostic::file(path, FileProblem::Field(diagnostic))),
             );
+            let slim = slim_geometry(&resources.identifier);
             let geometries = resources
                 .geometries
                 .iter()
+                .map(|(short, identifier)| (short.as_str(), identifier.as_str()))
+                .chain(slim.map(|identifier| ("replacement", identifier)))
                 .map(|(short, identifier)| {
-                    let found = geometries.get(identifier).cloned();
+                    let found = geometries.get(&identifier.to_ascii_lowercase()).cloned();
                     if found.is_none() {
-                        pack.diagnostics.push(format!(
-                            "{path}: geometry {short} names no geometry {identifier}"
-                        ));
+                        let problem = FileProblem::UnknownGeometry {
+                            short_name: short.to_owned(),
+                            identifier: identifier.to_owned(),
+                        };
+                        pack.diagnostics.push(EntityDiagnostic::file(path, problem));
                     }
                     found
                 })
                 .collect();
-            pack.entities.push(PackEntity {
+            let mut entity = PackEntity {
                 resources,
                 rig,
                 controllers: compiled,
                 geometries,
-            });
+                slim_geometry: None,
+            };
+            entity.slim_geometry = slim.and_then(|identifier| entity.geometry(identifier));
+            pack.entities.push(entity);
         }
         pack
     }
@@ -122,70 +228,119 @@ impl EntityPack {
     }
 }
 
-fn read_geometry_file<'a>(
+struct GeometrySource<'a> {
     path: &'a str,
-    text: &str,
-    geometries: &mut Vec<Geometry>,
-    paths: &mut HashMap<String, &'a str>,
-    diagnostics: &mut Vec<String>,
-) {
-    let file = match text.parse::<GeometryFile>() {
-        Ok(file) => file,
-        Err(error) => {
-            diagnostics.push(format!("{path}: {error}"));
-            return;
-        }
-    };
-    diagnostics.extend(
-        file.diagnostics
-            .iter()
-            .map(|diagnostic| format!("{path}: {diagnostic}")),
-    );
-    for geometry in file.geometries {
-        paths.insert(geometry.identifier.clone(), path);
-        geometries.push(geometry);
-    }
+    geometry: Geometry,
 }
 
-fn bake_geometries(
-    read: Vec<Geometry>,
-    paths: &HashMap<String, &str>,
-    diagnostics: &mut Vec<String>,
-) -> HashMap<String, BakedGeometry> {
-    let path_of = |identifier: &str| paths.get(identifier).copied().unwrap_or("geometry");
-    let mut rejected = Vec::new();
-    let resolved = resolve_parents(read, &mut rejected);
-    for diagnostic in &rejected {
-        let path = match diagnostic {
-            Diagnostic::RejectedGeometry {
-                identifier: Some(identifier),
-                ..
-            } => path_of(identifier),
-            _ => "geometry",
-        };
-        diagnostics.push(format!("{path}: {diagnostic}"));
-    }
-    let mut geometries = HashMap::new();
-    for geometry in resolved {
-        let path = path_of(&geometry.identifier);
-        let mut found = Vec::new();
-        match geometry.bake(&mut found) {
-            Ok(baked) => {
-                geometries.insert(baked.identifier.clone(), baked);
+#[derive(Default)]
+struct GeometrySources<'a> {
+    by_identifier: HashMap<String, GeometrySource<'a>>,
+}
+
+impl<'a> GeometrySources<'a> {
+    fn add_file(&mut self, path: &'a str, text: &str, diagnostics: &mut Vec<EntityDiagnostic>) {
+        let file = match text.parse::<GeometryFile>() {
+            Ok(file) => file,
+            Err(error) => {
+                let problem = FileProblem::GeometryFile(error);
+                diagnostics.push(EntityDiagnostic::file(path, problem));
+                return;
             }
-            Err(error) => diagnostics.push(format!("{path}: {error}")),
-        }
+        };
         diagnostics.extend(
-            found
-                .iter()
-                .map(|diagnostic| format!("{path}: {diagnostic}")),
+            file.diagnostics
+                .into_iter()
+                .map(|diagnostic| EntityDiagnostic::file(path, FileProblem::Geometry(diagnostic))),
         );
+        for geometry in file.geometries {
+            let key = geometry.identifier.to_ascii_lowercase();
+            let Some(held) = self.by_identifier.get(&key) else {
+                self.by_identifier
+                    .insert(key, GeometrySource { path, geometry });
+                continue;
+            };
+            diagnostics.push(EntityDiagnostic::DuplicateGeometry {
+                geometry: geometry.identifier.clone(),
+                used: held.path.max(path).to_owned(),
+                ignored: held.path.min(path).to_owned(),
+            });
+            if held.path <= path {
+                self.by_identifier
+                    .insert(key, GeometrySource { path, geometry });
+            }
+        }
     }
-    geometries
+
+    fn bake<'n>(
+        mut self,
+        used: impl IntoIterator<Item = &'n str>,
+        diagnostics: &mut Vec<EntityDiagnostic>,
+    ) -> HashMap<String, BakedGeometry> {
+        let used: HashSet<String> = used.into_iter().map(str::to_ascii_lowercase).collect();
+        let mut read = Vec::new();
+        let mut paths = HashMap::new();
+        let mut wanted: Vec<String> = used.iter().cloned().collect();
+        wanted.sort_unstable();
+        while let Some(key) = wanted.pop() {
+            let Some(GeometrySource { path, geometry }) = self.by_identifier.remove(&key) else {
+                continue;
+            };
+            if let Some(parent) = &geometry.parent {
+                wanted.push(parent.to_ascii_lowercase());
+            }
+            paths.insert(key, path);
+            read.push(geometry);
+        }
+        let path_of = |identifier: &str| {
+            let path = paths.get(&identifier.to_ascii_lowercase());
+            path.copied().unwrap_or("geometry")
+        };
+        let mut rejected = Vec::new();
+        let resolved = resolve_parents(read, &mut rejected);
+        for diagnostic in rejected {
+            let path = match &diagnostic {
+                Diagnostic::RejectedGeometry {
+                    identifier: Some(identifier),
+                    ..
+                } => path_of(identifier),
+                _ => "geometry",
+            };
+            let problem = FileProblem::Geometry(diagnostic);
+            diagnostics.push(EntityDiagnostic::file(path, problem));
+        }
+        let mut geometries = HashMap::new();
+        for geometry in resolved {
+            let key = geometry.identifier.to_ascii_lowercase();
+            if !used.contains(&key) {
+                continue;
+            }
+            let path = path_of(&geometry.identifier);
+            let mut found = Vec::new();
+            match geometry.bake(&mut found) {
+                Ok(baked) => {
+                    geometries.insert(key, baked);
+                }
+                Err(error) => {
+                    let problem = FileProblem::UnbakedGeometry(error);
+                    diagnostics.push(EntityDiagnostic::file(path, problem));
+                }
+            }
+            diagnostics.extend(
+                found.into_iter().map(|diagnostic| {
+                    EntityDiagnostic::file(path, FileProblem::Geometry(diagnostic))
+                }),
+            );
+        }
+        geometries
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use mcrs_minecraft_pack_file::FieldProblem;
+    use mcrs_molang::WarningKind;
+
     use super::*;
 
     const PARENT: &str = r#"{"format_version": "1.8.0", "geometry.parent": {
@@ -195,19 +350,68 @@ mod tests {
         "bones": [{"name": "head", "parent": "body", "pivot": [0, 1, 0], "cubes": [{"origin": [0, 1, 0], "size": [1, 1, 1], "uv": [0, 0]}]}]}}"#;
 
     #[test]
+    fn the_bedrock_files_of_the_resource_set_give_the_four_drawn_entities() {
+        let pack = EntityPack::corpus().unwrap();
+        let identifiers: Vec<&str> = pack
+            .entities
+            .iter()
+            .map(|entity| entity.resources.identifier.as_str())
+            .collect();
+        assert_eq!(
+            identifiers,
+            [
+                "minecraft:frog",
+                "minecraft:pig",
+                "minecraft:player",
+                "minecraft:warden",
+            ]
+        );
+        let mut missing = Vec::new();
+        for diagnostic in &pack.diagnostics {
+            let accepted = match diagnostic {
+                EntityDiagnostic::DuplicateGeometry { .. }
+                | EntityDiagnostic::File {
+                    problem: FileProblem::Geometry(Diagnostic::IgnoredBindPoseRotation { .. }),
+                    ..
+                } => true,
+                EntityDiagnostic::File {
+                    problem: FileProblem::Field(field),
+                    ..
+                } => match &field.problem {
+                    FieldProblem::LayerColor => true,
+                    FieldProblem::MolangWarning(warning) => {
+                        warning.kind == WarningKind::UnknownQuery
+                    }
+                    FieldProblem::UnknownAnimation { identifier } => {
+                        missing.push(identifier.as_str());
+                        true
+                    }
+                    _ => false,
+                },
+                _ => false,
+            };
+            assert!(accepted, "{diagnostic}");
+        }
+        assert_eq!(
+            missing,
+            [
+                "controller.animation.player.base",
+                "controller.animation.player.hudplayer",
+                "animation.humanoid.fishing_rod",
+                "animation.warden.hurt",
+                "controller.animation.warden.hurt",
+            ]
+        );
+    }
+
+    #[test]
     fn a_legacy_geometry_resolves_a_parent_of_another_file() {
-        let pack = EntityPack::load([
-            ("geometry/child.geo.json", CHILD),
-            ("geometry/parent.geo.json", PARENT),
-        ]);
-        assert!(pack.diagnostics.is_empty(), "{:?}", pack.diagnostics);
-        let mut geometries = Vec::new();
-        let mut paths = HashMap::new();
+        let mut geometries = GeometrySources::default();
         let mut diagnostics = Vec::new();
         for (path, text) in [("child", CHILD), ("parent", PARENT)] {
-            read_geometry_file(path, text, &mut geometries, &mut paths, &mut diagnostics);
+            geometries.add_file(path, text, &mut diagnostics);
         }
-        let baked = bake_geometries(geometries, &paths, &mut diagnostics);
+        let baked = geometries.bake(["geometry.child"], &mut diagnostics);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let child = &baked["geometry.child"];
         let names: Vec<&str> = child.bones.iter().map(|bone| bone.name.as_str()).collect();

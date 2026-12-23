@@ -1651,7 +1651,7 @@ a column. Kind: semantic. Confidence: medium.
   4. The server puts the player into the world, at the prepared position, dimension and rotation.
   5. The server sends `login` as the first PLAY packet. The other packets of a join follow it.
 - **Behavior:** no PLAY packet comes before `login`, with one exception: the `disconnect` packet
-  of LOGIN-JOIN-006, LOGIN-JOIN-007 or LOGIN-JOIN-008. A packet for all the players, for example a
+  of LOGIN-JOIN-006, LOGIN-JOIN-007 or LOGIN-JOIN-008, or of a dimension that closes. A packet for all the players, for example a
   chat message or a `player_info_update`, does not go to a connection before its `login`.
 - **Behavior:** the first `player_position` after `login` holds the prepared position.
 - **Behavior:** the other data of the player, for example the inventory, is the content of the
@@ -1670,11 +1670,19 @@ a column. Kind: semantic. Confidence: medium.
   unspecified. It is at most 20 ticks.
 - **Edge cases:** when the client does not answer `finish_configuration`, the server closes the
   connection. It does this 15 seconds or more after its own `finish_configuration`, and at the
-  latest after 30 seconds. A packet of the server before this close has the kind unspecified.
+  latest after 30 seconds. The time in which the server takes no packet from the full queue of the
+  connection counts too, because the client can keep that queue full. A packet of the
+  server before this close has the kind unspecified.
 - **Extension:** a dimension of mcrs can close while the server runs. When the prepared dimension
   closes before step 4, the server does the spawn preparation again in another dimension. It does
   not send `finish_configuration` again. A client that gave its answer waits for step 4. The limit
   of 20 ticks does not apply to this wait. The limit of 30 seconds applies.
+- **Extension:** when the dimension of a player closes after step 4, the server sends `disconnect`
+  with the literal text `The dimension closed.` Then it closes the connection. The `disconnect` can
+  come before `login`. The player leaves the dimension as at each other leave (INV-CLS-003). The
+  server saves the player at its position in that dimension. A player that changes to the dimension
+  when it closes arrives in it first. Another connection of the player cannot enter before the
+  server wrote the player file. Then the other players get the leave message of the player.
 
 Provenance: `source_suggested_black_box_confirmed` for the order, the prepared position, and the
 close with no answer: experiments LOGIN-JOIN-E1 to LOGIN-JOIN-E4. `source_suggested` for the game
@@ -1866,23 +1874,27 @@ return, so section 14 has no experiment for it.
 - **Reference:** a failure to load an entry column ends the connection with
   `multiplayer.disconnect.configuration_error`.
 - **Behavior:** the spawn preparation does not wait for a column whose saved data the server refuses
-  to read. The player enters, and the client gets no data for that column.
-- **Reason:** the server never replaces a column that it cannot read, so the failure stays until an
-  operator repairs the save. A disconnect would lock the player out of the server for that time.
+  to read, also while the server reads the column again. The player enters, and the client gets no
+  data for that column. PLD-DEV-010 states the position of a player whose spawn column is such a
+  column.
+- **Reason:** the server never replaces a column that it cannot read (`persistence.md`,
+  SAVE-QUARANTINE-002), so the failure can stay until an operator repairs the save. A disconnect
+  would lock the player out of the server for that time.
 - **Visible to the client:** yes. The client shows an empty column in place of the disconnect screen.
 - **Bug reference:** none.
 - **Test:** a differential test does not use a save with an unreadable column near the player.
 
-### LOGIN-JOIN-DEV-003: No removal of the player at a return to CONFIGURATION
+### LOGIN-JOIN-DEV-003: No return to CONFIGURATION
 
 - **Rule:** LOGIN-JOIN-009.
 - **Reference:** the server removes the player from the world before CONFIGURATION, and the client
   gets a new `login` at the next entry.
-- **Behavior:** the player stays in its dimension. The server sends `finish_configuration` directly
-  after the registry packets, and it sends no new `login`.
-- **Reason:** no part of the server starts this return. A user of the library must not start it
-  until the server removes the player first.
-- **Visible to the client:** yes, when a user of the library sends `start_configuration`.
+- **Behavior:** the server never starts this return, and a user of the library cannot start it. A
+  client that sends `configuration_acknowledged` in PLAY gets the PLAY `disconnect` with
+  `disconnect.packetError`. The server then closes the connection, and the player leaves the world.
+- **Reason:** no part of the server needs the return. Each `configuration_acknowledged` is thus an
+  answer to no request. No experiment recorded the reason that the game sends for such an answer.
+- **Visible to the client:** yes, when the client sends `configuration_acknowledged`.
 - **Bug reference:** none.
 - **Test:** no test can compare it, because the game has no command that starts the return.
 

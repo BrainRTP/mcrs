@@ -3,12 +3,12 @@ use std::sync::LazyLock;
 
 use mcrs_minecraft_protocol::frame::Translated;
 use mcrs_minecraft_protocol::nbt::nbt_tag::{NbtCompound, NbtTag};
-use mcrs_minecraft_protocol::{Decode, Encode, VarInt};
+use mcrs_minecraft_protocol::{Decode, Encode, VarInt, record_packets};
 use mcrs_minecraft_protocol_clientbound::packet_ids::v771::play_clientbound as source;
 use mcrs_minecraft_protocol_serverbound::packet_ids::v770::play_serverbound as older;
 use mcrs_minecraft_protocol_translation_770::{HOP, State};
 use mcrs_minecraft_protocol_translation_core::{
-    Frame, HopContext, Phase, Records, Schema, SessionState, Settings,
+    Edits, Frame, HopContext, Phase, Records, Schema, SessionState, Settings,
 };
 use mcrs_minecraft_protocol_translation_rules::{self as rules, Ctx};
 
@@ -78,12 +78,17 @@ impl Run {
 
     fn send(&mut self, up: bool, packet: i32, body: &[u8]) -> Vec<u8> {
         let mut buf = Vec::new();
+        let (mut edits, mut rebuilt) = (Edits::default(), Vec::new());
         let mut transform = State::default();
         let mut ctx = Ctx::new(
             &self.hop,
             &mut self.session,
             &mut transform,
-            Records { buf: &mut buf },
+            Records {
+                buf: &mut buf,
+                edits: &mut edits,
+            },
+            &mut rebuilt,
         );
         let frame = Frame { id: packet, body };
         let translated = if up {
@@ -95,7 +100,9 @@ impl Run {
         if translated == Translated::Unchanged {
             return body.to_vec();
         }
-        let mut record = &buf[4..];
+        let mut records = record_packets(&buf);
+        let mut record = records.next().unwrap().unwrap();
+        assert_eq!(records.next(), None, "one record");
         VarInt::decode(&mut record).unwrap();
         record.to_vec()
     }

@@ -85,11 +85,10 @@ impl SpawnSite<'_, '_> {
     pub(crate) fn world_spawn(&self) -> Option<Respawn> {
         let saved = self.saved.as_deref();
         let target = self.respawn_dimension(saved)?;
-        let spawn = spawn_block(saved);
-        let (translation, search) = if self.is_own(target) {
-            (self.adjusted(spawn), SpawnSearch::Done)
-        } else {
-            (lower_face_centre(spawn), SpawnSearch::InTarget)
+        let placed = self.is_own(target).then(|| self.placement()).flatten();
+        let (translation, search) = match placed {
+            Some(translation) => (translation, SpawnSearch::Done),
+            None => (self.spawn_centre(), SpawnSearch::InTarget),
         };
         Some(Respawn {
             dimension: target.label,
@@ -109,14 +108,13 @@ impl SpawnSite<'_, '_> {
         if !self.is_own(target) {
             return ArrivedSpawn::Elsewhere;
         }
-        if !self.is_loaded() {
-            return ArrivedSpawn::Waiting;
-        }
-        let spawn = spawn_block(saved);
-        ArrivedSpawn::At(Transform {
-            translation: self.adjusted(spawn),
-            rotation: spawn_rotation(saved),
-        })
+        self.placement()
+            .map_or(ArrivedSpawn::Waiting, |translation| {
+                ArrivedSpawn::At(Transform {
+                    translation,
+                    rotation: spawn_rotation(saved),
+                })
+            })
     }
 
     pub(crate) fn join_hold(&self) -> HotTicket {
@@ -151,7 +149,10 @@ impl SpawnSite<'_, '_> {
         }
     }
 
-    pub(crate) fn join_position(&self) -> Option<DVec3> {
+    pub(crate) fn placement(&self) -> Option<DVec3> {
+        if self.default_mode() == GameMode::Spectator {
+            return Some(self.spawn_centre());
+        }
         self.is_loaded()
             .then(|| self.adjusted(spawn_block(self.saved.as_deref())))
     }
@@ -165,11 +166,11 @@ impl SpawnSite<'_, '_> {
             return false;
         };
         self.join_columns().columns().all(|column| {
-            let refused = self
+            let can_land = self
                 .store
                 .as_deref()
-                .is_some_and(|store| store.is_refused(column));
-            refused
+                .is_some_and(|store| store.can_land(column));
+            !can_land
                 || index
                     .get(&column)
                     .is_some_and(|slot| self.columns.contains(slot.entity))
@@ -185,10 +186,6 @@ impl SpawnSite<'_, '_> {
         wanted.or_else(|| running.iter().find(|found| found.key == OVERWORLD))
     }
 
-    pub(crate) fn join_reads_columns(&self) -> bool {
-        self.default_mode() != GameMode::Spectator
-    }
-
     fn default_mode(&self) -> GameMode {
         self.default_mode
             .as_deref()
@@ -197,10 +194,6 @@ impl SpawnSite<'_, '_> {
 
     fn adjusted(&self, spawn: BlockPos) -> DVec3 {
         let centre = lower_face_centre(spawn);
-        let mode = self.default_mode();
-        if mode == GameMode::Spectator {
-            return centre;
-        }
         let Ok((dimension, config, index)) = self.dimension.single() else {
             return centre;
         };
@@ -216,8 +209,8 @@ impl SpawnSite<'_, '_> {
             min_y: config.min_y,
             max_y: config.max_y(),
         };
-        if mode == GameMode::Adventure {
-            return blocks.height_fix(spawn);
+        if self.default_mode() == GameMode::Adventure {
+            return blocks.height_fix(spawn).unwrap_or(centre);
         }
         let radius = self.search_radius();
         square(radius)
@@ -226,7 +219,8 @@ impl SpawnSite<'_, '_> {
                 let z = spawn.z.checked_add(dz)?;
                 blocks.column(x, z, self.heights(index, x, z)?)
             })
-            .unwrap_or_else(|| blocks.height_fix(spawn))
+            .or_else(|| blocks.height_fix(spawn))
+            .unwrap_or(centre)
     }
 
     fn search_radius(&self) -> u32 {

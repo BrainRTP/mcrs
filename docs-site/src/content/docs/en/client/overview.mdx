@@ -84,9 +84,7 @@ sources:
   - docs/entity-render-budget.md
   - crates/app/client/mcrs_minecraft_client_local_server/src/world_list.rs
   - crates/app/mcrs_minecraft_client/src/lib.rs
-  - assets/mcrs/entity/entity/pig.entity.json
-  - assets/mcrs/entity/entity/frog.entity.json
-  - assets/mcrs/entity/entity/player.entity.json
+  - crates/data/registry/mcrs_minecraft_client_jar/src/bedrock_objects.json
   - .github/workflows/checks.yml
   - xtask/src/checks.rs
   - pr:1057
@@ -126,7 +124,7 @@ sources:
   - pr:1187
 verified:
   snapshot: "26.4"
-  commit: 22ed9f4ad
+  commit: d1a1c17d2
   date: 2026-12-23
 ---
 
@@ -150,7 +148,7 @@ mcrs has its own client, written in Rust on Bevy and wgpu. You can explore world
 |---|---|
 | Terrain with the block models and light of the game | Works, and the light includes coloured block light |
 | Sky, clouds and the fog of the environment | Works |
-| Mobs | Works for pigs, frogs and players, the types that have a model in the entity pack of the repository. The client does not draw the other mob types of the server yet. The native client draws a player with the skin of its profile. The client draws far mobs as flat images, which [How the client renders](/docs/en/client/rendering/) explains |
+| Mobs | Works for pigs, frogs, wardens and players. Their models and animations are the original Bedrock files of the game, which the client fetches itself. The client does not draw the other mob types of the server yet. The native client draws a player with the skin of its profile. The client draws far mobs as flat images, which [How the client renders](/docs/en/client/rendering/) explains |
 | Name tags | Players show their names, and named mobs show a tag when their name-visible flag is set. Tags face the camera and remain faintly visible through blocks, except when crouching. [Name tags and sign text](/docs/en/client/rendering/#name-tags-and-sign-text) gives the limits |
 | F3 overlay with frame and stage times | Works |
 | Debug keys | F3+A reloads the chunks, F3+D clears the chat log and F3+H switches advanced item tooltips on and off. F3+N toggles spectator mode for a player with the game-master level, and F3+P toggles pause on lost focus. F1 hides the HUD. The chord keys do not move the player while the pointer is grabbed[^1384] |

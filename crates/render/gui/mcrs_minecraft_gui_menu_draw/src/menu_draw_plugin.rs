@@ -28,14 +28,14 @@ impl Plugin for MenuDrawPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::time::Duration;
 
     use bevy::time::Real;
     use mcrs_minecraft_client_widget::{GuiInput, Widget, WidgetKind, Widgets};
     use mcrs_minecraft_edit_box::EditBox;
+    use mcrs_minecraft_gui_fixtures::gui_test_assets::{ATLAS, GUI, corpus_font};
     use mcrs_minecraft_gui_geometry::{GuiPoint, GuiRect};
-    use mcrs_minecraft_gui_primitives::gui_test_assets::{ATLAS, GUI, corpus_font};
     use mcrs_minecraft_gui_scene::GuiLayer;
     use mcrs_minecraft_gui_scene::GuiQuad;
     use mcrs_minecraft_gui_scene::GuiSize;
@@ -95,8 +95,7 @@ mod tests {
             .to_vec()
     }
 
-    #[test]
-    fn the_caret_of_a_focused_edit_box_blinks_without_any_input() {
+    pub(crate) fn the_caret_of_a_focused_edit_box_blinks_without_any_input() {
         let mut app = edit_box_app();
         advance(&mut app, 0);
         let first = quads(&mut app);

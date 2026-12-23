@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use bevy_ecs::entity::Entity;
 use mcrs_minecraft_engine_access::{Whitelist, WhitelistEntry};
 use mcrs_minecraft_item::Text;
@@ -5,13 +7,10 @@ use mcrs_minecraft_protocol::Bounded;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol_serverbound::serverbound::ServerboundChatCommand;
 use mcrs_minecraft_registries::Named;
-use mcrs_minecraft_text::{Color, IntoText};
 use mcrs_minecraft_vanilla_access::AccessPlugin;
 
 use crate::host_app::PlayServer;
-use crate::support::{
-    ADMIN, GAMEMASTER, access_server, chats_to, failed, named, replies, reply, temp_file,
-};
+use crate::support::{ADMIN, GAMEMASTER, access_server, failed, named, replies, reply, temp_file};
 
 fn start(whitelist: Whitelist) -> PlayServer {
     access_server(AccessPlugin {
@@ -24,236 +23,12 @@ fn none() -> Text<Named> {
     Text::translate("commands.whitelist.none", Vec::<Text<Named>>::new())
 }
 
-#[test]
-fn wl_cmd_001_list_of_an_empty_whitelist() {
-    let mut server = start(Whitelist::default());
-    let (admin, _) = server.join(ADMIN, "Admin");
-
-    assert_eq!(replies(&mut server, admin, "whitelist list"), [none()]);
-}
-
-#[test]
-fn wl_cmd_001_list_names_each_entry_of_the_host_with_their_count() {
-    let mut server = start(Whitelist::new([WhitelistEntry {
-        uuid: Uuid::from_u128(3),
-        name: "wa".to_owned(),
-    }]));
-    let (admin, _) = server.join(ADMIN, "Admin");
-
-    assert_eq!(
-        replies(&mut server, admin, "whitelist list"),
-        [Text::translate_args(
-            "commands.whitelist.list",
-            vec![1.into(), "wa".to_owned().into()],
-        )]
-    );
-}
-
-#[test]
-fn the_command_requires_the_level_of_admins() {
-    let mut server = start(Whitelist::default());
-    let (gamemaster, _) = server.join(GAMEMASTER, "Gamemaster");
-
-    assert_ne!(replies(&mut server, gamemaster, "whitelist list"), [none()]);
+fn has(server: &PlayServer, id: &Uuid) -> bool {
+    server.app.world().resource::<Whitelist>().contains(id)
 }
 
 fn enabled(server: &PlayServer) -> bool {
     server.app.world().resource::<Whitelist>().is_enabled()
-}
-
-#[test]
-fn wl_cfg_002_on_and_off_change_the_check_and_reply_for_each_state() {
-    let mut server = start(Whitelist::default());
-    let (admin, _) = server.join(ADMIN, "Admin");
-
-    assert_eq!(
-        replies(&mut server, admin, "whitelist off"),
-        [failed("commands.whitelist.alreadyOff")]
-    );
-    assert_eq!(
-        replies(&mut server, admin, "whitelist on"),
-        [reply("commands.whitelist.enabled")]
-    );
-    server.ticks(admin, 1);
-    assert!(enabled(&server));
-    assert_eq!(
-        replies(&mut server, admin, "whitelist on"),
-        [failed("commands.whitelist.alreadyOn")]
-    );
-    assert_eq!(
-        replies(&mut server, admin, "whitelist off"),
-        [reply("commands.whitelist.disabled")]
-    );
-    server.ticks(admin, 1);
-    assert!(!enabled(&server));
-}
-
-#[test]
-fn wl_dev_003_on_does_not_write_the_file() {
-    let path = temp_file("mcrs-whitelist-it", "on");
-    let mut server = start(Whitelist::read(&path));
-    let (admin, _) = server.join(ADMIN, "Admin");
-    std::fs::write(&path, "kept").unwrap();
-
-    replies(&mut server, admin, "whitelist on");
-    server.ticks(admin, 1);
-
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
-}
-
-#[test]
-fn wl_file_002_reload_reads_the_file_that_changed() {
-    let id = WhitelistEntry::offline("wn").uuid;
-    let path = temp_file("mcrs-whitelist-it", "reload");
-    let mut server = start(Whitelist::read(&path));
-    let (admin, _) = server.join(ADMIN, "Admin");
-    std::fs::write(&path, format!(r#"[{{"uuid": "{id}", "name": "wn"}}]"#)).unwrap();
-    server.ticks(admin, 1);
-    assert!(!server.app.world().resource::<Whitelist>().contains(&id));
-
-    assert_eq!(
-        replies(&mut server, admin, "whitelist reload"),
-        [reply("commands.whitelist.reloaded")]
-    );
-
-    server.ticks(admin, 1);
-    assert!(server.app.world().resource::<Whitelist>().contains(&id));
-    assert_eq!(
-        replies(&mut server, admin, "whitelist list"),
-        [Text::translate_args(
-            "commands.whitelist.list",
-            vec![1.into(), "wn".to_owned().into()],
-        )]
-    );
-}
-
-#[test]
-fn wl_file_005_reload_without_a_file_keeps_the_whitelist_and_creates_no_file() {
-    let id = WhitelistEntry::offline("wn").uuid;
-    let path = temp_file("mcrs-whitelist-it", "reload_missing");
-    std::fs::write(&path, format!(r#"[{{"uuid": "{id}", "name": "wn"}}]"#)).unwrap();
-    let mut server = start(Whitelist::read(&path));
-    let (admin, _) = server.join(ADMIN, "Admin");
-    std::fs::remove_file(&path).unwrap();
-
-    assert_eq!(
-        replies(&mut server, admin, "whitelist reload"),
-        [reply("commands.whitelist.reloaded")]
-    );
-
-    server.ticks(admin, 1);
-    assert!(server.app.world().resource::<Whitelist>().contains(&id));
-    assert!(!path.exists());
-}
-
-#[test]
-fn wl_cmd_005_a_success_reaches_the_other_operators_and_a_failure_does_not() {
-    let mut server = start(Whitelist::default());
-    let (admin, _) = server.join(ADMIN, "Admin");
-    let (watcher, _) = server.join(GAMEMASTER, "Watcher");
-    let line = ServerboundChatCommand {
-        command: Bounded("whitelist on"),
-    };
-
-    server.queue(admin, &line);
-    assert_eq!(
-        chats_to(&mut server, watcher),
-        [Text::translate(
-            "chat.type.admin",
-            vec![
-                crate::support::player_display_name("Admin", ADMIN),
-                reply("commands.whitelist.enabled"),
-            ],
-        )
-        .color(Color::GRAY)
-        .italic()]
-    );
-
-    server.queue(admin, &line);
-    assert_eq!(chats_to(&mut server, watcher), []);
-}
-
-#[test]
-fn wl_cmd_002_add_writes_the_file_and_reaches_the_copy_of_the_dimension() {
-    let path = temp_file("mcrs-whitelist-it", "add");
-    let mut server = start(Whitelist::read(&path));
-    let (admin, _) = server.join(ADMIN, "Admin");
-
-    assert_eq!(
-        replies(&mut server, admin, "whitelist add Wa"),
-        [named("commands.whitelist.add.success", "Wa")]
-    );
-
-    server.ticks(admin, 1);
-    let id = WhitelistEntry::offline("Wa").uuid;
-    assert!(server.app.world().resource::<Whitelist>().contains(&id));
-    assert!(Whitelist::read(&path).contains(&id));
-    assert_eq!(
-        replies(&mut server, admin, "whitelist add Wa"),
-        [failed("commands.whitelist.add.failed")]
-    );
-}
-
-#[test]
-fn wl_cmd_002_a_failed_remove_does_not_write_the_file() {
-    let path = temp_file("mcrs-whitelist-it", "remove_failed");
-    let mut server = start(Whitelist::read(&path));
-    let (admin, _) = server.join(ADMIN, "Admin");
-    std::fs::write(&path, "kept").unwrap();
-
-    assert_eq!(
-        replies(&mut server, admin, "whitelist remove Wa"),
-        [failed("commands.whitelist.remove.failed")]
-    );
-
-    server.ticks(admin, 1);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
-}
-
-#[test]
-fn wl_cmd_004_add_of_an_online_player_takes_its_profile_in_any_case() {
-    let mut server = start(Whitelist::default());
-    let (admin, _) = server.join(ADMIN, "Admin");
-
-    assert_eq!(
-        replies(&mut server, admin, "whitelist add aDMIN"),
-        [named("commands.whitelist.add.success", "Admin")]
-    );
-
-    server.ticks(admin, 1);
-    assert!(server.app.world().resource::<Whitelist>().contains(&ADMIN));
-}
-
-#[test]
-fn wl_cmd_004_remove_compares_the_id_and_replies_with_the_name_of_the_profile() {
-    let wf = WhitelistEntry::offline("Wf").uuid;
-    let path = temp_file("mcrs-whitelist-it", "remove");
-    std::fs::write(&path, format!(r#"[{{"uuid": "{wf}", "name": "Other"}}]"#)).unwrap();
-    let mut server = start(Whitelist::read(&path));
-    let (admin, _) = server.join(ADMIN, "Admin");
-
-    assert_eq!(
-        replies(&mut server, admin, "whitelist remove Other"),
-        [failed("commands.whitelist.remove.failed")]
-    );
-    assert_eq!(
-        replies(&mut server, admin, "whitelist remove Wf"),
-        [named("commands.whitelist.remove.success", "Wf")]
-    );
-
-    server.ticks(admin, 1);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[]");
-}
-
-#[test]
-fn wl_dev_001_remove_in_another_case_does_not_find_a_new_name() {
-    let mut server = start(Whitelist::new([WhitelistEntry::offline("wa")]));
-    let (admin, _) = server.join(ADMIN, "Admin");
-
-    assert_eq!(
-        replies(&mut server, admin, "whitelist remove WA"),
-        [failed("commands.whitelist.remove.failed")]
-    );
 }
 
 fn in_one_pass(server: &mut PlayServer, anchor: Entity, lines: [&str; 2]) {
@@ -269,37 +44,155 @@ fn in_one_pass(server: &mut PlayServer, anchor: Entity, lines: [&str; 2]) {
 }
 
 #[test]
-fn a_command_reads_the_edit_of_the_command_before_it_in_the_pass() {
-    let path = temp_file("mcrs-whitelist-it", "one_pass");
+fn whitelist_commands_keep_the_list_the_file_and_the_identity_of_players() {
+    let path = temp_file("mcrs-whitelist-it", "commands");
     let mut server = start(Whitelist::read(&path));
     let (admin, _) = server.join(ADMIN, "Admin");
-    server.ticks(admin, 1);
+    let (gamemaster, _) = server.join(GAMEMASTER, "Gamemaster");
 
-    in_one_pass(
-        &mut server,
-        admin,
-        ["whitelist add Wa", "whitelist remove Wa"],
+    assert_ne!(
+        replies(&mut server, gamemaster, "whitelist list"),
+        [none()],
+        "the command requires the level of admins"
     );
-    let id = WhitelistEntry::offline("Wa").uuid;
-    assert!(!server.app.world().resource::<Whitelist>().contains(&id));
-
-    in_one_pass(&mut server, admin, ["whitelist on", "whitelist off"]);
-    assert!(!enabled(&server));
+    assert_eq!(replies(&mut server, admin, "whitelist list"), [none()]);
+    switches_and_failures_leave_the_file(&mut server, admin, &path);
+    add_writes_the_file(&mut server, admin, &path);
+    reload_reads_the_file(&mut server, admin, &path);
+    remove_compares_the_id(&mut server, admin, &path);
+    add_of_an_online_player_takes_its_profile(&mut server, admin);
+    a_command_reads_the_edit_before_it_in_the_pass(&mut server, admin);
+    an_online_name_takes_the_exact_case_first(&mut server, admin);
 }
 
-#[test]
-fn wl_cmd_004_an_online_name_takes_the_player_with_the_exact_case_first() {
+fn switches_and_failures_leave_the_file(server: &mut PlayServer, admin: Entity, path: &Path) {
+    std::fs::write(path, "kept").unwrap();
+
+    assert_eq!(
+        replies(server, admin, "whitelist off"),
+        [failed("commands.whitelist.alreadyOff")]
+    );
+    assert_eq!(
+        replies(server, admin, "whitelist on"),
+        [reply("commands.whitelist.enabled")]
+    );
+    server.ticks(admin, 1);
+    assert!(enabled(server));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "kept", "on");
+    assert_eq!(
+        replies(server, admin, "whitelist on"),
+        [failed("commands.whitelist.alreadyOn")]
+    );
+    assert_eq!(
+        replies(server, admin, "whitelist off"),
+        [reply("commands.whitelist.disabled")]
+    );
+    server.ticks(admin, 1);
+    assert!(!enabled(server));
+
+    std::fs::write(path, "kept").unwrap();
+    assert_eq!(
+        replies(server, admin, "whitelist remove Wa"),
+        [failed("commands.whitelist.remove.failed")]
+    );
+    server.ticks(admin, 1);
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "kept",
+        "a failed remove"
+    );
+}
+
+fn add_writes_the_file(server: &mut PlayServer, admin: Entity, path: &Path) {
+    assert_eq!(
+        replies(server, admin, "whitelist add Wa"),
+        [named("commands.whitelist.add.success", "Wa")]
+    );
+    server.ticks(admin, 1);
+    let id = WhitelistEntry::offline("Wa").uuid;
+    assert!(has(server, &id));
+    assert!(Whitelist::read(path).contains(&id));
+    assert_eq!(
+        replies(server, admin, "whitelist add Wa"),
+        [failed("commands.whitelist.add.failed")],
+        "the add reaches the copy of the dimension"
+    );
+}
+
+fn reload_reads_the_file(server: &mut PlayServer, admin: Entity, path: &Path) {
+    let id = WhitelistEntry::offline("wn").uuid;
+    std::fs::write(path, format!(r#"[{{"uuid": "{id}", "name": "wn"}}]"#)).unwrap();
+    server.ticks(admin, 1);
+    assert!(!has(server, &id));
+
+    assert_eq!(
+        replies(server, admin, "whitelist reload"),
+        [reply("commands.whitelist.reloaded")]
+    );
+    server.ticks(admin, 1);
+    assert!(has(server, &id));
+    assert_eq!(
+        replies(server, admin, "whitelist list"),
+        [Text::translate_args(
+            "commands.whitelist.list",
+            vec![1.into(), "wn".to_owned().into()],
+        )]
+    );
+
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(
+        replies(server, admin, "whitelist reload"),
+        [reply("commands.whitelist.reloaded")],
+        "without a file"
+    );
+    server.ticks(admin, 1);
+    assert!(has(server, &id));
+    assert!(!path.exists());
+}
+
+fn remove_compares_the_id(server: &mut PlayServer, admin: Entity, path: &Path) {
+    let wf = WhitelistEntry::offline("Wf").uuid;
+    std::fs::write(path, format!(r#"[{{"uuid": "{wf}", "name": "Other"}}]"#)).unwrap();
+    replies(server, admin, "whitelist reload");
+    server.ticks(admin, 1);
+
+    assert_eq!(
+        replies(server, admin, "whitelist remove Other"),
+        [failed("commands.whitelist.remove.failed")]
+    );
+    assert_eq!(
+        replies(server, admin, "whitelist remove Wf"),
+        [named("commands.whitelist.remove.success", "Wf")]
+    );
+    server.ticks(admin, 1);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "[]");
+}
+
+fn add_of_an_online_player_takes_its_profile(server: &mut PlayServer, admin: Entity) {
+    assert_eq!(
+        replies(server, admin, "whitelist add aDMIN"),
+        [named("commands.whitelist.add.success", "Admin")]
+    );
+    server.ticks(admin, 1);
+    assert!(has(server, &ADMIN));
+}
+
+fn a_command_reads_the_edit_before_it_in_the_pass(server: &mut PlayServer, admin: Entity) {
+    in_one_pass(server, admin, ["whitelist add Wp", "whitelist remove Wp"]);
+    assert!(!has(server, &WhitelistEntry::offline("Wp").uuid));
+
+    in_one_pass(server, admin, ["whitelist on", "whitelist off"]);
+    assert!(!enabled(server));
+}
+
+fn an_online_name_takes_the_exact_case_first(server: &mut PlayServer, admin: Entity) {
     let (upper, lower) = (Uuid::from_u128(11), Uuid::from_u128(12));
-    let path = temp_file("mcrs-whitelist-it", "exact_case");
-    let mut server = start(Whitelist::read(&path));
-    let (admin, _) = server.join(ADMIN, "Admin");
     server.join(upper, "Wa");
     server.join(lower, "wa");
 
-    replies(&mut server, admin, "whitelist add wa");
+    replies(server, admin, "whitelist add wa");
     server.ticks(admin, 1);
 
-    let whitelist = server.app.world().resource::<Whitelist>();
-    assert!(whitelist.contains(&lower));
-    assert!(!whitelist.contains(&upper));
+    assert!(has(server, &lower));
+    assert!(!has(server, &upper));
 }

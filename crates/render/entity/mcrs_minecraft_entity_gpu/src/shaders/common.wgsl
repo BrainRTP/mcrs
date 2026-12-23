@@ -56,7 +56,8 @@ struct StateRecord {
     hurt_start: f32,
     death_start: f32,
     light_scale: u32,
-    section: u32,
+    hidden_low: u32,
+    hidden_high: u32,
     clock_offset: i32,
     input: u32,
 }
@@ -64,7 +65,6 @@ struct StateRecord {
 const STATE_BABY: u32 = 1u;
 const STATE_DYING: u32 = 16u;
 const STATE_STOPPED: u32 = 32u;
-const STATE_HIDDEN_SHIFT: u32 = 16u;
 
 struct ModelRecord {
     @align(16) bound_x: f32,
@@ -74,7 +74,7 @@ struct ModelRecord {
     visible_min_x: f32,
     visible_min_y: f32,
     visible_min_z: f32,
-    bone_count: u32,
+    bone_face_counts: u32,
     visible_max_x: f32,
     visible_max_y: f32,
     visible_max_z: f32,
@@ -83,6 +83,14 @@ struct ModelRecord {
     texture_height: f32,
     first_cuboid: u32,
     cuboid_count: u32,
+}
+
+fn model_bone_count(model: ModelRecord) -> u32 {
+    return model.bone_face_counts & 0xffffu;
+}
+
+fn model_face_count(model: ModelRecord) -> u32 {
+    return model.bone_face_counts >> 16u;
 }
 
 struct BoneRecord {
@@ -150,8 +158,31 @@ fn layer_word(state: StateRecord, layer: u32) -> u32 {
     }
 }
 
+fn hidden_bones(state: StateRecord, layer: u32) -> u32 {
+    let word = select(state.hidden_low, state.hidden_high, layer >= 2u);
+    return (word >> ((layer & 1u) * 16u)) & 0xffffu;
+}
+
 fn layer_mask(state: StateRecord) -> u32 {
     return (state.definition_mask >> 16u) & 0xffu;
+}
+
+fn layer_model(state: StateRecord, layer: u32) -> u32 {
+    return layer_word(state, layer) & 0xffffu;
+}
+
+fn bone_layer(state: StateRecord, layer: u32) -> u32 {
+    let mask = layer_mask(state);
+    for (var first = 0u; first < layer; first = first + 1u) {
+        if ((mask & (1u << first)) != 0u && layer_model(state, first) == layer_model(state, layer)) {
+            return first;
+        }
+    }
+    return layer;
+}
+
+fn writes_bones(state: StateRecord, layer: u32) -> bool {
+    return (layer_mask(state) & (1u << layer)) != 0u && bone_layer(state, layer) == layer;
 }
 
 fn state_definition(state: StateRecord) -> u32 {

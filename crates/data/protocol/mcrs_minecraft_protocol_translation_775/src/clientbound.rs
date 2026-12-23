@@ -15,10 +15,10 @@ const TEAM_CHANGE: u8 = 2;
 const NO_COLOUR: i32 = 21;
 
 pub(crate) fn login(c: &mut Ctx<'_, ()>, frame: Frame<'_>) -> Result<Handled, TranslateError> {
-    c.session.dimensions.enter_login(frame.body)?;
+    c.session.enter_login(frame.body)?;
     let head = frame.body.len().checked_sub(2).ok_or(MALFORMED)?;
     c.out
-        .edit(&mut c.session.edits, target::LOGIN, frame.body, |e| {
+        .edit(target::LOGIN, frame.body, |e| {
             e.bytes(head)?;
             let removed = e.bytes(1)?;
             e.remove(&removed)
@@ -27,7 +27,7 @@ pub(crate) fn login(c: &mut Ctx<'_, ()>, frame: Frame<'_>) -> Result<Handled, Tr
 }
 
 pub(crate) fn respawn(c: &mut Ctx<'_, ()>, frame: Frame<'_>) -> Result<Handled, TranslateError> {
-    c.session.dimensions.enter_respawn(frame.body)?;
+    c.session.enter_respawn(frame.body)?;
     Ok(Handled::Pass)
 }
 
@@ -36,15 +36,10 @@ pub(crate) fn player_team(
     frame: Frame<'_>,
 ) -> Result<Handled, TranslateError> {
     let mut degraded = 0u64;
-    c.out.edit(
-        &mut c.session.edits,
-        target::SET_PLAYER_TEAM,
-        frame.body,
-        |e| {
-            degraded = team(e)?;
-            Ok(())
-        },
-    )?;
+    c.out.edit(target::SET_PLAYER_TEAM, frame.body, |e| {
+        degraded = team(e)?;
+        Ok(())
+    })?;
     c.session.count_degraded(degraded);
     Ok(Handled::Done)
 }
@@ -55,7 +50,6 @@ pub(crate) fn add_entity_packet(
 ) -> Result<Handled, TranslateError> {
     add_entity(
         &c.hop.down,
-        &mut c.session.edits,
         target::ADD_ENTITY,
         |_| None,
         frame.body,

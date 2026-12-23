@@ -87,7 +87,8 @@ impl SharedFrames {
             }));
         }
         self.encoder.append_encoded(packet, compression)?;
-        let frame = self.encoder.take().freeze();
+        let frame = Bytes::copy_from_slice(self.encoder.framed());
+        self.encoder.clear();
         entry.frames.push(ThresholdFrame {
             compression,
             frame: frame.clone(),

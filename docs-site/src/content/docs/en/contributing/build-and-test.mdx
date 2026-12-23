@@ -23,15 +23,13 @@ sources:
   - .claude/hooks/bash-guard.sh
   - crates/render/mesh/mcrs_minecraft_mesh_format/src/pack.rs
   - crates/render/world/mcrs_minecraft_render_layout/tests/it/shader_layout_emit.rs
-  - crates/render/entity/mcrs_minecraft_entity_geometry/tests/it/mob_assets.rs
-  - crates/render/entity/mcrs_minecraft_entity_animation/tests/it/mob_assets.rs
   - crates/data/registry/mcrs_minecraft_client_jar/examples/fetch.rs
   - docs/README.md
   - tools/vanilla-server/run.sh
   - issue:507
 verified:
   snapshot: "26.4"
-  commit: 22ed9f4ad
+  commit: d1a1c17d2
   date: 2026-12-23
 ---
 import { fact } from '~/lib/facts.mjs';
@@ -79,7 +77,7 @@ A test name carries a tier prefix such as `exhaustive::` or `gpu::`, and each pr
 | `gpu` | Only `gpu::` tests. They need a machine with a Metal GPU. |
 | `vanilla-server` | Only `vanilla_server::` tests. They run through [`vanilla-server/run.sh`](https://github.com/PfauLabs/mcrs/blob/main/tools/vanilla-server/run.sh). |
 
-The default profile has a five-minute limit for the whole run and stops a test after four 15-second timeout periods. The `full`, `gpu` and `vanilla-server` profiles allow five 60-second periods per test; `ci-hosted` and `miri` also allow 30 minutes for the whole run. Put expensive sweeps in `exhaustive::` so ordinary runs skip them.
+The default profile has a five-minute limit for the whole run and stops a test after four 15-second timeout periods. The `full`, `gpu` and `vanilla-server` profiles allow five 60-second periods per test; `full`, `ci-hosted` and `miri` also allow 30 minutes for the whole run. Put expensive sweeps in `exhaustive::` so ordinary runs skip them.
 
 ## Run the xtask checks before a push
 
@@ -97,13 +95,13 @@ See [Automate the client](/docs/en/client/automation/) for the MCP launcher and 
 
 ## Rewrite a stale blessed file with MCRS_BLESS
 
-Some tests compare a generated file with a checked-in copy, called a blessed file. The baked entity assets and the generated shader layouts are checked this way. When the copy is stale, the test fails and its message names an environment variable. Run the test again with that variable set, and the test rewrites the copy:
+Some tests compare a generated file with a checked-in copy, called a blessed file. The mesh format and the generated shader layouts are checked this way. When the copy is stale, the test fails and its message names an environment variable. Run the test again with that variable set, and the test rewrites the copy:
 
 ```bash
 MCRS_BLESS=1 cargo nextest run -p <crate>
 ```
 
-Read the diff before you commit it. If a blessed file changed and you cannot say why, the bug is in your change and the test was right to fail. The tests that read the variable are in `crates/render/mesh/mcrs_minecraft_mesh_format/src/pack.rs`, `crates/render/world/mcrs_minecraft_render_layout/tests/it/shader_layout_emit.rs`, `crates/render/entity/mcrs_minecraft_entity_geometry/tests/it/mob_assets.rs` and `crates/render/entity/mcrs_minecraft_entity_animation/tests/it/mob_assets.rs`.
+Read the diff before you commit it. If a blessed file changed and you cannot say why, the bug is in your change and the test was right to fail. The tests that read the variable are in `crates/render/mesh/mcrs_minecraft_mesh_format/src/pack.rs` and `crates/render/world/mcrs_minecraft_render_layout/tests/it/shader_layout_emit.rs`.
 
 ## What CI runs on your pull request
 
@@ -116,8 +114,6 @@ Which Rust jobs run depends on where the pull request comes from.
 | A branch of this repository | `static` runs the `lint` and `clippy` triggers at the same time, each in its own target directory, and `test` runs the `test` trigger. Both jobs are `self-hosted`, on the project's own runner. |
 | A fork | `fork-lint`, `fork-clippy` and `fork-test`, each on a GitHub-hosted `ubuntu-24.04` machine. They start from the build caches that the `cache-warm` workflow saves on `main` once a week and when `Cargo.lock` or the toolchain changes. |
 | A push to `main` | `static` and `test`, plus `client-jar-cache`, which saves the game's client jar for the other jobs. |
-
-The `portability` trigger does not run in CI. Run it yourself when you change dependencies or features.
 
 When a pull request from a branch of this repository changes a world generation crate, the noise or biome crate or the block entity oracle, the job `worldgen-full` also runs. It runs the `full` profile on the project's own runner for each changed crate of that group and the crates of the group that depend on it.
 

@@ -4,17 +4,20 @@ use bevy_ecs::prelude::*;
 use bevy_state::prelude::NextState;
 use bytes::Bytes;
 use mcrs_minecraft_assets::AppState;
-use mcrs_minecraft_engine_bridge::{DimInputs, SessionBundle, bridge_inbound_to_channel};
+use mcrs_minecraft_engine_bridge::DimInputs;
 use mcrs_minecraft_engine_bus::{OutboundPlayerPacket, PacketTarget};
 use mcrs_minecraft_engine_cells::DimSubAppHandle;
 use mcrs_minecraft_engine_channel::ToDim;
 use mcrs_minecraft_engine_dimension::{DimSpawnQueue, DimSpawnRequest};
+use mcrs_minecraft_engine_packet_events::PacketDispatcher;
 use mcrs_minecraft_engine_player_flow::PersistedSnapshotExt;
 use mcrs_minecraft_engine_server::drain_dim_spawn_queue;
 use mcrs_minecraft_engine_server::take_dim_outputs;
-use mcrs_minecraft_engine_session::{Place, PlayerSession, PlayerSessionCounter, SessionPlacement};
+use mcrs_minecraft_engine_session::PlayerSession;
 use mcrs_minecraft_engine_shared::{InboundPlayerPacket, InboundPlayerSpawn, PersistedSnapshot};
 use mcrs_minecraft_network::Instant;
+use mcrs_minecraft_protocol::{ConnectionState, Packet};
+use mcrs_minecraft_protocol_serverbound::serverbound::ServerboundPlayerLoaded;
 
 use crate::host_app;
 use crate::mock_connection::{marker, marker_seq};
@@ -24,14 +27,6 @@ struct OutboundLog(Vec<u32>);
 
 #[derive(Resource, Default)]
 struct InboundLog(Vec<i32>);
-
-fn build_app() -> App {
-    let mut app = host_app::make_host_app();
-    app.init_resource::<PlayerSessionCounter>();
-    app.init_resource::<mcrs_minecraft_engine_session::SessionAnchors>();
-    app.add_systems(Update, bridge_inbound_to_channel);
-    app
-}
 
 fn drive_to_playing_and_spawn_subapps(app: &mut App) {
     app.world_mut()
@@ -83,7 +78,7 @@ fn record_sub_inbound(
 }
 
 fn outbound_latency_is_one_host_tick() {
-    let mut app = build_app();
+    let mut app = host_app::make_host_app();
 
     app.init_resource::<OutboundLog>();
     app.add_systems(Update, record_host_outbound);
@@ -120,56 +115,6 @@ fn outbound_latency_is_one_host_tick() {
     );
 }
 
-fn inbound_latency_is_zero_host_ticks() {
-    let mut app = build_app();
-
-    enqueue_overworld(&mut app);
-    drive_to_playing_and_spawn_subapps(&mut app);
-
-    let label_entity = first_label_entity(&mut app);
-
-    {
-        let sub = host_app::sub_app(&mut app, label_entity);
-        sub.world_mut().init_resource::<InboundLog>();
-        sub.add_systems(Update, record_sub_inbound);
-    }
-
-    let host_anchor = app.world_mut().spawn_empty().id();
-    let session = app
-        .world_mut()
-        .resource_mut::<PlayerSessionCounter>()
-        .next();
-    app.world_mut()
-        .entity_mut(host_anchor)
-        .insert(SessionBundle::placed(
-            session,
-            SessionPlacement::new(Place::InDim(label_entity), 0),
-        ));
-
-    app.world_mut()
-        .resource_mut::<Messages<InboundPlayerPacket>>()
-        .write(InboundPlayerPacket {
-            session,
-            id: 0xCAFE,
-            data: Bytes::new(),
-            trigger: None,
-            acknowledged_tick: 0,
-            arrival: Instant::now(),
-        });
-
-    app.update();
-
-    let log = host_app::world(&mut app, label_entity)
-        .resource::<InboundLog>()
-        .0
-        .clone();
-    assert_eq!(
-        log,
-        vec![0xCAFE],
-        "inbound visible inside sub-app after tick 1 (0 host-tick latency)"
-    );
-}
-
 fn messages_sent_before_a_dimension_boots_arrive_in_order_on_its_first_tick() {
     let mut app = host_app::make_host_app();
 
@@ -198,49 +143,41 @@ fn messages_sent_before_a_dimension_boots_arrive_in_order_on_its_first_tick() {
     }
 
     let session = PlayerSession(1);
+    let trigger = PacketDispatcher::serverbound()
+        .with_play(mcrs_minecraft_engine_edge::GAME_SERVERBOUND)
+        .dispatch(ConnectionState::Game, ServerboundPlayerLoaded::ID, &[])
+        .unwrap()
+        .expect("the packet has a structure");
 
-    let sent_ok: Vec<bool> = {
-        let mut inputs = app.world_mut().resource_mut::<DimInputs>();
-        let spawn_result = inputs.send_control(
+    let mut inputs = app.world_mut().resource_mut::<DimInputs>();
+    let spawned = inputs.send_control(
+        label_entity,
+        ToDim::Spawn(InboundPlayerSpawn {
+            session,
+            snapshot: PersistedSnapshot::joining_player(
+                mcrs_minecraft_protocol::uuid::Uuid::nil(),
+                "readiness_player".into(),
+                bevy_math::DVec3::ZERO,
+                bevy_math::Vec2::ZERO,
+                Some(crate::support::client_info_with_view_distance(12)),
+            ),
+            dimensions: Vec::new().into(),
+        }),
+    );
+
+    assert!(spawned, "the spawn is taken before the dim's first tick");
+    for id in 200i32..203 {
+        inputs.send_serverbound(
             label_entity,
-            ToDim::Spawn(InboundPlayerSpawn {
+            InboundPlayerPacket {
                 session,
-                snapshot: PersistedSnapshot::joining_player(
-                    mcrs_minecraft_protocol::uuid::Uuid::nil(),
-                    "readiness_player".into(),
-                    bevy_math::DVec3::ZERO,
-                    bevy_math::Vec2::ZERO,
-                    Some(crate::support::client_info_with_view_distance(12)),
-                ),
-                dimensions: Vec::new().into(),
-            }),
+                id,
+                data: Bytes::new(),
+                trigger,
+                acknowledged_tick: 0,
+                arrival: Instant::now(),
+            },
         );
-
-        let serverbound_results: Vec<_> = (200i32..203)
-            .map(|id| {
-                inputs
-                    .try_send_serverbound(
-                        label_entity,
-                        InboundPlayerPacket {
-                            session,
-                            id,
-                            data: Bytes::new(),
-                            trigger: None,
-                            acknowledged_tick: 0,
-                            arrival: Instant::now(),
-                        },
-                    )
-                    .is_ok()
-            })
-            .collect();
-
-        std::iter::once(spawn_result)
-            .chain(serverbound_results)
-            .collect()
-    };
-
-    for (i, sent) in sent_ok.iter().enumerate() {
-        assert!(*sent, "send {i} is taken before the dim's first tick");
     }
 
     app.update();
@@ -261,5 +198,4 @@ fn messages_sent_before_a_dimension_boots_arrive_in_order_on_its_first_tick() {
 fn the_bus_buffers_until_a_dimension_boots_and_costs_one_host_tick_out_and_none_in() {
     messages_sent_before_a_dimension_boots_arrive_in_order_on_its_first_tick();
     outbound_latency_is_one_host_tick();
-    inbound_latency_is_zero_host_ticks();
 }

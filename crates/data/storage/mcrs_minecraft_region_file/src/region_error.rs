@@ -62,8 +62,16 @@ pub enum RegionErrorKind<E = Infallible> {
     Parse(E),
 }
 
+impl RegionError {
+    #[must_use]
+    pub fn is_not_found(&self) -> bool {
+        matches!(&self.kind, RegionErrorKind::Io(source) if source.kind() == std::io::ErrorKind::NotFound)
+    }
+}
+
 impl RegionErrorKind {
-    pub(crate) fn widen<E>(self) -> RegionErrorKind<E> {
+    #[must_use]
+    pub fn widen<E>(self) -> RegionErrorKind<E> {
         match self {
             Self::Io(source) => RegionErrorKind::Io(source),
             Self::FileName => RegionErrorKind::FileName,

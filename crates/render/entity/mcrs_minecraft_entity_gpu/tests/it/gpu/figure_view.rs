@@ -23,7 +23,7 @@ fn figure_view_player_draws_with_figure_face_factor_in_scissor() {
         eprintln!("skipped: no adapter, the figure view test needs a GPU");
         return;
     };
-    let pack = support::pack();
+    let pack = EntityPack::corpus().unwrap();
     let steve = TextureImage {
         identifier: "minecraft:entity/player/wide/steve".into(),
         width: std::num::NonZero::new(SIDE).unwrap(),
@@ -31,9 +31,9 @@ fn figure_view_player_draws_with_figure_face_factor_in_scissor() {
         rgba: SKIN.repeat((SIDE * SIDE) as usize),
     };
     let library = EntityLibrary::build(&pack.sources(), &[steve], 2048);
-    let mut arena = player_arena(&pack, &library);
+    let mut arena = player_arena(pack, &library);
 
-    let capacities = Capacities::for_cap(&library, 64);
+    let capacities = Capacities::for_cap(library.largest_rig(), 64);
     let mut entity_gpu = gpu.entity_gpu(&library, capacities, arena.capacity());
     let upload = arena.take_upload();
     let mut encoder = gpu
@@ -165,7 +165,6 @@ fn player_arena(pack: &EntityPack, library: &EntityLibrary) -> SlotArena {
             block_light: 15,
             sky_light: 15,
             scale: f16_up(1.0),
-            section: u32::MAX,
             clock_offset: TICK as i32,
             input: u32::MAX,
             ..StateRecord::default()

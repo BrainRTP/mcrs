@@ -305,7 +305,7 @@ pub(crate) fn record_holders(
         if name != registry {
             continue;
         }
-        let holder_ids = &mut session.writer_facts.edit().holder_ids;
+        let holder_ids = &mut session.registries.writer.edit().holder_ids;
         holder_ids.retain(|holder| holder.registry != name || holder.key != key);
         let id = entries
             .iter()
@@ -348,7 +348,7 @@ fn splice_required(
     rules: &StackRules,
     stacks: &mut Stacks<'_>,
     editor: &mut Editor<'_, '_>,
-    scratch: &mut Vec<u8>,
+    rebuilt: &mut Vec<u8>,
     item: u32,
 ) -> Result<(), TranslateError> {
     let shapes = &stacks.remaps().from.stacks;
@@ -373,14 +373,14 @@ fn splice_required(
     })?;
     let mut entries = listed.bytes();
     let count = VarInt::decode(&mut entries).map_err(|_| TranslateError::Internal)?;
-    scratch.clear();
+    rebuilt.clear();
     count
-        .encode(&mut *scratch)
+        .encode(&mut *rebuilt)
         .map_err(|_| TranslateError::Internal)?;
-    let prefix = scratch.len();
-    scratch.push(0);
-    scratch.extend_from_slice(entries);
-    let input = scratch.as_slice();
+    let prefix = rebuilt.len();
+    rebuilt.push(0);
+    rebuilt.extend_from_slice(entries);
+    let input = rebuilt.as_slice();
     editor.replace_source(&listed, input, |source| {
         let mut rest = input;
         let mut core = StackSplice::new(rules, stacks, source);
@@ -1109,10 +1109,10 @@ impl StackRules {
         &self,
         stacks: &mut Stacks<'_>,
         editor: &mut Editor<'_, '_>,
-        scratch: &mut Vec<u8>,
+        rebuilt: &mut Vec<u8>,
         item: u32,
     ) -> Result<(), TranslateError> {
-        splice_required(self, stacks, editor, scratch, item)
+        splice_required(self, stacks, editor, rebuilt, item)
     }
 
     fn walk(

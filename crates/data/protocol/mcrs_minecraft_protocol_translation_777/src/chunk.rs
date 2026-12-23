@@ -13,7 +13,7 @@ use mcrs_minecraft_random::zoom::{FiddleCache, cell_corners};
 use mcrs_voxel::BlockPos;
 
 use mcrs_minecraft_protocol_translation_core::Remap;
-use mcrs_minecraft_protocol_translation_core::{Dimensions, Editor, Frame, SessionState};
+use mcrs_minecraft_protocol_translation_core::{Editor, Frame, RegistryFacts, SessionState};
 use mcrs_minecraft_protocol_translation_core::{MALFORMED, TranslateError};
 use mcrs_minecraft_protocol_translation_rules::{Ctx, SectionCounts, map_sections_with};
 
@@ -23,14 +23,14 @@ const CELLS: usize = Blocks::ENTRY_COUNT;
 
 const QUARTS: usize = NoiseBiomes::ENTRY_COUNT;
 
-pub(crate) fn configure(dimensions: &mut Dimensions, body: &[u8]) -> Result<(), TranslateError> {
-    dimensions.read_dimension_types(body)?;
+pub(crate) fn configure(registries: &mut RegistryFacts, body: &[u8]) -> Result<(), TranslateError> {
+    registries.read_dimension_types(body)?;
     let mut name = body;
     let registry = <&str>::decode(&mut name).map_err(|_| MALFORMED)?;
     if registry == "minecraft:worldgen/biome" {
         let mut input = body;
         let data = ClientboundRegistryData::decode(&mut input).map_err(|_| MALFORMED)?;
-        dimensions.biome_count = Some(data.entries.len());
+        registries.biome_count = Some(data.entries.len());
     }
     Ok(())
 }
@@ -41,9 +41,8 @@ pub(crate) fn level_chunk_packet(
 ) -> Result<Handled, TranslateError> {
     let states = c.hop.down.block_state;
     let biomes = BiomeContext::of(c.session)?;
-    let (sections, cache) = (&mut c.session.scratch, &mut c.state.fiddles);
+    let (sections, cache) = (&mut *c.rebuilt, &mut c.state.fiddles);
     c.out.edit(
-        &mut c.session.edits,
         clientbound_v777::play_clientbound::LEVEL_CHUNK_WITH_LIGHT,
         frame.body,
         |e| level_chunk(e, &states, biomes, sections, cache),
@@ -56,15 +55,10 @@ pub(crate) fn chunks_biomes_packet(
     frame: Frame<'_>,
 ) -> Result<Handled, TranslateError> {
     let biomes = BiomeContext::of(c.session)?;
-    let height = c
-        .session
-        .dimensions
-        .level_height
-        .ok_or(TranslateError::Internal)?;
+    let height = c.session.level_height.ok_or(TranslateError::Internal)?;
     let sections = usize::try_from(height >> 4).map_err(|_| TranslateError::Internal)?;
-    let (containers, cache) = (&mut c.session.scratch, &mut c.state.fiddles);
+    let (containers, cache) = (&mut *c.rebuilt, &mut c.state.fiddles);
     c.out.edit(
-        &mut c.session.edits,
         clientbound_v777::play_clientbound::CHUNKS_BIOMES,
         frame.body,
         |e| chunks_biomes(e, biomes, sections, containers, cache),
@@ -83,11 +77,8 @@ impl BiomeContext {
     fn of(session: &SessionState) -> Result<Self, TranslateError> {
         Ok(Self {
             seed: session.hashed_seed,
-            min_y: session
-                .dimensions
-                .level_min_y
-                .ok_or(TranslateError::Internal)?,
-            biome_count: session.dimensions.biome_count,
+            min_y: session.level_min_y.ok_or(TranslateError::Internal)?,
+            biome_count: session.registries.biome_count,
         })
     }
 

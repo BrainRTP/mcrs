@@ -1,13 +1,28 @@
 use std::collections::HashMap;
 
-use mcrs_minecraft_pack_file::{Json, JsonObject, PackFileError};
+use mcrs_minecraft_pack_file::{Json, JsonObject, PackFileError, read_objects};
+use mcrs_molang::ResourceKind;
+
+const ARRAY_GROUPS: [(&str, ResourceKind); 3] = [
+    ("geometries", ResourceKind::Geometry),
+    ("materials", ResourceKind::Material),
+    ("textures", ResourceKind::Texture),
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArraySource {
+    pub kind: ResourceKind,
+    pub name: String,
+    pub elements: Vec<String>,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderControllerSource {
     pub geometry: Option<Json>,
+    pub has_color: bool,
     pub textures: Vec<Json>,
     pub part_visibility: Vec<(String, Json)>,
-    pub has_arrays: bool,
+    pub arrays: Vec<ArraySource>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -22,21 +37,12 @@ impl RenderControllerLibrary {
     }
 
     pub fn add_file(&mut self, text: &str) -> Result<(), PackFileError> {
-        let root = Json::parse_lenient(text).map_err(PackFileError::Syntax)?;
-        let controllers = root
-            .as_object()
-            .and_then(|root| root.get("render_controllers"))
-            .and_then(Json::as_object)
-            .ok_or(PackFileError::NoRoot("render_controllers"))?;
-        for (identifier, controller) in controllers.iter() {
-            if let Some(controller) = controller.as_object() {
-                self.controllers.insert(
-                    identifier.to_owned(),
-                    RenderControllerSource::read(controller),
-                );
-            }
-        }
-        Ok(())
+        read_objects(
+            text,
+            "render_controllers",
+            &mut self.controllers,
+            RenderControllerSource::read,
+        )
     }
 
     #[must_use]
@@ -65,9 +71,32 @@ impl RenderControllerSource {
             .collect();
         Self {
             geometry: object.get("geometry").cloned(),
+            has_color: object.get("color").is_some(),
             textures,
             part_visibility,
-            has_arrays: object.get("arrays").is_some(),
+            arrays: arrays(object),
         }
     }
+}
+
+fn arrays(object: &JsonObject) -> Vec<ArraySource> {
+    let Some(groups) = object.get("arrays").and_then(Json::as_object) else {
+        return Vec::new();
+    };
+    ARRAY_GROUPS
+        .iter()
+        .filter_map(|(group, kind)| Some((*kind, groups.get(group)?.as_object()?)))
+        .flat_map(|(kind, group)| {
+            group.iter().map(move |(name, elements)| ArraySource {
+                kind,
+                name: name.to_ascii_lowercase(),
+                elements: elements
+                    .as_array()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|element| element.as_str().unwrap_or_default().to_ascii_lowercase())
+                    .collect(),
+            })
+        })
+        .collect()
 }

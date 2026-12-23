@@ -22,6 +22,7 @@ const COMPUTE: &str = include_str!("shaders/compute.wgsl");
 const POSE: &str = include_str!("shaders/pose.wgsl");
 const EXPAND: &str = include_str!("shaders/expand.wgsl");
 const DRAW: &str = include_str!("shaders/draw.wgsl");
+const LAYER_BONES: &str = include_str!("shaders/layer_bones.wgsl");
 const SHADING: &str = include_str!("shaders/shading.wgsl");
 const FIGURE: &str = include_str!("shaders/figure.wgsl");
 const IMPOSTOR: &str = include_str!("shaders/impostor.wgsl");
@@ -118,7 +119,7 @@ impl Pipelines {
                 let source = header.clone()
                     + &EXPAND
                         .replace("#{DEFINITION}", &index.to_string())
-                        .replace("#{LANES}", &definition.expand_lanes.to_string());
+                        .replace("#{LANES}", &definition.size.cuboids.to_string());
                 let expand = pipeline(&expand_layout, &module("entity expand", &source), "expand");
                 DefinitionGpu { pose, expand }
             })
@@ -168,7 +169,7 @@ fn compute_header(library: &EntityLibrary) -> String {
             library
                 .definitions
                 .get(index)
-                .map_or(1, |definition| definition.expand_lanes)
+                .map_or(1, |definition| definition.size.cuboids)
                 .to_string()
                 + "u"
         })
@@ -188,6 +189,7 @@ fn compute_header(library: &EntityLibrary) -> String {
     let first_cover = library.impostor_frames.len() * IMPOSTOR_VIEWS;
     COMMON.to_owned()
         + VISIBILITY_WGSL
+        + LAYER_BONES
         + &COMPUTE
             .replace("#{DEFINITIONS}", &definitions_count.to_string())
             .replace("#{ARRAYS}", &arrays_count.to_string())
@@ -216,6 +218,7 @@ fn draw_source(models: usize, variants: usize, depth_compare: wgpu::CompareFunct
     COMMON.to_owned()
         + GBUFFER_ENCODE_WGSL
         + SHADING
+        + LAYER_BONES
         + &DRAW
             .replace("#{MODELS}", &models.max(1).to_string())
             .replace("#{VARIANTS}", &variants.max(1).to_string())
@@ -534,6 +537,7 @@ pub(crate) fn texture_arrays(
 #[cfg(test)]
 mod tests {
     use mcrs_minecraft_core::CardinalLight;
+
     use mcrs_minecraft_entity_model::{BONE_NEVER_RENDER, BoneRecord, ModelRecord, NO_PARENT};
     use mcrs_minecraft_entity_visual::HURT_TICKS;
     use mcrs_minecraft_mesh_format::face_shade;
@@ -547,8 +551,8 @@ mod tests {
     use crate::gpu_layouts as layouts;
     use mcrs_minecraft_entity_library::{
         CULL_FULL_RIG_ONLY, CULL_VALID, CULL_VIEWS_SHIFT, CullRecord, EntityPack, NO_PALETTE,
-        STATE_BABY, STATE_DYING, STATE_HIDDEN_SHIFT, ScatterEntry, StateRecord, TextureImage,
-        TickRecord, VariantRecord,
+        STATE_BABY, STATE_DYING, ScatterEntry, StateRecord, TextureImage, TickRecord,
+        VariantRecord,
     };
     use mcrs_minecraft_entity_view::SCATTER_FRESH;
 
@@ -602,7 +606,6 @@ mod tests {
             ("CULL_VIEWS_SHIFT", i64::from(CULL_VIEWS_SHIFT)),
             ("STATE_BABY", i64::from(STATE_BABY)),
             ("STATE_DYING", i64::from(STATE_DYING)),
-            ("STATE_HIDDEN_SHIFT", i64::from(STATE_HIDDEN_SHIFT)),
             ("SCATTER_FRESH", i64::from(SCATTER_FRESH)),
             ("NO_PALETTE", i64::from(NO_PALETTE)),
             ("NO_PARENT", i64::from(NO_PARENT)),
@@ -696,7 +699,7 @@ mod tests {
 
     #[test]
     fn each_pass_binds_what_its_shader_uses_within_the_limits_of_webgpu() {
-        let pack = EntityPack::repository();
+        let pack = EntityPack::corpus().unwrap();
         let white = TextureImage {
             identifier: "test:white".into(),
             width: std::num::NonZero::new(16).unwrap(),
@@ -728,7 +731,7 @@ mod tests {
             let expand = header.clone()
                 + &EXPAND
                     .replace("#{DEFINITION}", &index.to_string())
-                    .replace("#{LANES}", &definition.expand_lanes.to_string());
+                    .replace("#{LANES}", &definition.size.cuboids.to_string());
             check_bindings(
                 &definition.identifier,
                 &expand,

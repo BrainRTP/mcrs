@@ -5,41 +5,23 @@ use std::vec;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::Resource;
 use mcrs_engine_store::{ChunkVersion, StoreInput, StoreOutput, VersionedChunk};
-use mcrs_voxel::ColumnPos;
+use mcrs_voxel::{ColumnPos, RegionPos};
 use rustc_hash::FxHashMap;
 
-use crate::column_generation::{
-    GenerationAnswer, GenerationOutcome, GenerationPin, GenerationWant,
-};
+use crate::column_generation::{GenerationAnswer, GenerationPin, GenerationWant};
 use mcrs_minecraft_anvil::StoredColumn;
 
 pub type ColumnStoreInput = StoreInput<ColumnPos, StoredColumn>;
 
 pub type ColumnStoreOutput = StoreOutput<ColumnPos, StoredColumn>;
 
-impl From<GenerationAnswer> for ColumnStoreOutput {
-    fn from(answer: GenerationAnswer) -> Self {
-        let key = answer.column;
-        match answer.outcome {
-            GenerationOutcome::Generated(chunk) => StoreOutput::Found {
-                key,
-                chunk: VersionedChunk {
-                    version: ChunkVersion::default(),
-                    chunk: *chunk,
-                },
-            },
-            GenerationOutcome::Missing => StoreOutput::Missing { key },
-            GenerationOutcome::Failed => StoreOutput::Failed { key },
-        }
-    }
-}
-
 pub(crate) const GET_WINDOW: usize = 64;
 
 #[derive(Resource, Default)]
 pub struct ColumnStoreLink {
     sent: Vec<ColumnStoreInput>,
-    answers: Vec<ColumnStoreOutput>,
+    answers: VecDeque<ColumnStoreOutput>,
+    generated: VecDeque<GenerationAnswer>,
     written: ChunkVersion,
     pub(crate) reads: FxHashMap<ColumnPos, ColumnRead>,
     pub(crate) viewed: Vec<ViewedColumn>,
@@ -63,24 +45,34 @@ enum Generation {
 
 pub(crate) struct ColumnRead {
     pub(crate) sections: Vec<Entity>,
-    pub(crate) at_least: ChunkVersion,
     pub(crate) from: ReadFrom,
     get: GetTurn,
+    saved: SavedColumn,
+    last_probe: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GetTurn {
     Sent,
     Waiting,
+    Answered,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SavedColumn {
+    Unknown,
+    Unreadable,
+    Probed,
 }
 
 impl ColumnRead {
     fn new() -> Self {
         Self {
             sections: Vec::new(),
-            at_least: ChunkVersion::default(),
             from: ReadFrom::Store,
             get: GetTurn::Sent,
+            saved: SavedColumn::Unknown,
+            last_probe: 0,
         }
     }
 }
@@ -142,6 +134,7 @@ impl ColumnStoreLink {
             return false;
         };
         read.from = ReadFrom::Generation;
+        read.saved = SavedColumn::Unknown;
         let pin = if read.sections.is_empty() {
             GenerationPin::View
         } else {
@@ -162,6 +155,7 @@ impl ColumnStoreLink {
     pub fn is_idle(&self) -> bool {
         self.sent.is_empty()
             && self.answers.is_empty()
+            && self.generated.is_empty()
             && self.reads.is_empty()
             && self.viewed.is_empty()
             && self.fetched.is_empty()
@@ -178,19 +172,118 @@ impl ColumnStoreLink {
     }
 
     pub fn receive(&mut self, answers: Vec<ColumnStoreOutput>) {
-        for answer in &answers {
-            let (StoreOutput::Found { key, .. }
-            | StoreOutput::Missing { key }
-            | StoreOutput::Unreadable { key }
-            | StoreOutput::Failed { key }) = answer;
-            self.note_answered(*key);
-        }
         self.answers.extend(answers);
-        self.send_waiting_gets();
     }
 
-    pub fn receive_generated(&mut self, answers: Vec<ColumnStoreOutput>) {
-        self.answers.extend(answers);
+    pub fn receive_generated(&mut self, answers: Vec<GenerationAnswer>) {
+        self.generated.extend(answers);
+    }
+
+    pub(crate) fn next_stored(
+        &mut self,
+    ) -> Option<(ColumnPos, Option<VersionedChunk<StoredColumn>>)> {
+        while let Some(answer) = self.answers.pop_front() {
+            let column = *answer.key();
+            self.note_answered(column);
+            self.send_waiting_gets();
+            if !self.awaits_store(column) {
+                continue;
+            }
+            let found = match answer {
+                StoreOutput::Unreadable { .. } => {
+                    self.await_retry(column);
+                    continue;
+                }
+                StoreOutput::Found { chunk, .. } => Some(chunk),
+                StoreOutput::Missing { .. } => None,
+            };
+            self.read_recovered_region(column);
+            if found.is_some() || !self.read_generated(column) {
+                return Some((column, found));
+            }
+        }
+        None
+    }
+
+    pub(crate) fn next_generated(&mut self) -> Option<GenerationAnswer> {
+        while let Some(answer) = self.generated.pop_front() {
+            let awaited = self
+                .reads
+                .get(&answer.column)
+                .is_some_and(|read| read.from == ReadFrom::Generation);
+            if awaited {
+                return Some(answer);
+            }
+        }
+        None
+    }
+
+    fn awaits_store(&self, column: ColumnPos) -> bool {
+        !self.gets_by_column.contains_key(&column)
+            && self
+                .reads
+                .get(&column)
+                .is_some_and(|read| read.from == ReadFrom::Store && read.get == GetTurn::Sent)
+    }
+
+    fn await_retry(&mut self, column: ColumnPos) {
+        if let Some(read) = self.reads.get_mut(&column) {
+            read.get = GetTurn::Answered;
+            read.saved = SavedColumn::Unreadable;
+        }
+    }
+
+    fn read_recovered_region(&mut self, readable: ColumnPos) {
+        let probed = self
+            .reads
+            .get(&readable)
+            .is_some_and(|read| read.saved == SavedColumn::Probed);
+        if !probed {
+            return;
+        }
+        let region = RegionPos::from(readable);
+        for local_z in 0..=RegionPos::MASK as i32 {
+            for local_x in 0..=RegionPos::MASK as i32 {
+                let column = region.column_at(local_x, local_z);
+                if self
+                    .reads
+                    .get(&column)
+                    .is_some_and(|read| read.get == GetTurn::Answered)
+                {
+                    self.get_from_store(column);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn last_probe(&self, column: ColumnPos) -> u64 {
+        self.reads.get(&column).map_or(0, |read| read.last_probe)
+    }
+
+    pub(crate) fn probe(&mut self, column: ColumnPos, at: u64) {
+        if let Some(read) = self.reads.get_mut(&column) {
+            read.saved = SavedColumn::Probed;
+            read.last_probe = at;
+            self.get_from_store(column);
+        }
+    }
+
+    pub(crate) fn unreadable_columns(&self) -> impl Iterator<Item = ColumnPos> + '_ {
+        self.reads
+            .iter()
+            .filter(|(_, read)| read.get == GetTurn::Answered)
+            .map(|(&column, _)| column)
+    }
+
+    pub(crate) fn retain_sections(
+        &mut self,
+        column: ColumnPos,
+        needed: impl Fn(Entity) -> bool,
+    ) -> usize {
+        self.reads.get_mut(&column).map_or(0, |read| {
+            read.sections.retain(|&section| needed(section));
+            read.sections.len()
+        })
     }
 
     fn note_answered(&mut self, column: ColumnPos) {
@@ -261,7 +354,6 @@ impl ColumnStoreLink {
             },
         });
         if let Some(read) = self.reads.get_mut(&column) {
-            read.at_least = self.written;
             read.from = ReadFrom::Store;
             self.get_from_store(column);
         }
@@ -304,11 +396,18 @@ impl ColumnStoreLink {
     #[must_use]
     pub fn can_land(&self, column: ColumnPos) -> bool {
         !self.is_refused(column)
+            && !self.is_unreadable(column)
             && (self.generates() || self.origin(column) == ColumnOrigin::DataLayer)
     }
 
     pub fn is_refused(&self, column: ColumnPos) -> bool {
         self.refused.contains_key(&column)
+    }
+
+    pub(crate) fn is_unreadable(&self, column: ColumnPos) -> bool {
+        self.reads
+            .get(&column)
+            .is_some_and(|read| read.saved != SavedColumn::Unknown)
     }
 
     pub(crate) fn release_refused(&mut self, column: ColumnPos, section: Entity) {
@@ -345,10 +444,6 @@ impl ColumnStoreLink {
         self.read(column);
     }
 
-    pub(crate) fn outputs(&mut self) -> vec::Drain<'_, ColumnStoreOutput> {
-        self.answers.drain(..)
-    }
-
     pub(crate) fn view(&mut self, column: ColumnPos, stored: StoredColumn, delivery: Delivery) {
         self.viewed.push(ViewedColumn {
             column,
@@ -365,10 +460,6 @@ impl ColumnStoreLink {
         self.fetched.pop_front()
     }
 
-    pub(crate) fn read_of(&self, column: ColumnPos) -> Option<&ColumnRead> {
-        self.reads.get(&column)
-    }
-
     pub(crate) fn take_read(&mut self, column: ColumnPos) -> Option<ColumnRead> {
         self.reads.remove(&column)
     }
@@ -381,6 +472,7 @@ impl ColumnStoreLink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::column_generation::GenerationOutcome;
     use bevy_ecs::entity::Entity;
 
     #[test]
@@ -446,7 +538,11 @@ mod tests {
         link.take_sent(&mut sent);
         assert_eq!(sent.len(), GET_WINDOW, "the last read waits for a slot");
 
-        link.receive_generated(vec![StoreOutput::Missing { key: columns[0] }]);
+        link.receive_generated(vec![GenerationAnswer {
+            column: columns[0],
+            outcome: GenerationOutcome::Missing,
+        }]);
+        assert!(link.next_generated().is_none());
         sent.clear();
         link.take_sent(&mut sent);
         assert!(
@@ -455,6 +551,7 @@ mod tests {
         );
 
         link.receive(vec![StoreOutput::Missing { key: columns[0] }]);
+        assert!(link.next_stored().is_some());
         link.take_sent(&mut sent);
         assert!(
             matches!(sent.as_slice(), [StoreInput::Get { key }] if Some(key) == columns.last()),

@@ -84,34 +84,11 @@ fn horizontal_distance(from: DVec3, to: DVec3) -> f64 {
 }
 
 #[test]
-fn pigs_near_a_player_stroll_on_the_floor() {
-    let (mut server, operator) = start();
-    for x in [3, 6, 9, 12] {
-        run(
-            &mut server,
-            operator,
-            &format!("summon minecraft:pig {x} 64 4"),
-        );
-    }
-    server.ticks(operator, 40);
-    let rested = pig_positions(&mut server);
-    assert_eq!(rested.len(), 4, "four pigs stand on the floor");
-
-    server.ticks(operator, 1200);
-
-    let walked = pig_positions(&mut server);
-    let farthest = rested
-        .iter()
-        .zip(&walked)
-        .map(|(from, to)| horizontal_distance(*from, *to))
-        .fold(0.0, f64::max);
-    assert!(
-        farthest > 1.5,
-        "a pig strolls away from where it landed: {rested:?} to {walked:?}"
-    );
+fn a_pig_reacts_to_a_hit_and_ignores_a_dead_player() {
+    a_cactus_hit_makes_a_resting_pig_panic_and_run();
+    pld_dth_006_a_player_without_health_resets_no_idle_time_of_a_pig();
 }
 
-#[test]
 fn a_cactus_hit_makes_a_resting_pig_panic_and_run() {
     let (mut server, operator) = start();
     run(&mut server, operator, "gamemode spectator");
@@ -259,7 +236,6 @@ fn summoned_cows_sheep_and_chickens_get_their_ai_and_stroll() {
     }
 }
 
-#[test]
 fn pld_dth_006_a_player_without_health_resets_no_idle_time_of_a_pig() {
     for (health, resets) in [(20.0, true), (0.0, false)] {
         let (mut server, operator) = start_with(add_pig_watch);

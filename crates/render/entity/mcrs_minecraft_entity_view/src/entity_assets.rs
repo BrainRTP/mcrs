@@ -1,22 +1,29 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZero;
 use std::ops::Range;
 
 use bevy::log::warn;
 use bevy::prelude::Resource;
 use glam::Vec3;
+use mcrs_minecraft_entity_animation::{
+    EntityProperties, EntityQuery, PropertyDeclarations, PropertyId,
+};
 use mcrs_minecraft_entity_kind::{EntitySize, has_kind};
 use mcrs_minecraft_entity_type_key::entity_type_keys::EntityType;
 use mcrs_minecraft_entity_visual::VariantId;
 use mcrs_minecraft_registries::Registries;
+use mcrs_minecraft_render_controller::RenderQuery;
 use mcrs_minecraft_resource::ResourceLocation;
 use mcrs_minecraft_resource_pack::{MISSING_SIZE, PackError, missing_pixels, pack_path};
 use mcrs_minecraft_resource_set::resource_set::ResourceSet;
+use mcrs_molang::Value;
 use mcrs_molang::string_hash;
 use serde::Deserialize;
 
 use mcrs_minecraft_entity_library::{
-    EntityLibrary, EntityPack, SKIN_SIDE, TextureImage, VARIANT_REGISTRIES, VariantInfo, Variants,
+    EntityLibrary, EntityPack, PackEntity, SKIN_SIDE, TextureImage, VARIANT_REGISTRIES,
+    VariantImages, VariantInfo, Variants,
 };
 
 pub const SKIN_SLOTS: u16 = 256;
@@ -33,6 +40,24 @@ pub struct EntityAssets {
     pub equipment_textures: HashMap<(String, String), String>,
     pub radii: Vec<f32>,
     texture_hashes: HashMap<u64, u16>,
+    named_textures: Vec<Vec<u16>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct TickProperties<'a> {
+    pub held: Option<&'a EntityProperties>,
+    pub age: Option<u32>,
+}
+
+impl TickProperties<'_> {
+    pub fn value(self, id: PropertyId) -> Value {
+        self.held
+            .map_or_else(|| id.default_value(), |held| held.at_tick(id, self.age))
+    }
+
+    pub fn has(self, id: PropertyId) -> bool {
+        self.held.is_some_and(|held| held.has(id))
+    }
 }
 
 impl EntityAssets {
@@ -43,6 +68,27 @@ impl EntityAssets {
             .iter()
             .map(|(identifier, variant)| (string_hash(identifier), *variant))
             .collect();
+        self.named_textures = self
+            .pack
+            .entities
+            .iter()
+            .map(|entity| {
+                entity
+                    .resources
+                    .textures
+                    .iter()
+                    .map(|(_, path)| self.texture(string_hash(&texture_identifier(path))))
+                    .collect()
+            })
+            .collect();
+    }
+
+    pub(crate) fn named_texture(&self, definition: u16, short: usize) -> u16 {
+        self.named_textures
+            .get(usize::from(definition))
+            .and_then(|textures| textures.get(short))
+            .copied()
+            .unwrap_or_else(|| self.texture(string_hash(MISSING_TEXTURE)))
     }
 
     #[must_use]
@@ -55,7 +101,7 @@ impl EntityAssets {
     }
 
     #[must_use]
-    pub fn variant(&self, kind: EntityType, variant: Option<VariantId>) -> Option<&VariantInfo> {
+    pub fn variant(&self, kind: EntityType, variant: Option<VariantId>) -> Option<VariantInfo> {
         self.variants.get(kind, variant)
     }
 
@@ -64,6 +110,30 @@ impl EntityAssets {
         self.equipment_textures
             .get(&(asset, layer))
             .map(String::as_str)
+    }
+
+    pub(crate) fn layer_properties(
+        &self,
+        definition: u16,
+        properties: TickProperties<'_>,
+    ) -> Option<u64> {
+        let entity = self.pack.entities.get(usize::from(definition))?;
+        let mut read = layer_entity_queries(entity)
+            .filter_map(|query| match query {
+                EntityQuery::Property(id) | EntityQuery::HasProperty(Some(id)) => Some(id),
+                _ => None,
+            })
+            .peekable();
+        read.peek()?;
+        let mut hasher = DefaultHasher::new();
+        for id in read {
+            match properties.has(id).then(|| properties.value(id)) {
+                Some(Value::Number(number)) => (1u8, number.to_bits()).hash(&mut hasher),
+                Some(Value::String(text)) => (2u8, text).hash(&mut hasher),
+                Some(Value::Resource(_)) | None => 0u8.hash(&mut hasher),
+            }
+        }
+        Some(hasher.finish())
     }
 
     pub fn log_built(&self) {
@@ -79,10 +149,21 @@ impl EntityAssets {
     }
 }
 
+fn layer_entity_queries(entity: &PackEntity) -> impl Iterator<Item = EntityQuery> {
+    entity
+        .controllers
+        .queries()
+        .filter_map(|query| match query {
+            RenderQuery::Entity(query) => Some(*query),
+            RenderQuery::EquipmentTexture { .. } => None,
+        })
+        .chain(entity.rig.script_queries())
+}
+
 #[must_use]
-pub(crate) fn texture_identifier(path: &str) -> String {
+fn texture_identifier(path: &str) -> String {
     match path.strip_prefix("textures/") {
-        Some(rest) => format!("minecraft:{rest}"),
+        Some(rest) => format!("bedrock:{rest}"),
         None if path.contains(':') => path.to_owned(),
         None => format!("minecraft:{path}"),
     }
@@ -91,6 +172,10 @@ pub(crate) fn texture_identifier(path: &str) -> String {
 pub(crate) fn skin_identifier(slot: u16) -> String {
     format!("mcrs:skin/{slot}")
 }
+
+pub(crate) const WIDE_SKIN: &str = "minecraft:entity/player/wide/steve";
+pub(crate) const SLIM_SKIN: &str = "minecraft:entity/player/slim/alex";
+pub(crate) const DEFAULT_SKINS: [&str; 2] = [WIDE_SKIN, SLIM_SKIN];
 
 pub(crate) fn skin_textures() -> impl Iterator<Item = TextureImage> {
     (0..SKIN_SLOTS).map(|slot| TextureImage {
@@ -112,19 +197,38 @@ impl EntityAssets {
     pub fn build(
         resources: &ResourceSet,
         registries: &Registries,
+        properties: &PropertyDeclarations,
         array_layers: u32,
         generation: u32,
     ) -> Self {
-        let pack = EntityPack::repository();
+        let pack = EntityPack::read(resources.files(), properties);
         let mut assets = Self {
             generation,
             ..Self::default()
         };
-        let mut identifiers: BTreeSet<String> = BTreeSet::new();
+        let mut identifiers: BTreeSet<String> = DEFAULT_SKINS.map(str::to_owned).into();
+        let reads_asset = pack
+            .entities
+            .iter()
+            .flat_map(layer_entity_queries)
+            .any(|query| query == EntityQuery::VariantAsset);
+        let images = if reads_asset {
+            VariantImages::All
+        } else {
+            VariantImages::Replacing
+        };
         for registry in &VARIANT_REGISTRIES {
-            (registry.add)(registries, registry, &mut assets.variants, &mut identifiers);
+            let variants = &mut assets.variants;
+            (registry.add)(registries, registry, images, variants, &mut identifiers);
         }
-        add_equipment(resources, &mut assets.equipment_textures, &mut identifiers);
+        let reads_equipment = pack
+            .entities
+            .iter()
+            .flat_map(|entity| entity.controllers.queries())
+            .any(|query| matches!(query, RenderQuery::EquipmentTexture { .. }));
+        if reads_equipment {
+            add_equipment(resources, &mut assets.equipment_textures, &mut identifiers);
+        }
         for entity in &pack.entities {
             identifiers.extend(
                 entity

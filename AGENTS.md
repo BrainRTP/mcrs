@@ -168,11 +168,15 @@ materialization one owner. See the skill `bevy-ecs`.
   a defect. `mcrs_minecraft_inventory_client` follows this rule with `Slots`.
 - A component or a resource that wraps a type of a lower crate shows that the
   lower crate lacks its `bevy` feature. Add the derive behind that feature instead.
+- A check that can refuse the start of the server runs in `Plugin::finish`. A system of
+  `PreStartup` already opens the world.
 - A plugin registers only the messages that it reads. A writer does not register
   the message of another plugin: a missing consumer must be an error.
 - A message or a field that production code writes has a reader in production.
   A test harness observes the messages that exist.
 - One action of a player has one cancellable event, whatever path the action takes.
+- An event about an entity that is going away carries the data, not the entity. Queue the
+  cleanup of a state before the event that reports its end.
 - Do not order a system against a set that the enclosing sets already order.
 - The local player keeps one entity across respawns. State that lasts one life
   resets in an observer of `LocalPlayerSpawned`, never of a packet.

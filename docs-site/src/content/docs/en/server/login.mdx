@@ -11,6 +11,7 @@ sources:
   - src/main.rs
   - crates/engine/host/mcrs_minecraft_engine_server/src/server_network_plugin.rs
   - crates/engine/host/mcrs_minecraft_engine_login/src/login.rs
+  - crates/engine/host/mcrs_minecraft_engine_login/src/admission.rs
   - crates/vanilla/server/mcrs_minecraft_vanilla_access/src/check_access_lists.rs
   - crates/vanilla/server/mcrs_minecraft_vanilla_access/src/plugin.rs
   - crates/engine/host/mcrs_minecraft_engine_login/src/loopback_ops.rs
@@ -42,7 +43,7 @@ sources:
   - pr:1433
 verified:
   snapshot: "26.4"
-  commit: 22ed9f4ad
+  commit: d1a1c17d2
   date: 2026-12-23
 ---
 import { fact } from '~/lib/facts.mjs';
@@ -55,7 +56,7 @@ This page is for an admin who decides who may join an mcrs server and for a Rust
 
 The server binary runs in online mode unless `MCRS_ONLINE_MODE` is `off`. A player joins when the session server confirms the name, and the server takes the profile, skin textures included, from the session server. Both login forms work: the RSA form of 26.3 and the X25519 form of the {fact('snapshot')} release. `MCRS_PREVENT_PROXY_CONNECTIONS` makes the server send the address of the client with its check, so the session server can refuse a player who joins through a proxy. `MCRS_KEY_ROTATION_PERIOD_SECONDS` sets how often the server replaces its key pair for the X25519 form, 60 seconds by default. [Environment variables](/docs/en/reference/env-vars/#server) lists the values.
 
-The session calls run on their own threads with a cap, and a closed connection cancels its call. A failure of the key exchange ends the login with one fixed reason, and a failed session check shows the client the translated text about an unverified name or about unavailable authentication servers. The [login spec](https://github.com/PfauLabs/mcrs/blob/main/docs/spec/login.md) states both forms step by step. The test `login_seq_002_an_online_login_ends_with_the_profile_of_the_session_server` logs in against a fake session server.
+The session calls run on their own threads with a cap, and a closed connection cancels its call. A failure of the key exchange ends the login with one fixed reason, and a failed session check shows the client the translated text about an unverified name or about unavailable authentication servers. The [login spec](https://github.com/PfauLabs/mcrs/blob/main/docs/spec/login.md) states both forms step by step. The test `login_seq_002_and_err_005_an_online_server_admits_a_verified_login_and_explains_a_refusal` logs in against a fake session server.
 
 An app that embeds the server sets the `login` field of `ServerNetworkPlugin` to a `LoginSettings`. `LoginPlugin::offline()` builds the offline settings. In an integrated server, the owner joins without an account from the same machine, and a guest with the same name does not.
 
@@ -71,7 +72,7 @@ An app that embeds the server can change two parts of the edge. The `disconnect`
 
 The `join_limits` field of `ServerNetworkPlugin` holds a `JoinLimits` with three limits. The server binary has no variable for them, and `src/main.rs` keeps the defaults.
 
-<Example file="crates/engine/host/mcrs_minecraft_engine_login/src/login.rs" from="impl Default for JoinLimits" title="The default limits" />
+<Example file="crates/engine/host/mcrs_minecraft_engine_login/src/admission.rs" from="impl Default for JoinLimits" title="The default limits" />
 
 | Field | Default | What it limits |
 |---|---|---|
@@ -79,7 +80,7 @@ The `join_limits` field of `ServerNetworkPlugin` holds a `JoinLimits` with three
 | `per_ip` | 5 | Players joined from one address. `None` turns the check off. |
 | `join_rate` | 3 logins, one more every 4 seconds | Logins from one address, as a bucket of tokens. `None` turns the check off. |
 
-The server checks a login in this order: the ban list, then the whitelist, which every operator passes, then `max_players`, `per_ip` and `join_rate`. The ban list and the whitelist come from `AccessPlugin` of `mcrs_minecraft_vanilla_access`. The server binary adds it with the two files, and a host without it admits each player that passes the limits. The first check that fails ends the login with its reason, so a banned player learns about the ban and not about a full server. The server checks duplicate sessions, the ban list and the whitelist again when the player enters the world, so a player who gets a ban during configuration is refused there.[^pr1371] `max_players` counts every player who passed the checks, including those still in configuration, but not an older connection with the same UUID, so a player can reconnect to a full server. It makes no exception for an operator or a loopback address, and `0` refuses everyone. `per_ip` and `join_rate` skip a loopback address and read the client address after a [PROXY header](/docs/en/server/connections/#read-the-player-address-from-a-proxy-header) and after [forwarding](/docs/en/server/connections/#put-the-server-behind-velocity).[^pr939]
+The server checks a login in this order: the ban list, then the whitelist, which every operator passes, then `max_players`, `per_ip` and `join_rate`. The ban list and the whitelist come from `AccessPlugin` of `mcrs_minecraft_vanilla_access`. The server binary adds it with the two files, and a host without it admits each player that passes the limits. A plugin of the host can refuse a login in the same way, from an observer of `Auth` or `Login`; [Observe a login, a join and a leave](/docs/en/plugins/players/#observe-a-login-a-join-and-a-leave) shows the events. The first check that fails ends the login with its reason, so a banned player learns about the ban and not about a full server. The server checks duplicate sessions, the ban list and the whitelist again when the player enters the world, so a player who gets a ban during configuration is refused there.[^pr1371] `max_players` counts every player who passed the checks, including those still in configuration, but not an older connection with the same UUID, so a player can reconnect to a full server. It makes no exception for an operator or a loopback address, and `0` refuses everyone. `per_ip` and `join_rate` skip a loopback address and read the client address after a [PROXY header](/docs/en/server/connections/#read-the-player-address-from-a-proxy-header) and after [forwarding](/docs/en/server/connections/#put-the-server-behind-velocity).[^pr939]
 
 Before the login starts, the network layer limits new TCP connections from one address to 5 at once and then one every 2 seconds. Loopback addresses are exempt. The limit is off when forwarding is on, because at that point the server sees only the address of the proxy.
 

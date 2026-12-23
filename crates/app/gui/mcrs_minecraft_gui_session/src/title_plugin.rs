@@ -135,16 +135,15 @@ pub(crate) fn lay_out_title_screen(
 }
 
 #[cfg(test)]
-mod tests {
-    use mcrs_minecraft_gui_primitives::gui_test_assets::GUI;
+pub(crate) mod tests {
+    use mcrs_minecraft_gui_fixtures::gui_test_assets::GUI;
     use mcrs_minecraft_gui_scene::GuiSize;
 
     use super::*;
     use crate::session_test_app::session_app;
     use mcrs_minecraft_gui_fixtures::gui_test_app::click;
 
-    #[test]
-    fn a_click_in_a_resize_frame_hits_the_new_layout() {
+    pub(crate) fn a_click_in_a_resize_frame_hits_the_new_layout() {
         let mut app = session_app();
         let player = app
             .world_mut()

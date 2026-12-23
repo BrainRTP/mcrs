@@ -28,7 +28,6 @@ mod bridge {
     mod bridge_inbound;
     mod bridge_outbound;
     mod bus_e2e;
-    mod channel_overload;
     mod custom_payload;
     mod player_chat_index;
 }
@@ -55,6 +54,7 @@ mod connection {
     mod epoch_round_trip;
     mod login_handshake_e2e;
     mod login_profile;
+    mod own_list_entry;
     mod play_state_delivery;
     pub(crate) mod proxy_forwarding;
     mod session_lifecycle;
@@ -85,7 +85,6 @@ mod player {
     mod player_attack;
     mod player_pose;
     mod respawn;
-    mod sprint_attribute;
     mod swing;
 }
 mod runtime {
@@ -100,11 +99,9 @@ mod runtime {
 }
 mod world {
     mod column_store;
-    mod dimension_respawn;
     mod light_engine_e2e;
     pub(crate) mod persistence;
     mod player_file;
-    mod structure_assets;
     mod view_distance;
     pub(crate) mod world_server;
     mod worldgen_y_range_clamp;

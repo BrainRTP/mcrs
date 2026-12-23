@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | Version | see `assets/minecraft/version.json` |
-| Format reference | Bedrock resource pack, `Mojang/bedrock-samples` `1.26.60.5` |
+| Format reference | Bedrock resource pack, `Mojang/bedrock-samples` `v1.26.70.3` |
 
 This document states how the client reads a client entity file and a render controller file.
 It states how the client selects the client entity of an entity, runs its scripts, and selects
@@ -67,10 +67,15 @@ accidents".
 
   3. The client compares short names without regard to letter case.
   4. A short name that refers to an identifier that does not exist is a content error. The
-     client removes the short name from its map.
+     client removes the short name from its map and logs it one time for each short name. An image
+     that does not exist is the exception (CENT-FILE-003, item 3).
+  5. An entry of `animate` or of a controller state that uses a removed short name plays nothing
+     (`entity-animation.md`, EANIM-CTRL-001, item 9). The other entries do not change.
+  6. A missing clip or a missing controller does not stop the load of the client entity. The client
+     must draw the entity.
 - **Postconditions:** each map of the client entity contains only references that resolve.
 
-Provenance: `documentation`; `design` for 4. Kind: semantic. Confidence: high.
+Provenance: `documentation`; `design` for 4 to 6. Kind: semantic. Confidence: high.
 
 ### CENT-FILE-002: Several definitions of one entity type
 
@@ -94,14 +99,18 @@ Provenance: `documentation` for 1; `design` for 2 to 4. Kind: semantic. Confiden
 - **Behavior:**
   1. A value of the form `ns:path` names the image `assets/ns/textures/path.png` of the
      resource pack.
-  2. A value of the form `textures/path` names the image `assets/minecraft/textures/path.png`
-     of the resource pack.
+  2. A value of the form `textures/path` names an image in the pack root that holds the client
+     entity file:
+     - in the Bedrock pack (`entity-geometry.md`, EGEO-PACK-004), the image `textures/path.png`
+       of that pack;
+     - in each other pack root, the image `assets/minecraft/textures/path.png` of the resource
+       pack.
   3. When the image does not exist, this is a content error. The client uses the missing
      texture of the resource pack for this short name.
 - **Postconditions:** each texture short name has an image.
 
-Provenance: `design` for 1 and 3; `documentation` for the form of 2. Kind: semantic.
-Confidence: high.
+Provenance: `design` for 1 and 3 and for the second case of 2; `documentation` for the form and the
+first case of 2. Kind: semantic. Confidence: high.
 
 ### CENT-FILE-004: Legacy controllers
 
@@ -140,13 +149,46 @@ Provenance: `design`. Kind: unspecified for 2; semantic for 1 and 3. Confidence:
      the render controllers.
   2. The expressions read the synced entity data through queries. `molang-queries.md` names
      each such query. The specification of each mob names the queries that it uses.
-  3. A variant that a registry entry defines is given to the expressions as a string, the
-     resource location of the entry, for example `'minecraft:warm'`, through
-     `query.variant_identifier` (`molang-queries.md`, MOLQ-STATE-001, item 5).
-     `query.variant` is a number, as in Bedrock.
-- **Postconditions:** a new variant needs no change to the client code. It needs only data.
+  3. A file of the Bedrock pack reads a variant as a number (`query.variant`) or as an entity
+     property. The specification of the mob gives the number or the property value of each built-in
+     variant.
+  4. An entry that a data pack adds has no value in the Bedrock pack. The host then replaces the
+     texture of the entity (CENT-SEL-003).
+  5. A file of another pack root can also read the resource location of the entry, for example
+     `'minecraft:warm'`, through `query.variant_identifier` (`molang-queries.md`,
+     MOLQ-STATE-001, item 5).
+- **Postconditions:** a new variant needs no change to the client code and no change to a client
+  entity file. It needs only data.
 
 Provenance: `design`. Kind: semantic. Confidence: medium.
+
+### CENT-SEL-003: A host replaces a texture or a geometry of one entity
+
+- **Inputs:** one entity, a map (`textures` or `geometry`), a short name of that map, and a
+  replacement that a host gives. The replacement of a texture is a texture identifier `ns:path`
+  (CENT-RC-007, item 2) or an image that the host holds. The replacement of a geometry is a
+  geometry identifier.
+- **Behavior:**
+  1. For that entity, the short name gives the replacement and not the value of the client entity
+     file. This applies to each use of the name in a render controller, also in an array.
+  2. The other short names of the entity and all other entities do not change.
+  3. The host can set, change and remove a replacement at any time. The next frame draws the
+     change. The scripts, the controllers and the clips continue, and no variable changes.
+  4. These cases are errors that the host receives, and nothing changes:
+     - the client entity has no such short name in the map;
+     - no geometry has the identifier.
+  5. A texture identifier with no image selects the missing texture of the resource pack, as
+     CENT-RC-007, item 6, states.
+  6. The replacements of an entity end when the client removes the entity.
+  7. The pose of the frame applies to a replacement geometry by bone name (CENT-RC-001, item 5).
+- **Postconditions:** the client entity file stays the original file. Two entities of one type can
+  have two different textures.
+- **Example:** the skin of a player replaces `Texture.default`, and the slim geometry replaces
+  `Geometry.default` (`client-player-render.md`, CPR-SKIN-006). A pig variant of a data pack replaces
+  `Texture.default` (`mob-pig.md`, MPIG-VAR-002).
+
+Provenance: `design`. The replacement names one short name of the file, because not each file has the
+short name `default` in `textures` (the frog has none). Kind: semantic. Confidence: medium.
 
 ---
 
@@ -165,7 +207,9 @@ Provenance: `design`. Kind: semantic. Confidence: medium.
 
   The client logs each name of the last row that is not `entity` or `entity_alphatest`, one
   time for each name.
-- **Postconditions:** each material has one render type.
+- **Postconditions:** each material has one render type. The render type cutout of the last row does
+  not make a layer opaque that needs a blend: CENT-RC-008 states when the client does not draw a
+  layer.
 
 Provenance: `design` (the vanilla Bedrock resource pack contains no material definitions; the
 names are engine names). Kind: semantic. Confidence: medium.
@@ -244,19 +288,24 @@ Provenance: `documentation`. Kind: semantic. Confidence: high.
 
 ### CENT-SCR-004: Scale
 
-- **Inputs:** the scale expressions of a client entity.
+- **Inputs:** the scale expressions of a client entity; the base scale of the entity.
 - **Behavior:**
-  1. The scale on each axis is `scale · scaleX`, `scale · scaleY` and `scale · scaleZ`. An
-     absent expression is 1.
+  1. The scale on each axis is `base · scale · scaleX`, `base · scale · scaleY` and
+     `base · scale · scaleZ`. An absent expression is 1.
   2. The client evaluates the scale expressions in each frame, after `pre_animation`.
   3. The scale applies to the model about the entity origin. It does not change the collision
      box.
   4. `client-entity-render.md`, CEREN-PLACE-002, states the step of the placement transform
      that applies the scale.
-- **Postconditions:** none.
+  5. The *base scale* `base` is the scale that the behaviour pack of Bedrock gives an entity
+     before the scale expressions, through the component `minecraft:scale`. The specification of a
+     mob states it. It is 1 when the specification states no value.
+- **Postconditions:** no other rule applies the base scale or a scale expression again. The scale
+  attribute of the entity is a separate factor (CEREN-PLACE-002, step 6).
 
-Provenance: `documentation`; `design` for the product in 1. Kind: semantic. Confidence:
-medium.
+Provenance: `documentation`; `design` for the product in 1; `documentation` for 5
+(`Mojang/bedrock-samples`, `behavior_pack/entities/`: the component `minecraft:scale` of a baby).
+Kind: semantic. Confidence: medium.
 
 ### CENT-SCR-005: Entities that are not visible
 
@@ -286,7 +335,8 @@ medium.
   2. The result is the same, for example, when no input of the evaluation changed since the
      last evaluation. An input is a query, a variable, a context value or the frame time that
      the evaluation reads. `molang-queries.md`, MOLQ-HOST-004, states how often a query can
-     change.
+     change. An interpolated entity property changes in each frame while its previous value and
+     its current value are different (MOLQ-PROP-002).
   3. An evaluation that reads a variable that it also writes, or a controller during a
      transition or a cross-fade, depends on the number of frames. The client evaluates it in
      each frame, also for an entity outside the view.
@@ -314,7 +364,8 @@ evaluation. Confidence: medium.
   2. An element of the array of the client entity is a render controller identifier, or an
      object `{ identifier: condition expression }`.
   3. In each frame, the client draws one layer for each element in the order of the array.
-     The client skips an element when its condition is 0.
+     The client skips an element when its condition is 0. When two layers have a point at the
+     same depth, the earlier layer of the array shows at that point.
   4. A render controller has these fields:
 
 | Field | Type | Default | Meaning |
@@ -338,8 +389,8 @@ evaluation. Confidence: medium.
   the bone names of the body geometry moves with the body.
 
 Provenance: `documentation`; `design` for 5 to 7 (a shared change from rest keeps a saddle on
-the body when the two geometries have different rest rotations). Kind: semantic. Confidence:
-high.
+the body when the two geometries have different rest rotations) and for the equal depth in 3
+(section 7). Kind: semantic. Confidence: high; low for the equal depth.
 
 ### CENT-RC-002: Resource expressions and arrays
 
@@ -444,7 +495,8 @@ Provenance: `documentation`. Kind: semantic. Confidence: high.
   render controller. Each has the expressions `r`, `g`, `b` and `a`. An absent component is
   1 for `color` and 0 for the others.
 - **Behavior:**
-  1. `color` multiplies the colour of each texel of the layer.
+  1. `color` multiplies the colour of each texel of the layer. CENT-RC-008 states when the client
+     does not draw a layer with a `color`.
   2. `overlay_color` mixes its colour over the texel with its alpha as the factor.
   3. `is_hurt_color` replaces the hurt colour of `client-entity-render.md` for this layer. All
      components at 0 remove the hurt colour.
@@ -461,6 +513,38 @@ Provenance: `documentation`; item 6: `documentation` (the keyword `this`: "the c
 that this expression will ultimately write to"); bedrock-samples uses `this` in these
 channels. Kind: semantic. Confidence: medium. The colours of
 `client-entity-render.md` apply to all layers.
+
+### CENT-RC-008: A layer that the client cannot draw as its file states
+
+- **Inputs:** a pair of a client entity and a render controller that it lists (CENT-RC-002, item 6).
+- **Behavior:**
+  1. The client does not draw the layer of the pair in each of these cases:
+     - the render controller has the object `color`, and the client does not apply it
+       (CENT-RC-006, item 1);
+     - the component `a` of `color` is not the constant `1`, and the layer can select a material
+       whose render type is not translucent (CENT-MAT-001);
+     - the layer can select a material whose render type the client cannot draw.
+  2. The client must not draw such a layer in another way. It must not drop the `color`, and it must
+     not use another render type.
+  3. The client logs one line for each such pair when it loads the client entity. The line names the
+     client entity, the render controller and the case of item 1. The condition of the layer does not
+     change this.
+  4. The layer has no effect on the picture. It adds no visible bounds to the culling volume
+     (`client-entity-render.md`, CEREN-VIS-002). The client can leave out its images.
+  5. The other layers of the client entity do not change. The scripts, the clips and the pose do not
+     change.
+  6. The fields that CENT-RC-001, item 4, ignores do not stop a layer.
+- **Postconditions:**
+  1. A layer that needs a blend by alpha never covers the layers under it with opaque texels.
+  2. The rule does not change the picture of the frog, the pig and the player. No render controller
+     of the frog or the pig has a `color`. The player has one: the layer of a spectator in third
+     person. Its condition reads `query.is_spectator`, which is missing, so this layer is never
+     selected. The client still logs one line for it.
+- **Example:** the warden has five layers with a `color` and an alpha below 1. The client draws only
+  its first layer (`client-mob-warden.md`, MWARD-LAYER-001).
+
+Provenance: `design`; `documentation` for postcondition 2 (the render controllers of the Bedrock
+pack). Kind: deviation (CENT-DEV-003). Confidence: high.
 
 ---
 
@@ -484,3 +568,28 @@ channels. Kind: semantic. Confidence: medium. The colours of
 - **Visible to the client:** yes, only for a geometry with two bone names that differ only in
   letter case. `entity-geometry.md`, EGEO-BONE-002, rejects such a geometry.
 - **Test:** none. No accepted geometry shows the difference.
+
+### CENT-DEV-003: A layer that needs an unsupported blend is not drawn
+
+- **Rule:** CENT-RC-008.
+- **Reference:** the Bedrock client draws each layer with its `color` and with the blend of its
+  material.
+- **Reason:** the Bedrock pack has no material definitions, so the name does not give the blend. A
+  layer that is absent hides less than a layer that is opaque.
+- **Visible to the client:** yes. The mob does not show that layer, for example the glow of a warden.
+- **Bug reference:** none.
+- **Test:** a differential test does not compare the texels that such a layer covers.
+
+---
+
+## 7. Unresolved
+
+1. The public sources do not state which layer shows when two layers have a point at the same depth
+   (CENT-RC-001, item 3). The Bedrock pack lists the saddle of the pig before the body, and the two
+   layers have equal faces. A saddle that the fur covers has no use, so the earlier layer shows.
+2. The public sources do not state the texture size of a geometry that sets none
+   (`entity-geometry.md`, EGEO-UV-004, item 2). The size 64 by 64 agrees with each geometry of the
+   Bedrock pack that this document and the mob documents use.
+3. The public sources do not state how the component `minecraft:scale` and the expression `scale`
+   combine (CENT-SCR-004). The product is the only combination for which the geometry of a baby pig
+   has the size of a baby pig (`mob-pig.md`, MPIG-GEO-002).

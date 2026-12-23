@@ -1,8 +1,3 @@
-#![expect(
-    clippy::disallowed_methods,
-    reason = "the test finds the client jar through the environment"
-)]
-
 use crate::support;
 use wgpu::CommandEncoderDescriptor;
 use wgpu::TextureViewDescriptor;
@@ -11,16 +6,18 @@ use glam::camera::rh::proj::directx;
 use glam::camera::rh::view;
 use glam::{Vec2, Vec3};
 use mcrs_minecraft_core::CardinalLight;
-use mcrs_minecraft_entity_animation::EntityQuery;
+use mcrs_minecraft_entity_animation::{EntityAnimation, EntityQuery};
 use mcrs_minecraft_entity_gpu::{EntityFrameCounts, EntityGpu, FrameUniform, RigBuffer};
 use mcrs_minecraft_entity_library::{
-    CULL_VALID, Capacities, CullRecord, EntityLibrary, EntityPack, STATE_BABY, STATE_HIDDEN_SHIFT,
-    StateRecord, TextureImage, TickRecord, f16_up,
+    CULL_VALID, Capacities, CullRecord, EntityLibrary, EntityPack, STATE_BABY, StateRecord,
+    TextureImage, TickRecord, f16_up,
 };
 use mcrs_minecraft_entity_view::{EntityViews, Freshness, SlotArena};
 use mcrs_minecraft_render_controller::RenderQuery;
 use mcrs_minecraft_render_format::FrameView;
-use mcrs_molang::{Value, string_hash};
+use mcrs_minecraft_resource_pack::RgbaImage;
+use mcrs_minecraft_resource_set::resource_set::ResourceSet;
+use mcrs_molang::Value;
 use mcrs_molang_vm::ScalarVm;
 
 const SIZE: u32 = 128;
@@ -95,113 +92,83 @@ const CASES: [Case; 10] = [
     Case {
         name: "pig temperate",
         entity: "minecraft:pig",
-        layers: &[("geometry.pig", "minecraft:entity/pig/pig_temperate")],
+        layers: &[("geometry.pig.v3", "bedrock:entity/pig/pig_v3")],
         baby: false,
     },
     Case {
         name: "pig warm",
         entity: "minecraft:pig",
-        layers: &[("geometry.pig", "minecraft:entity/pig/pig_warm")],
+        layers: &[("geometry.pig.v3", "bedrock:entity/pig/pig_warm")],
         baby: false,
     },
     Case {
         name: "pig cold",
         entity: "minecraft:pig",
-        layers: &[("geometry.pig.cold", "minecraft:entity/pig/pig_cold")],
+        layers: &[("geometry.pig.v3", "bedrock:entity/pig/pig_cold")],
         baby: false,
     },
     Case {
         name: "pig saddled",
         entity: "minecraft:pig",
         layers: &[
-            ("geometry.pig", "minecraft:entity/pig/pig_temperate"),
-            (
-                "geometry.pig.saddle",
-                "minecraft:entity/equipment/pig_saddle/saddle",
-            ),
+            ("geometry.pig.v3", "bedrock:entity/saddle_v2"),
+            ("geometry.pig.v3", "bedrock:entity/pig/pig_v3"),
         ],
         baby: false,
     },
     Case {
         name: "pig baby temperate",
         entity: "minecraft:pig",
-        layers: &[(
-            "geometry.pig.baby",
-            "minecraft:entity/pig/pig_temperate_baby",
-        )],
+        layers: &[("geometry.pig.baby", "bedrock:entity/pig/pig_temperate_baby")],
         baby: true,
     },
     Case {
         name: "pig baby warm",
         entity: "minecraft:pig",
-        layers: &[("geometry.pig.baby", "minecraft:entity/pig/pig_warm_baby")],
+        layers: &[("geometry.pig.baby", "bedrock:entity/pig/pig_warm_baby")],
         baby: true,
     },
     Case {
         name: "pig baby cold",
         entity: "minecraft:pig",
-        layers: &[("geometry.pig.baby", "minecraft:entity/pig/pig_cold_baby")],
+        layers: &[("geometry.pig.baby", "bedrock:entity/pig/pig_cold_baby")],
         baby: true,
     },
     Case {
         name: "frog temperate",
         entity: "minecraft:frog",
-        layers: &[("geometry.frog", "minecraft:entity/frog/frog_temperate")],
+        layers: &[("geometry.frog", "bedrock:entity/frog/temperate_frog")],
         baby: false,
     },
     Case {
         name: "frog warm",
         entity: "minecraft:frog",
-        layers: &[("geometry.frog", "minecraft:entity/frog/frog_warm")],
+        layers: &[("geometry.frog", "bedrock:entity/frog/warm_frog")],
         baby: false,
     },
     Case {
         name: "frog cold",
         entity: "minecraft:frog",
-        layers: &[("geometry.frog", "minecraft:entity/frog/frog_cold")],
+        layers: &[("geometry.frog", "bedrock:entity/frog/cold_frog")],
         baby: false,
     },
 ];
 
-fn jar_textures() -> Option<Vec<TextureImage>> {
-    let path = std::env::var_os("MCRS_CLIENT_JAR")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            mcrs_minecraft_client_jar::candidates()
-                .into_iter()
-                .find(|path| path.exists())
-        })?;
-    let jar = std::fs::read(&path).ok()?;
-    let directory = mcrs_minecraft_client_jar::Directory::of(&jar).ok()?;
-    let prefix = "assets/minecraft/textures/";
-    let files = directory
-        .read(&jar, |name| {
-            name.starts_with(prefix)
-                && name.ends_with(".png")
-                && [
-                    "entity/pig/",
-                    "entity/frog/",
-                    "entity/equipment/pig_saddle/",
-                ]
-                .iter()
-                .any(|folder| name[prefix.len()..].starts_with(folder))
+fn bedrock_textures() -> Vec<TextureImage> {
+    let files = ResourceSet::corpus().unwrap().files();
+    files
+        .entries("textures", "png")
+        .filter(|(identifier, _)| identifier.starts_with("bedrock:"))
+        .map(|(identifier, bytes)| {
+            let image = RgbaImage::decode_png(bytes).unwrap();
+            TextureImage {
+                identifier,
+                width: std::num::NonZero::new(image.width).unwrap(),
+                height: image.height,
+                rgba: image.rgba,
+            }
         })
-        .ok()?;
-    Some(
-        files
-            .into_iter()
-            .map(|(name, bytes)| {
-                let image = image::load_from_memory(&bytes).unwrap().to_rgba8();
-                let path = &name[prefix.len()..name.len() - ".png".len()];
-                TextureImage {
-                    identifier: format!("minecraft:{path}"),
-                    width: std::num::NonZero::new(image.width()).unwrap(),
-                    height: image.height(),
-                    rgba: image.into_raw(),
-                }
-            })
-            .collect(),
-    )
+        .collect()
 }
 
 struct Placed {
@@ -223,31 +190,39 @@ fn place(case: &Case, pack: &EntityPack, library: &EntityLibrary) -> Placed {
         let variant = *library
             .textures
             .get(*texture)
-            .unwrap_or_else(|| panic!("the jar has {texture}"));
+            .unwrap_or_else(|| panic!("the resource set has {texture}"));
         layers[layer] = [tables.models[short].unwrap(), variant];
     }
-    let choices = entity
-        .controllers
-        .evaluate(&mut ScalarVm::new(), |query| match query {
-            RenderQuery::Entity(EntityQuery::Pose) => Some(Value::String(string_hash("standing"))),
+    let saddled = case.layers.len() > 1;
+    let choices = entity.controllers.evaluate(
+        &mut ScalarVm::new(),
+        &mut EntityAnimation::new(&entity.rig, 0),
+        |query| match query {
+            RenderQuery::Entity(EntityQuery::IsSaddled) => {
+                Some(Value::Number(f32::from(u8::from(saddled))))
+            }
             _ => None,
-        });
-    let hidden = choices
-        .first()
-        .map_or(0, |choice| tables.hidden_mask(choice));
+        },
+    );
+    let mut hidden = [0u16; 4];
+    for (mask, choice) in hidden
+        .iter_mut()
+        .zip(&choices[choices.len() - case.layers.len()..])
+    {
+        *mask = tables.hidden_mask(choice);
+    }
     let baby = if case.baby { tables.baby_scale } else { 1.0 };
     Placed {
         state: StateRecord {
             definition: definition as u16,
             layer_mask: (1u8 << case.layers.len()) - 1,
             layers,
-            flags: if case.baby { STATE_BABY } else { 0 }
-                | (u32::from(hidden) << STATE_HIDDEN_SHIFT),
+            hidden,
+            flags: if case.baby { STATE_BABY } else { 0 },
             hurt_start: -1e9,
             block_light: BLOCK_LIGHT,
             sky_light: SKY_LIGHT,
             scale: f16_up(1.0),
-            section: u32::MAX,
             clock_offset: TICK as i32,
             input: u32::MAX,
             ..StateRecord::default()
@@ -524,10 +499,11 @@ fn an_impostor_looks_like_the_full_rig_below_twelve_pixels() {
     let Some(gpu) = support::Gpu::new() else {
         panic!("no adapter");
     };
-    let textures = jar_textures().expect("the client jar of the pinned release");
-    let pack = support::pack();
+    let textures = bedrock_textures();
+    let pack = EntityPack::corpus().unwrap();
     let library = EntityLibrary::build(&pack.sources(), &textures, 2048);
-    let mut entity_gpu = gpu.entity_gpu(&library, Capacities::for_cap(&library, 64), 64);
+    let mut entity_gpu =
+        gpu.entity_gpu(&library, Capacities::for_cap(library.largest_rig(), 64), 64);
     let mut frame = Frame::new(&gpu.device);
     let focal = projection_scale();
     println!("{}", gpu.name);
@@ -536,7 +512,7 @@ fn an_impostor_looks_like_the_full_rig_below_twelve_pixels() {
     );
     let mut worst = 0.0f32;
     for case in &CASES {
-        let placed = place(case, &pack, &library);
+        let placed = place(case, pack, &library);
         for camera_view in CAMERA_VIEWS {
             let mut row = format!(
                 "{:<20} {:>9} {:>11}",
@@ -607,57 +583,69 @@ fn an_impostor_looks_like_the_full_rig_below_twelve_pixels() {
 }
 
 #[test]
-fn a_later_layer_wins_on_the_surface_of_an_earlier_one() {
+fn the_two_layers_of_a_saddled_pig_draw_in_place_and_the_saddle_wins() {
     let Some(gpu) = support::Gpu::new() else {
         panic!("no adapter");
     };
-    let textures = jar_textures().expect("the client jar of the pinned release");
-    let pack = support::pack();
+    let textures = bedrock_textures();
+    let pack = EntityPack::corpus().unwrap();
     let library = EntityLibrary::build(&pack.sources(), &textures, 2048);
-    let mut entity_gpu = gpu.entity_gpu(&library, Capacities::for_cap(&library, 64), 64);
+    let mut entity_gpu =
+        gpu.entity_gpu(&library, Capacities::for_cap(library.largest_rig(), 64), 64);
     let mut frame = Frame::new(&gpu.device);
     let case = Case {
         name: "pig cold saddled",
         entity: "minecraft:pig",
         layers: &[
-            ("geometry.pig.cold", "minecraft:entity/pig/pig_cold"),
-            (
-                "geometry.pig.saddle",
-                "minecraft:entity/equipment/pig_saddle/saddle",
-            ),
+            ("geometry.pig.v3", "bedrock:entity/saddle_v2"),
+            ("geometry.pig.v3", "bedrock:entity/pig/pig_cold"),
         ],
         baby: false,
     };
-    let placed = place(&case, &pack, &library);
+    let placed = place(&case, pack, &library);
     let alone = |mask: u8| StateRecord {
         layer_mask: mask,
         ..placed.state
     };
     let distance = placed.height * projection_scale() / 60.0;
     let mut on_surface = 0usize;
-    let mut tied = 0usize;
+    let mut behind = 0usize;
     for step in 0..YAWS {
         let yaw = step as f32 * 360.0 / YAWS as f32 + 7.0;
         let view = camera(placed.height, distance, 30.0, [0.0, 0.0]);
         let mut draw =
             |state: &StateRecord| render(&gpu, &mut entity_gpu, &mut frame, state, yaw, &view, 0.0);
-        let body = draw(&alone(0b01));
-        let saddle = draw(&alone(0b10));
+        let saddle = draw(&alone(0b01));
+        let body = draw(&alone(0b10));
+        let both = draw(&alone(0b11));
+        let nearest: Vec<f32> = saddle
+            .depth
+            .iter()
+            .zip(&body.depth)
+            .map(|(a, b)| a.max(*b))
+            .collect();
+        let misplaced = both
+            .depth
+            .iter()
+            .zip(&nearest)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(misplaced, 0, "both layers at the yaw {yaw}");
         for (index, (near, far)) in saddle.depth.iter().zip(&body.depth).enumerate() {
             if saddle.albedo[index * 4 + 3] == 0 || body.albedo[index * 4 + 3] == 0 {
                 continue;
             }
             on_surface += usize::from((near - far).abs() <= far * 1e-4);
-            tied += usize::from(near == far);
+            behind += usize::from(near <= far && (near - far).abs() <= far * 1e-4);
         }
     }
     println!(
-        "{}: {on_surface} saddle pixels on the surface of the body, {tied} at its depth",
+        "{}: {on_surface} saddle pixels on the surface of the body, {behind} not in front of it",
         gpu.name
     );
     assert!(
         on_surface > 100,
         "the saddle lies on the surface of the body"
     );
-    assert_eq!(tied, 0, "no saddle pixel has the depth of the body");
+    assert_eq!(behind, 0, "each saddle pixel is in front of the body");
 }

@@ -13,7 +13,7 @@ sources:
   - README.md
   - AGENTS.md
   - CLAUDE.md
-  - xtask/src/checks.rs
+  - xtask/src/layer_dependencies.rs
   - docs/minecraft-bevy-sharding-architecture.md
   - examples/README.md
   - examples/dependencies.json
@@ -36,7 +36,7 @@ sources:
   - crates/render/gui/mcrs_minecraft_font/Cargo.toml
 verified:
   snapshot: "26.4"
-  commit: 22ed9f4ad
+  commit: d1a1c17d2
   date: 2026-12-23
 ---
 import { fact } from '~/lib/facts.mjs';
@@ -60,7 +60,7 @@ mcrs is a repository of {fact('crates')} crates, sorted into eight layers. Each 
 
 Every crate lives under [`crates/`](https://github.com/PfauLabs/mcrs/tree/main/crates), in the folder of its layer: `crates/<layer>/<group>/<crate>`, where layer 4 is split into `data` and `rules`. Fixtures and developer tools live in `tools/`, outside the layers. A crate specific to the game is named `mcrs_minecraft_<name>`. A crate for a concept that does not depend on the game is named `mcrs_<name>`, such as `mcrs_molang` and `mcrs_voxel`. The [crate map](/docs/en/crates/overview/) lists every crate with its layer.
 
-Bevy is an optional feature below layer 5, and tokio is optional below layer 3, because only the network layer talks to tokio. CI checks some boundaries through `layers` in `xtask/src/checks.rs`. The check keeps game data out of `mcrs_minecraft_protocol` and `mcrs_minecraft_network`, and keeps the network, client and server out of model baking, item icons and entity rendering. It also keeps the packet edge out of the inventory gameplay crates, and server crates out of the inventory crates a client uses, such as `mcrs_minecraft_inventory_client` and `mcrs_minecraft_inventory_predict`.
+Bevy is an optional feature below layer 5, and tokio is optional below layer 3, because only the network layer talks to tokio. CI checks some boundaries with `layer-dependencies` (`xtask/src/layer_dependencies.rs`): a crate under `crates/` must not depend on a crate of a higher layer. Thus a wire or network crate cannot link a game data crate, and a rendering crate cannot depend on a network or engine crate. No automatic check confirms the finer boundaries, such as the ones between the inventory crates.
 
 The engine is split by data ownership; the [crate map](/docs/en/crates/overview/) gives the current boundaries.
 
@@ -82,9 +82,9 @@ If you come from Paper, think of a kernel as the logic of a vanilla system with 
 
 ## What "a set of parts" means today
 
-The project aims for "Minecraft as a set of crates". This is how far that goes on 2026-12-22.
+The project aims for "Minecraft as a set of crates". This is how far that goes on 2026-12-23.
 
-In CI, {fact('crates_no_bevy')} packages build without Bevy, and a check in `xtask/src/checks.rs` fails when a crate below layer 5 requires Bevy. {fact('crates_no_std')} packages also build without std, for the target `wasm32v1-none`, and {fact('crates_wasm32')} build for a browser, for the target `wasm32-unknown-unknown`.
+The layer rule makes Bevy optional below layer 5, and a new library crate starts as `no_std` where its dependencies allow it. No automatic check confirms that a crate builds without Bevy, without std or for a browser. Read its manifest and build it for your target.
 
 The crates are not published on crates.io. One thing blocks that: some crates embed files from outside their folder.[^321] A git dependency works, and [Use the crates in your project](/docs/en/crates/use-as-library/) covers that route.
 

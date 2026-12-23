@@ -5,9 +5,10 @@ use mcrs_minecraft_protocol::configuration::{ClientboundRegistryData, Entry};
 use mcrs_minecraft_protocol::frame::Translated;
 use mcrs_minecraft_protocol::nbt::nbt_tag::NbtTag;
 use mcrs_minecraft_protocol::nbt::without_nbt_budget;
-use mcrs_minecraft_protocol::{Decode, Encode};
+use mcrs_minecraft_protocol::{Decode, Encode, record_packets};
 use mcrs_minecraft_protocol_clientbound::packet_ids::v775 as clientbound_v775;
 use mcrs_minecraft_protocol_clientbound::packet_ids::v776 as clientbound_v776;
+use mcrs_minecraft_protocol_translation_core::Edits;
 use mcrs_minecraft_protocol_translation_core::{
     Frame, HopContext, Phase, Records, Schema, SessionState, Settings,
 };
@@ -136,10 +137,15 @@ fn registry_down(registry: &'static str, source: &str) -> (NbtTag, u64) {
         &mut state,
         Phase::Configuration,
         frame,
-        &mut Records { buf: &mut buf },
+        &mut Records {
+            buf: &mut buf,
+            edits: &mut Edits::default(),
+        },
     );
     assert_eq!(written.unwrap(), Translated::Written, "{source}");
-    let (id, body) = split(&buf[4..]);
+    let mut records = record_packets(&buf);
+    let (id, body) = split(records.next().unwrap().unwrap());
+    assert_eq!(records.next(), None, "one record");
     assert_eq!(
         id,
         clientbound_v775::configuration_clientbound::REGISTRY_DATA

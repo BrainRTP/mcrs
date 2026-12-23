@@ -4,11 +4,12 @@ use mcrs_minecraft_protocol::frame::Translated;
 use mcrs_minecraft_protocol::{Decode, Encode, VarInt};
 use mcrs_minecraft_protocol_clientbound::packet_ids::v775 as clientbound_v775;
 use mcrs_minecraft_protocol_clientbound::packet_ids::v778 as clientbound_v778;
+use mcrs_minecraft_protocol_translation::TranslationBuffers;
 use mcrs_minecraft_protocol_translation::{Hop, Session, down, session_down};
 use mcrs_minecraft_protocol_translation_core::{Phase, Settings};
 use mcrs_minecraft_resource::ResourceLocation;
 
-use crate::capture::{Record, capture, split};
+use crate::capture::{Record, capture, packets};
 use crate::play::{id, var_int};
 
 fn login_finished(protocol: i32) -> Vec<u8> {
@@ -22,21 +23,10 @@ fn login_finished(protocol: i32) -> Vec<u8> {
         .unwrap()
 }
 
-fn records(records: &[u8]) -> Vec<(i32, Vec<u8>)> {
-    let mut rest = records;
-    let mut packets = Vec::new();
-    while let Some((length, tail)) = rest.split_first_chunk::<4>() {
-        let length = usize::try_from(u32::from_be_bytes(*length)).unwrap();
-        let (packet, tail) = tail.split_at_checked(length).unwrap();
-        packets.push(split(packet));
-        rest = tail;
-    }
-    packets
-}
-
 #[test]
 fn the_route_of_775_cuts_the_session_id_and_then_translates_the_configuration() {
     let route = Hop::V775.route();
+    let mut buffers = TranslationBuffers::default();
     let mut session = Hop::V775.session(Settings::default()).unwrap();
 
     let mut packet = Vec::new();
@@ -46,11 +36,11 @@ fn the_route_of_775_cuts_the_session_id_and_then_translates_the_configuration() 
     packet.extend(login_finished(776));
     let mut out = BytesMut::new();
     assert_eq!(
-        down(route, &mut session, &packet, &mut out).unwrap(),
+        down(route, &mut session, &packet, &mut out, &mut buffers).unwrap(),
         Translated::Written
     );
     assert_eq!(
-        records(&out),
+        packets(&out),
         [(
             clientbound_v775::login_clientbound::LOGIN_FINISHED,
             login_finished(775)
@@ -73,8 +63,8 @@ fn the_route_of_775_cuts_the_session_id_and_then_translates_the_configuration() 
         .unwrap();
     tags.encode(&mut packet).unwrap();
     let mut out = BytesMut::new();
-    down(route, &mut session, &packet, &mut out).unwrap();
-    let [(id, body)] = &records(&out)[..] else {
+    down(route, &mut session, &packet, &mut out, &mut buffers).unwrap();
+    let [(id, body)] = &packets(&out)[..] else {
         panic!("one update_tags record");
     };
     assert_eq!(
@@ -95,17 +85,18 @@ fn the_route_of_775_cuts_the_session_id_and_then_translates_the_configuration() 
 
 fn deliver(session: &mut Session, id: i32, body: &[u8]) -> Vec<(i32, Vec<u8>)> {
     let route = Hop::V775.route();
+    let mut buffers = TranslationBuffers::default();
     let packet = [var_int(id), body.to_vec()].concat();
     let mut out = BytesMut::new();
-    if down(route, session, &packet, &mut out).unwrap() == Translated::Unchanged {
+    if down(route, session, &packet, &mut out, &mut buffers).unwrap() == Translated::Unchanged {
         return vec![(id, body.to_vec())];
     }
     let mut delivered = Vec::new();
-    for (marked, body) in records(&out) {
+    for (marked, body) in packets(&out) {
         let packet = [var_int(marked), body].concat();
         let mut out = BytesMut::new();
-        session_down(route, session, &packet, &mut out).unwrap();
-        delivered.extend(records(&out));
+        session_down(route, session, &packet, &mut out, &mut buffers).unwrap();
+        delivered.extend(packets(&out));
     }
     delivered
 }

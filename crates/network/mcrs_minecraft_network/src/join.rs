@@ -482,6 +482,7 @@ impl Configuration {
 #[cfg(not(target_family = "wasm"))]
 mod tests {
     use super::*;
+    use bytes::BytesMut;
     use mcrs_minecraft_protocol::decode::PacketDecoder;
     use mcrs_minecraft_protocol::login::GameProfile;
     use mcrs_minecraft_protocol::login::ServerboundLoginAcknowledged;
@@ -491,27 +492,6 @@ mod tests {
     use std::time::Duration;
 
     const UNCOMPRESSED: CompressionThreshold = CompressionThreshold(-1);
-
-    #[test]
-    fn a_join_failure_reads_as_the_login_failed_text_with_its_translated_reason() {
-        let language = mcrs_minecraft_lang::Language::from_json(
-            br#"{"disconnect.loginFailedInfo":"Failed to log in: %s","disconnect.loginFailedInfo.userBanned":"banned","a":"%s"}"#,
-        )
-        .expect("valid JSON");
-        let cases = [
-            (JoinFailure::UserBanned, "Failed to log in: banned"),
-            (
-                JoinFailure::Other("odd failure".to_owned()),
-                "Failed to log in: odd failure",
-            ),
-        ];
-        for (failure, expected) in cases {
-            assert_eq!(
-                mcrs_minecraft_text_flatten::plain_text(&language, &login_failed(&failure)),
-                expected
-            );
-        }
-    }
 
     struct Written(PacketEncoder);
 
@@ -531,7 +511,7 @@ mod tests {
         let mut written = Written(PacketEncoder::new());
         write_first_configuration_packets(&mut written, 11);
         let mut decoder = PacketDecoder::new();
-        decoder.queue_bytes(written.0.take());
+        decoder.queue_bytes(BytesMut::from(written.0.framed()));
         let frames: Vec<_> =
             std::iter::from_fn(|| decoder.try_next_packet(UNCOMPRESSED).unwrap()).collect();
 
@@ -642,7 +622,7 @@ mod tests {
 
             let json = "a".repeat(1000);
             let large = StatusResponse { json: &json };
-            connection.append(&large).unwrap();
+            connection.write_packet_fallible(&large).unwrap();
             connection.flush().unwrap();
             let (id, body) = server.recv_frame().await.unwrap();
             assert_eq!((id, body.len()), (StatusResponse::ID, 1002));

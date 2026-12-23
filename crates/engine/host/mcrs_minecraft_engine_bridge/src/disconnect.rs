@@ -2,121 +2,74 @@ use bevy_app::{App, Plugin};
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::lifecycle::Remove;
-use bevy_ecs::message::MessageWriter;
 use bevy_ecs::observer::On;
 use bevy_ecs::system::{Commands, Query, ResMut};
-use mcrs_minecraft_engine_bus::{OutboundPlayerPacket, broadcast_message};
 use mcrs_minecraft_engine_connection::ServerSideConnection;
-use mcrs_minecraft_engine_session::{
-    Place, PlayerSession, Session, SessionAnchors, SessionPlacement,
-};
-use mcrs_minecraft_protocol::uuid::Uuid;
+use mcrs_minecraft_engine_session::{PlayerSession, Session, SessionAnchors, SessionPlacement};
 
-use crate::bridge_queue::OutboundQueue;
 use crate::dim_inputs::DimInputs;
-use crate::session::{HostAnchorRef, SessionConnection};
+use crate::session::HostAnchorRef;
 use mcrs_minecraft_engine_channel::ToDim;
-use mcrs_minecraft_engine_shared::{
-    GameProfile, InboundPlayerDespawn, player_display_name, presence_text,
-};
-
-pub type LeavingSessions<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static Session,
-        &'static mut SessionPlacement,
-        Option<&'static SessionConnection>,
-        Option<&'static GameProfile>,
-    ),
->;
+use mcrs_minecraft_engine_connection::server_side_connection_event::Leave;
+use mcrs_minecraft_engine_shared::{GameProfile, InboundPlayerDespawn};
 
 #[derive(Component, Debug)]
 pub struct Departing {
-    pub id: Uuid,
-    pub name: String,
     pub dim: Entity,
     pub session: PlayerSession,
+    pub profile: GameProfile,
 }
 
 #[cfg_attr(
     feature = "telemetry-tracy",
     tracing::instrument(name = "disconnect::on_player_disconnect", skip_all)
 )]
-pub fn on_player_disconnect(
+fn on_player_disconnect(
     trigger: On<Remove<ServerSideConnection>>,
-    connection_refs: Query<&HostAnchorRef>,
-    mut sessions: LeavingSessions,
+    connections: Query<&HostAnchorRef>,
+    sessions: Query<(&Session, &SessionPlacement, Option<&GameProfile>)>,
     mut dim_channels: ResMut<DimInputs>,
     mut commands: Commands,
 ) {
-    let Ok(host_anchor_ref) = connection_refs.get(trigger.event().entity) else {
+    let Ok(&HostAnchorRef(host_anchor)) = connections.get(trigger.event().entity) else {
         return;
     };
-    process_disconnect(
-        host_anchor_ref.0,
-        sessions.reborrow(),
-        &mut dim_channels,
-        commands.reborrow(),
-    );
-}
-
-pub fn process_disconnect(
-    host_anchor: Entity,
-    mut sessions: LeavingSessions,
-    dim_channels: &mut DimInputs,
-    mut commands: Commands,
-) {
-    let Ok((session, mut placement, connection, profile)) = sessions.get_mut(host_anchor) else {
+    commands.entity(host_anchor).try_despawn();
+    let Ok((&Session(session), placement, profile)) = sessions.get(host_anchor) else {
         return;
     };
-
-    let releasing = despawn_from_dim(session.0, placement.place(), dim_channels);
-    if placement.place().in_world()
-        && let Some(profile) = profile
-        && let Some(dim) = releasing
-    {
+    let place = placement.place();
+    let Some(dim) = place.dim() else {
+        return;
+    };
+    let releasing =
+        dim_channels.send_control(dim, ToDim::Despawn(InboundPlayerDespawn { session }));
+    if !place.in_world() {
+        return;
+    }
+    let Some(profile) = profile.cloned() else {
+        return;
+    };
+    if releasing {
         commands.spawn(Departing {
-            id: profile.id,
-            name: profile.username.clone(),
             dim,
-            session: session.0,
+            session,
+            profile,
         });
-    }
-    placement.set(Place::Unplaced);
-
-    if let Some(connection) = connection
-        && let Ok(mut socket_entity) = commands.get_entity(connection.entity())
-    {
-        socket_entity.try_remove::<OutboundQueue>();
-    }
-
-    if let Ok(mut anchor_entity) = commands.get_entity(host_anchor) {
-        anchor_entity.try_despawn();
+    } else {
+        commands.trigger(Leave { profile });
     }
 }
 
-pub fn despawn_from_dim(
-    session: PlayerSession,
-    place: Place,
-    dim_channels: &mut DimInputs,
-) -> Option<Entity> {
-    place.dim().filter(|&dim| {
-        dim_channels.send_control(dim, ToDim::Despawn(InboundPlayerDespawn { session }))
-    })
-}
-
-fn announce_leave(
+fn report_leave(
     removed: On<Remove<Departing>>,
     departing: Query<&Departing>,
-    mut broadcasts: MessageWriter<OutboundPlayerPacket>,
+    mut commands: Commands,
 ) {
     if let Ok(departing) = departing.get(removed.event().entity) {
-        let text = presence_text(
-            player_display_name(&departing.name, departing.id),
-            "multiplayer.player.left",
-        );
-        broadcasts.write_batch(broadcast_message(&text));
+        commands.trigger(Leave {
+            profile: departing.profile.clone(),
+        });
     }
 }
 
@@ -125,8 +78,7 @@ pub struct DisconnectProtocolPlugin;
 impl Plugin for DisconnectProtocolPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SessionAnchors>();
-        app.add_message::<OutboundPlayerPacket>();
         app.add_observer(on_player_disconnect);
-        app.add_observer(announce_leave);
+        app.add_observer(report_leave);
     }
 }

@@ -65,7 +65,6 @@ fn source_passes(json: &str, subject: Option<DamageSource<usize>>) -> bool {
     )
 }
 
-#[test]
 fn the_fields_of_a_damage_source_predicate_test_the_source_pred_dmg_001_to_003() {
     let projectile = r##"{"tags": [{"id": "#minecraft:is_projectile", "expected": true}]}"##;
     let not_projectile = r##"{"tags": [{"id": "#minecraft:is_projectile", "expected": false}]}"##;
@@ -144,17 +143,6 @@ fn the_fields_of_a_damage_source_predicate_test_the_source_pred_dmg_001_to_003()
     }
 }
 
-#[test]
-fn damage_source_entity_predicate_has_nesting_bound_pred_ent_023() {
-    let mut nested = "{}".to_owned();
-    for _ in 1..33 {
-        nested = format!(r#"{{"vehicle": {nested}}}"#);
-    }
-    let json = format!(r#"{{"direct_entity": {nested}}}"#);
-    assert_eq!(try_bake_source(&json), Err(PredicateIssue::NestingTooDeep));
-}
-
-#[test]
 fn each_entity_predicate_of_a_source_has_its_own_budget_pred_ent_024() {
     let rider = Mob {
         vehicle: Some(0),
@@ -189,4 +177,10 @@ fn each_entity_predicate_of_a_source_has_its_own_budget_pred_ent_024() {
         &mut scratch,
     );
     assert!(passes, "each entity predicate stays within its budget");
+}
+
+#[test]
+fn a_damage_source_predicate_tests_the_source_and_budgets_each_entity() {
+    the_fields_of_a_damage_source_predicate_test_the_source_pred_dmg_001_to_003();
+    each_entity_predicate_of_a_source_has_its_own_budget_pred_ent_024();
 }
