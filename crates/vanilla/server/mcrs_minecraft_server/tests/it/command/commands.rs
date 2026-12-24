@@ -1565,7 +1565,7 @@ fn a_forked_chain_keeps_its_fork(server: &mut PlayServer, op: Entity) {
 }
 
 fn execute_in_moves_the_source_player(server: &mut PlayServer, op: Entity) {
-    use mcrs_minecraft_protocol_clientbound::{PositionFlag as F, PositionFlags};
+    use mcrs_minecraft_core::RelativeFlags;
     let overworld = server.dim;
     let nether = host_app::label_of(&server.app, "minecraft:the_nether");
 
@@ -1587,11 +1587,7 @@ fn execute_in_moves_the_source_player(server: &mut PlayServer, op: Entity) {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        flags,
-        [PositionFlags::from_iter([F::XRot, F::YRot])],
-        "the position is absolute"
-    );
+    assert_eq!(flags, [RelativeFlags::ROTATION], "the position is absolute");
     assert_eq!(
         chats(&packets),
         [moved_to(
