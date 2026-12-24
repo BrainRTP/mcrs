@@ -3424,6 +3424,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "genbench"
+version = "0.6.0"
+dependencies = [
+ "mcrs_minecraft_region_file",
+ "mcrs_voxel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "gethostname"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6478,6 +6489,7 @@ dependencies = [
  "mcrs_minecraft_anvil",
  "mcrs_minecraft_assets",
  "mcrs_minecraft_block",
+ "mcrs_minecraft_chunk",
  "mcrs_minecraft_chunk_key",
  "mcrs_minecraft_command",
  "mcrs_minecraft_core",
@@ -6932,6 +6944,7 @@ dependencies = [
  "mcrs_minecraft_chunk_key",
  "mcrs_minecraft_engine_bus",
  "mcrs_minecraft_engine_cells",
+ "mcrs_minecraft_engine_column_lifecycle",
  "mcrs_minecraft_engine_columns",
  "mcrs_minecraft_engine_session",
  "mcrs_minecraft_heightmap",
@@ -9618,7 +9631,6 @@ dependencies = [
  "mcrs_minecraft_volume_paletted",
  "mcrs_minecraft_voxel_shape",
  "mcrs_voxel",
- "rayon",
  "rustc-hash 2.1.1",
  "tracing",
 ]
