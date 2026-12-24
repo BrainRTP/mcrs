@@ -1,5 +1,7 @@
 use crate::mock_connection::{bring_client_to, make_mock_raw_connection};
+use crate::world::world_server::tick_until;
 use mcrs_minecraft_engine_bus::{OutboundPlayerPacket, PacketPayload, PacketTarget};
+use mcrs_minecraft_engine_columns::ColumnStoreLink;
 use mcrs_minecraft_engine_connection::ServerSideConnection;
 use mcrs_minecraft_engine_shared::{
     DefaultOpLevel, GameProfile, InboundPlayerDespawn, InboundPlayerPacket, InboundPlayerSpawn,
@@ -41,6 +43,7 @@ use mcrs_minecraft_engine_packet_events::{PacketDispatcher, Received};
 use mcrs_minecraft_engine_player_flow::PersistedSnapshotExt;
 use mcrs_minecraft_engine_player_state::TeleportSync;
 use mcrs_minecraft_engine_registries::EnabledFeatures;
+use mcrs_minecraft_engine_section::ColumnIndex;
 use mcrs_minecraft_engine_server::drain_dim_spawn_queue;
 use mcrs_minecraft_engine_server::take_dim_outputs;
 use mcrs_minecraft_engine_session::{
@@ -48,6 +51,7 @@ use mcrs_minecraft_engine_session::{
 };
 use mcrs_minecraft_engine_tick::{PaceEdit, TickPace};
 use mcrs_minecraft_game_mode::{GameMode, PlayerGameMode};
+use mcrs_minecraft_heightmap::SurfaceHeightmap;
 use mcrs_minecraft_light_engine::block_light::{BlockLightRegistry, block_light_registry};
 use mcrs_minecraft_mob_effect::{ActiveEffects, Effect, EffectDuration, EffectFlags};
 use mcrs_minecraft_mob_effect_key::mob_effect_keys::MobEffect;
@@ -60,6 +64,7 @@ use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundLogin;
 use mcrs_minecraft_protocol_serverbound::serverbound::ServerboundPlayerLoaded;
 use mcrs_minecraft_text::Text;
 use mcrs_minecraft_vanilla_light::LightingPlugin;
+use mcrs_voxel::ColumnPos;
 
 pub fn add_assets(app: &mut App) {
     let roots = mcrs_minecraft_assets::packs::PackRoots {
@@ -160,6 +165,22 @@ pub fn sub_app(app: &mut App, label: Entity) -> &mut SubApp {
 
 pub fn world(app: &mut App, label: Entity) -> &mut World {
     sub_app(app, label).world_mut()
+}
+
+fn has_heightmaps(world: &mut World, column: ColumnPos) -> bool {
+    let slot = world
+        .query::<&ColumnIndex>()
+        .single(world)
+        .ok()
+        .and_then(|index| index.get(&column))
+        .map(|slot| slot.entity);
+    slot.is_some_and(|entity| world.get::<SurfaceHeightmap>(entity).is_some())
+}
+
+pub fn leave_missing_columns_unanswered(app: &mut App, label: Entity) {
+    world(app, label)
+        .resource_mut::<ColumnStoreLink>()
+        .generate_through_world();
 }
 
 pub fn sub_apps(app: &mut App) -> Vec<&mut SubApp> {
@@ -267,6 +288,21 @@ impl PlayServer {
         materialise_sub_apps(&mut app, dimensions);
         let dim = label_of(&app, dimensions[0].0);
         Self { app, dim }
+    }
+
+    pub fn leave_missing_columns_unanswered(&mut self, dim: Entity) {
+        leave_missing_columns_unanswered(&mut self.app, dim);
+    }
+
+    pub fn land_stored_columns(&mut self, columns: impl IntoIterator<Item = ColumnPos>) {
+        for column in columns {
+            tick_until(
+                &mut self.app,
+                self.dim,
+                "the landing of a column",
+                |world| has_heightmaps(world, column),
+            );
+        }
     }
 
     pub fn connect(&mut self, anchor: Entity) -> (Entity, OutboundReceiver) {
