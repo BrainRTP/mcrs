@@ -67,8 +67,6 @@ fn single_player_receives_exact_custom_payload_bytes() {
                 channel: channel.clone(),
                 data: data.clone(),
             },
-            session,
-            epoch: 0,
         });
 
     run_system(&mut world, bridge_outbound);
@@ -105,8 +103,6 @@ fn broadcast_shares_encoded_custom_payload_across_players() {
                 channel: channel.clone(),
                 data: data.clone(),
             },
-            session: PlayerSession(0),
-            epoch: 0,
         });
 
     run_system(&mut world, bridge_outbound);
@@ -140,8 +136,6 @@ fn oversized_and_brand_custom_payloads_fail_without_corrupting_session() {
                 channel,
                 data: oversized,
             },
-            session,
-            epoch: 0,
         });
         messages.write(OutboundPlayerPacket {
             target: PacketTarget::SinglePlayer(session),
@@ -149,8 +143,6 @@ fn oversized_and_brand_custom_payloads_fail_without_corrupting_session() {
                 channel: BRAND_CHANNEL.into(),
                 data: Bytes::from_static(b"bad"),
             },
-            session,
-            epoch: 0,
         });
         messages.write(OutboundPlayerPacket {
             target: PacketTarget::SinglePlayer(session),
@@ -158,8 +150,6 @@ fn oversized_and_brand_custom_payloads_fail_without_corrupting_session() {
                 channel: valid_channel.clone(),
                 data: valid_data.clone(),
             },
-            session,
-            epoch: 0,
         });
     }
 

@@ -5,8 +5,9 @@ use bevy_ecs::lifecycle::Add;
 use bevy_ecs::message::Messages;
 use bevy_ecs::observer::On;
 use bevy_ecs::prelude::Commands;
+use bevy_ecs::query::With;
 use bevy_ecs::resource::Resource;
-use bevy_ecs::system::{Local, Populated, Query, Res, ResMut};
+use bevy_ecs::system::{EntityCommands, Local, Populated, Query, Res, ResMut};
 use bevy_ecs::world::World;
 
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
@@ -18,6 +19,7 @@ pub type BridgeFrames = SharedFrames<Transform>;
 pub struct PendingConnections {
     connections: Vec<Entity>,
     visiting: Vec<Entity>,
+    leaving: Vec<Entity>,
 }
 
 #[cfg_attr(
@@ -62,7 +64,6 @@ use mcrs_minecraft_protocol::common::{
     ClientboundPayload, ClientboundRawPayload, MAX_CLIENTBOUND_PAYLOAD,
 };
 use mcrs_minecraft_protocol::frame::PacketLife;
-use mcrs_minecraft_protocol::game::ClientboundDisconnect;
 use mcrs_minecraft_protocol::{Bounded, Encode, ErrorKind, Packet, RawBytes, WritePacket};
 use mcrs_minecraft_protocol_clientbound::clientbound::{
     ClientboundCustomPayload, ClientboundPing, ClientboundPlayerChat, ClientboundPlayerInfoUpdate,
@@ -72,7 +73,8 @@ use mcrs_minecraft_protocol_translation::Transform;
 use mcrs_minecraft_text::Text;
 use std::borrow::Cow;
 use std::mem;
-use tracing::{trace, warn};
+use std::slice;
+use tracing::{debug, trace, warn};
 
 use crate::bridge_queue::{
     EncodedPacket, OutboundQueue, QueuedPacket, payload_changes_prediction, payload_kind,
@@ -82,7 +84,9 @@ use crate::player_chat_index::encode_body;
 use crate::probes::Probes;
 use crate::session::{HostAnchorRef, SessionConnection};
 use mcrs_minecraft_engine_bus::{OutboundPlayerPacket, PacketPayload, PacketTarget};
-use mcrs_minecraft_engine_session::{Place, Session, SessionAnchors, SessionPlacement};
+use mcrs_minecraft_engine_session::{
+    Place, PlayerSession, Session, SessionAnchors, SessionPlacement,
+};
 use mcrs_minecraft_engine_shared::InboundPlayerPacket;
 use mcrs_minecraft_move_validate::{Action, PingLimits, PlayPings, Report, Verdict};
 
@@ -115,10 +119,10 @@ type PlacedSessions<'w, 's> = Query<
     'w,
     's,
     (
-        &'static Session,
         &'static mut SessionPlacement,
         Option<&'static SessionConnection>,
     ),
+    With<Session>,
 >;
 
 pub fn bridge_outbound(
@@ -135,7 +139,7 @@ pub fn bridge_outbound(
     for msg in messages.drain() {
         telemetry.outbound_messages_consumed_total += 1;
         recipients.clear();
-        attach_and_resolve(
+        resolve_recipients(
             &msg,
             &anchors,
             sessions.reborrow(),
@@ -176,7 +180,7 @@ pub fn bridge_outbound(
     }
 }
 
-fn attach_and_resolve(
+fn resolve_recipients(
     msg: &OutboundPlayerPacket,
     anchors: &SessionAnchors,
     mut sessions: PlacedSessions,
@@ -184,57 +188,56 @@ fn attach_and_resolve(
     recipients: &mut Vec<Entity>,
     telemetry: &mut BridgeTelemetry,
 ) {
-    let takes_broadcasts = |placement: &SessionPlacement,
-                            connection: Option<&SessionConnection>| {
-        connection.is_none_or(|connection| in_play(placement, states.get(connection.entity()).ok()))
+    let disconnects = matches!(msg.data, PacketPayload::Disconnect { .. });
+    let reached = |placement: &SessionPlacement, connection: Option<&SessionConnection>| {
+        let connection = connection?.entity();
+        (disconnects || in_play(placement, states.get(connection).ok())).then_some(connection)
     };
-    let mut add = |connection: Option<&SessionConnection>| match connection {
-        Some(connection) => recipients.push(connection.entity()),
-        None => telemetry.outbound_no_queue_total += 1,
-    };
-    match &msg.target {
-        PacketTarget::SinglePlayer(target) => {
-            let Some(anchor) = anchors.get(*target) else {
-                return;
-            };
-            let Ok((session, mut placement, connection)) = sessions.get_mut(anchor) else {
-                return;
-            };
-            if session.0 == msg.session && msg.epoch == placement.epoch() {
-                if let (PacketPayload::PlayerLogin(_), Place::Joining(dim)) =
-                    (&msg.data, placement.place())
-                {
-                    placement.set(Place::InDim(dim));
-                }
-                add(connection);
-            }
-        }
-        PacketTarget::AllInDim(dim_entity) => {
-            for (_, placement, connection) in &sessions {
-                if placement.place().attached() == Some(*dim_entity)
-                    && takes_broadcasts(placement, connection)
-                {
-                    add(connection);
-                }
-            }
+    let named = match &msg.target {
+        PacketTarget::SinglePlayer(session) => slice::from_ref(session),
+        PacketTarget::PlayerSet(set) => set.as_slice(),
+        PacketTarget::AllInDim(dim) => {
+            recipients.extend(
+                sessions
+                    .iter()
+                    .filter(|(placement, _)| {
+                        let place = placement.place();
+                        place.in_world() && place.dim() == Some(*dim)
+                    })
+                    .filter_map(|(placement, connection)| reached(placement, connection)),
+            );
+            return;
         }
         PacketTarget::AllPlayers => {
-            for (_, placement, connection) in &sessions {
-                if takes_broadcasts(placement, connection) {
-                    add(connection);
-                }
-            }
+            recipients.extend(
+                sessions
+                    .iter()
+                    .filter_map(|(placement, connection)| reached(placement, connection)),
+            );
+            return;
         }
-        PacketTarget::PlayerSet(set) => {
-            for &target in set {
-                if let Some(anchor) = anchors.get(target)
-                    && let Ok((_, placement, connection)) = sessions.get(anchor)
-                    && takes_broadcasts(placement, connection)
-                {
-                    add(connection);
-                }
-            }
+    };
+    for &session in named {
+        if session == PlayerSession::SERVER {
+            continue;
         }
+        let mut place = None;
+        if let Some(anchor) = anchors.get(session)
+            && let Ok((mut placement, connection)) = sessions.get_mut(anchor)
+        {
+            if let (PacketPayload::PlayerLogin(_), Place::Joining(dim)) =
+                (&msg.data, placement.place())
+            {
+                placement.set(Place::InDim(dim));
+            }
+            if let Some(connection) = reached(&placement, connection) {
+                recipients.push(connection);
+                continue;
+            }
+            place = Some(placement.place());
+        }
+        telemetry.outbound_undelivered_total += 1;
+        debug!(?session, ?place, "a packet for a player was dropped");
     }
 }
 
@@ -287,11 +290,14 @@ fn push_to_connection(
     packet: QueuedPacket,
 ) {
     let Ok(mut queue) = queues.get_mut(connection) else {
-        telemetry.outbound_no_queue_total += 1;
+        telemetry.outbound_undelivered_total += 1;
         return;
     };
     if queue.total_len() == 0 {
         pending.connections.push(connection);
+    }
+    if matches!(packet, QueuedPacket::Disconnect { .. }) {
+        pending.leaving.push(connection);
     }
     queue.push_queued(packet);
 }
@@ -350,6 +356,7 @@ pub fn dispatch_encode(
 ) {
     every.extend(players.iter().map(|(entity, ..)| entity));
     pending.connections.clear();
+    leave_in_order(&mut every, &mut pending.leaving);
     dispatch_listed(
         players.reborrow(),
         placements,
@@ -383,10 +390,12 @@ pub fn dispatch_pending(
     let PendingConnections {
         connections,
         visiting,
+        leaving,
     } = &mut *pending;
     mem::swap(connections, visiting);
     visiting.sort_unstable();
     visiting.dedup();
+    leave_in_order(visiting, leaving);
     dispatch_listed(
         players.reborrow(),
         placements,
@@ -400,6 +409,17 @@ pub fn dispatch_pending(
         Flush::BetweenTicks,
     );
     visiting.clear();
+}
+
+fn leave_in_order(listed: &mut [Entity], leaving: &mut Vec<Entity>) {
+    if leaving.is_empty() {
+        return;
+    }
+    listed.sort_unstable_by_key(|&connection| {
+        let turn = leaving.iter().position(|&left| left == connection);
+        (turn.unwrap_or(leaving.len()), connection)
+    });
+    leaving.clear();
 }
 
 fn writer_wakes(runtime: Option<&NetworkRuntime>) -> WriterWakes {
@@ -456,9 +476,9 @@ fn dispatch_listed(
             continue;
         }
         write_queue(
-            entity,
+            commands.entity(entity),
             &mut queue,
-            &mut conn.raw,
+            &mut conn,
             telemetry,
             frames,
             buffers,
@@ -492,6 +512,7 @@ fn count_recipients(
                     frames,
                 );
             }
+            QueuedPacket::Disconnect { .. } => return,
             QueuedPacket::Payload(_) | QueuedPacket::Records(_) => {}
         }
     }
@@ -532,14 +553,16 @@ struct LayerOne<'a> {
 const PACKETS_KEPT_WHILE_IDLE: usize = 32;
 
 fn write_queue(
-    entity: Entity,
+    connection: EntityCommands,
     queue: &mut OutboundQueue,
-    raw: &mut RawConnection<Transform>,
+    conn: &mut ServerSideConnection,
     telemetry: &mut BridgeTelemetry,
     frames: &mut BridgeFrames,
     buffers: &mut ConnectionBuffers,
     mut layer_one: Option<LayerOne<'_>>,
 ) {
+    let entity = connection.id();
+    let raw = &mut conn.raw;
     if let Some(LayerOne { probes, at, .. }) = layer_one.as_mut()
         && queue.total_len() > 0
     {
@@ -561,6 +584,10 @@ fn write_queue(
         }
         {
             match queued {
+                QueuedPacket::Disconnect { cause, reason } => {
+                    conn.kick(connection, cause, reason);
+                    return;
+                }
                 QueuedPacket::PlayerChat(body) => {
                     telemetry.packets.count(PacketKind::Other);
                     let head = chat_index.head();
@@ -591,9 +618,7 @@ fn write_queue(
                 QueuedPacket::Payload(payload) => {
                     if matches!(
                         payload,
-                        PacketPayload::Respawn(_)
-                            | PacketPayload::PlayerLogin(_)
-                            | PacketPayload::Disconnect { .. }
+                        PacketPayload::Respawn(_) | PacketPayload::PlayerLogin(_)
                     ) {
                         raw.fence();
                     }
@@ -715,9 +740,10 @@ where
         PacketPayload::LevelEvent(p) => sink.write_packet_fallible(&p),
         PacketPayload::BlockChangedAck(p) => sink.write_packet_fallible(&p),
         PacketPayload::BlockDestruction(p) => sink.write_packet_fallible(&p),
-        PacketPayload::Disconnect { reason, .. } => {
-            sink.write_packet_fallible(&ClientboundDisconnect { reason })
-        }
+        PacketPayload::Disconnect { .. } => Err(mcrs_minecraft_protocol::Error::invalid(
+            "a disconnect reached the encoder instead of its connection",
+        )
+        .into()),
         PacketPayload::ChunkUnload(p) => sink.write_packet_fallible(&p),
         PacketPayload::EntityPosSync(p) => sink.write_packet_fallible(&p),
         PacketPayload::GameEvent(p) => sink.write_packet_fallible(&p),
@@ -924,7 +950,6 @@ mod tests {
 
     use crate::session::SessionBundle;
     use mcrs_minecraft_engine_bus::to_target;
-    use mcrs_minecraft_engine_session::PlayerSession;
     use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundSetTime;
 
     #[test]
@@ -947,7 +972,7 @@ mod tests {
                 let anchor = world
                     .spawn(SessionBundle::placed(
                         PlayerSession(session),
-                        SessionPlacement::new(Place::InDim(dim), 0),
+                        SessionPlacement::new(Place::InDim(dim)),
                     ))
                     .id();
                 world
