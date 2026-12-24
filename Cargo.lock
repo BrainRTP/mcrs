@@ -6429,7 +6429,6 @@ dependencies = [
  "mcrs_minecraft_engine_session",
  "mcrs_minecraft_engine_shared",
  "mcrs_minecraft_engine_tick",
- "mcrs_minecraft_move_report",
  "mcrs_minecraft_move_validate",
  "mcrs_minecraft_network",
  "mcrs_minecraft_protocol",
@@ -10088,14 +10087,11 @@ dependencies = [
 name = "mcrs_minecraft_move_validate"
 version = "0.6.0"
 dependencies = [
- "bevy_ecs",
  "criterion",
  "glam",
  "mcrs_minecraft_core",
- "mcrs_minecraft_move_report",
  "mcrs_minecraft_protocol",
  "mcrs_minecraft_wire",
- "proptest",
 ]
 
 [[package]]
@@ -11698,7 +11694,6 @@ dependencies = [
  "mcrs_minecraft_mob_effect_key",
  "mcrs_minecraft_mob_view",
  "mcrs_minecraft_motion_state",
- "mcrs_minecraft_move_validate",
  "mcrs_minecraft_nbt",
  "mcrs_minecraft_nbt_serde",
  "mcrs_minecraft_network",
