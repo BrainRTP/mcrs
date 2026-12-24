@@ -91,8 +91,8 @@ sources:
   - crates/engine/world/mcrs_minecraft_engine_world/src/server_loop.rs
 verified:
   snapshot: "26.4"
-  commit: d1a1c17d2
-  date: 2026-12-23
+  commit: f8fb518ba
+  date: 2026-12-24
 ---
 
 import Status from '~/components/Status.astro';
@@ -125,7 +125,7 @@ No row is a drop-in replacement, because mcrs has no Bukkit-like API, as [This i
 | `setCancelled(true)` | The `cancelled` field of the event, set in an observer that takes `mut` | <Status pr={636} state="partial" /> | Only `ChatEvent` and `CommandEvent`. A general mechanism with rollback of client prediction is <Status issue={283} /> |
 | `AsyncChatEvent` | `ChatEvent` with the fields `player`, `content` and `cancelled` | <Status pr={636} state="works" /> | `content` is a `Text` component, not a `String`. It fires before the broadcast, also for `/say`, `/me` and `/msg` |
 | `EventPriority` | System order: `.before()`, `.after()`, `SystemSet` such as `TickSet` | <Status issue={323} /> | Observers have no priority. An unordered conflict fails a test |
-| `AsyncPlayerPreLoginEvent`, `PlayerLoginEvent` | `Auth` and `Login` with the field `refusal` | <Status state="works" doc="crates/engine/host/mcrs_minecraft_engine_connection/src/server_side_connection_event.rs" /> | `Some(text)` refuses the player. See [Observe a login, a join and a leave](/docs/en/plugins/players/#observe-a-login-a-join-and-a-leave) |
+| `AsyncPlayerPreLoginEvent`, `PlayerLoginEvent` | `Auth` and `Login` with the field `refusal` | <Status state="works" doc="crates/engine/host/mcrs_minecraft_engine_connection/src/server_side_connection_event.rs" /> | `Some(LoginRefusal { cause, reason })` refuses the player. See [Observe a login, a join and a leave](/docs/en/plugins/players/#observe-a-login-a-join-and-a-leave) |
 | `PlayerJoinEvent`, `PlayerQuitEvent` | `Join` and `Leave`; the chat line is in `JoinAnnouncement` and `LeaveAnnouncement` | <Status state="works" doc="crates/engine/host/mcrs_minecraft_engine_connection/src/server_side_connection_event.rs" /> | `message = None` sends no line. The observer goes to the server app, not to a dimension |
 | `BlockBreakEvent`, `BlockPlaceEvent` | The public event `UseItemOnRequest` for a placement, and the public message `BlockBroken` for a block that a survival player broke | <Status issue={283} /> | No cancellable event yet. The break request is internal, and a placement can be refused only by replacing `VanillaBlockPlacePlugin`. See [Hook into block placing, breaking and drops](/docs/en/plugins/blocks/) |
 | `InventoryClickEvent`, `setCancelled(true)` | An observer of `RequestCheck` that calls `deny(Denial { source, code })`, or a `Gate` in the `SlotPolicy` of the holder | <Status pr={846} state="works" /> | A click arrives as an inventory request. The denial carries the request source of your plugin. A click on a menu button arrives as `EntryPressed`. See [Inventory](/docs/en/plugins/inventory/) |
@@ -158,7 +158,7 @@ No row is a drop-in replacement, because mcrs has no Bukkit-like API, as [This i
 | `ChunkGenerator` | A replaceable chunk source | <Status issue={281} /> | Today the generator is the vanilla one |
 | Saving the world, `world.save()` | No call. The server writes changed chunks to the region files on an autosave every 6000 ticks and on a clean shutdown | <Status state="works" /> | Saving is not a method that a plugin calls |
 | Boss bar | No boss bar object. A plugin sends the typed packet `ClientboundBossEvent` itself, with the values of `mcrs_minecraft_boss_bar` | <Status issue={247} /> | The server keeps no boss bar and does not decide who sees one |
-| `World.spawn` of a `TextDisplay`, an `ItemFrame` or an `ArmorStand` | `commands.spawn((TextDisplay, still_body(uuid, position, orientation), DisplayText(text)))` in a dimension world | <Status pr={1426} state="works" /> | Each value is one component of `mcrs_minecraft_engine_entity_data`: `insert` changes it and `despawn` removes the entity. The entity is not saved, so the plugin spawns it again after a restart. The example `examples/hologram` spawns one of each kind |
+| `World.spawn` of a `TextDisplay`, an `ItemFrame` or an `ArmorStand` | `commands.spawn((TextDisplay, still_body(uuid, position, orientation), DisplayText(text)))` in a dimension world | <Status pr={1426} state="works" /> | Each value is one component of `mcrs_minecraft_engine_entity_data`: `insert` changes it and `despawn` removes the entity. The entity is not saved, so the plugin spawns it again after a restart. See [Spawn a hologram or another still entity](/docs/en/plugins/still-entities/) |
 | Scoreboard | None. Only the planned owner of global state names scoreboards | <Status issue={154} /> | There is no scoreboard issue, and we found no code |
 
 ## Commands and permissions
@@ -183,9 +183,10 @@ No row is a drop-in replacement, because mcrs has no Bukkit-like API, as [This i
 | JVM | mcrs | State | Notes |
 |---|---|---|---|
 | Velocity `ProxyServer`, `@Subscribe` | A proxy library without Bevy: routing, online mode, modern forwarding, backend switch | <Status issue={296} /> | Not in the code yet |
-| Paper `proxies.velocity`, modern forwarding | The `forwarding` field of `ServerNetworkPlugin` with a `ForwardingSecret`. The binary reads `MCRS_FORWARDING` and `MCRS_FORWARDING_SECRET` | <Status pr={855} state="works" /> | [Connections and proxies](/docs/en/server/connections/#put-the-server-behind-velocity) says what the player gets and when the binary does not start |
-| Paper `proxies.proxy-protocol` | The `proxy_upstreams` field of `ServerNetworkPlugin`. The binary reads `MCRS_PROXY_UPSTREAMS`, IP addresses separated by commas | <Status pr={927} state="works" /> | [Connections and proxies](/docs/en/server/connections/#read-the-player-address-from-a-proxy-header) says which connections must send a header and what the server takes from it |
-| Online mode, Mojang authentication | The server binary runs in online mode unless `MCRS_ONLINE_MODE` is `off`. It checks each name with the session server | <Status pr={1259} state="works" /> | Both login forms work. [Who can join: accounts, old clients and limits](/docs/en/server/login/#check-players-with-online-mode) says what happens with online mode off |
+| Paper `proxies.velocity`, modern forwarding | The `login_mode` field of `ServerNetworkPlugin` with `LoginMode::Velocity(secret)`. The binary reads `MCRS_FORWARDING` and `MCRS_FORWARDING_SECRET` | <Status pr={855} state="works" /> | [Connections and proxies](/docs/en/server/connections/#put-the-server-behind-velocity) says what the player gets and when the binary does not start |
+| `settings.bungeecord` in `spigot.yml`, BungeeGuard | The `login_mode` field of `ServerNetworkPlugin` with `LoginMode::BungeeCord(trust)`. The binary reads `MCRS_FORWARDING` and `MCRS_FORWARDING_TOKENS` | <Status issue={1461} /> | [Connections and proxies](/docs/en/server/connections/#put-the-server-behind-bungeecord) says how to set up the proxy and what the unverified mode risks |
+| Paper `proxies.proxy-protocol` | The `upstreams` field of `ServerNetworkPlugin` with `Upstream::new(address).with_proxy_header()`. The binary reads `MCRS_PROXY_UPSTREAMS`, IP addresses separated by commas | <Status pr={927} state="works" /> | [Connections and proxies](/docs/en/server/connections/#read-the-player-address-from-a-proxy-header) says which connections must send a header and what the server takes from it |
+| Online mode, Mojang authentication | The `login_mode` field of `ServerNetworkPlugin`, `LoginMode::Online` by default. The server binary runs in online mode unless `MCRS_ONLINE_MODE` is `off` | <Status pr={1259} state="works" /> | Both login forms work. [Who can join: accounts, old clients and limits](/docs/en/server/login/#check-players-with-online-mode) says what happens with online mode off |
 | ViaVersion | Protocol translation at the network edge: clients of 1.21.4 to 26.3 join a server of the current release | <Status pr={1370} state="works" /> | The range comes from the decision <Status issue={537} />. See [Who can join: accounts, old clients and limits](/docs/en/server/login/#join-from-an-older-client) |
 | Plugin messaging channels, `sendPluginMessage` | `PacketPayload::CustomPayload { channel, data }` on the server and `register_custom_payload::<P>()` with `CustomPayload<P>` on the client | <Status pr={1378} state="works" /> | [Extend the client from a plugin](/docs/en/client/extend/#send-a-typed-payload-to-a-client-plugin) lists the limits |
 

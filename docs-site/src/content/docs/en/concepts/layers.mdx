@@ -36,8 +36,8 @@ sources:
   - crates/render/gui/mcrs_minecraft_font/Cargo.toml
 verified:
   snapshot: "26.4"
-  commit: d1a1c17d2
-  date: 2026-12-23
+  commit: f8fb518ba
+  date: 2026-12-24
 ---
 import { fact } from '~/lib/facts.mjs';
 import Status from '~/components/Status.astro';
@@ -82,7 +82,7 @@ If you come from Paper, think of a kernel as the logic of a vanilla system with 
 
 ## What "a set of parts" means today
 
-The project aims for "Minecraft as a set of crates". This is how far that goes on 2026-12-23.
+The project aims for "Minecraft as a set of crates". This is how far that goes on 2026-12-24.
 
 The layer rule makes Bevy optional below layer 5, and a new library crate starts as `no_std` where its dependencies allow it. No automatic check confirms that a crate builds without Bevy, without std or for a browser. Read its manifest and build it for your target.
 

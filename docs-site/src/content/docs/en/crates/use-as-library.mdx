@@ -54,8 +54,8 @@ sources:
   - crates/data/protocol/mcrs_minecraft_client_column/src/column_decode_error.rs
 verified:
   snapshot: "26.4"
-  commit: d1a1c17d2
-  date: 2026-12-23
+  commit: f8fb518ba
+  date: 2026-12-24
 ---
 import { fact } from '~/lib/facts.mjs';
 
@@ -72,7 +72,7 @@ Publishing the protocol, network and game data crates waits for a decision.[^321
 
 ```toml
 [dependencies]
-mcrs_minecraft_protocol = { git = "https://github.com/PfauLabs/mcrs", rev = "d1a1c17d270badcced4f9281ea23ac8387e108d5", default-features = false }
+mcrs_minecraft_protocol = { git = "https://github.com/PfauLabs/mcrs", rev = "f8fb518baf383107c296955d1820bb523ff3dd5f", default-features = false }
 ```
 
 Cargo finds the crate by its name inside the repository, so the same `git` URL works for every mcrs crate. Use one `rev` for all of them in your dependency tree.

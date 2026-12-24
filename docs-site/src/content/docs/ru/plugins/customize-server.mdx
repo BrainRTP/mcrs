@@ -3,7 +3,7 @@ title: Убрать и заменить ванильные части
 description: Соберите свой сервер из группы MinecraftServerPlugins, отключайте ее члены, передавайте настройки полями плагинов.
 sidebar:
   order: 9
-translated_from: d1a1c17d2
+translated_from: f8fb518ba
 ---
 
 import Status from '~/components/Status.astro';
@@ -42,7 +42,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 <Example file="crates/vanilla/server/mcrs_minecraft_server/src/minecraft_server_plugins.rs" from="impl MinecraftServerPlugins {" title="embedded()" />
 
-Чтобы запустить такой сервер в своей программе, передайте в `ServerThread::start` из `mcrs_minecraft_engine_server` замыкание, которое собирает приложение, и сервер заработает в отдельном потоке. `address()` возвращает адрес, как только сервер начал слушать, `request_shutdown()` просит сервер отключить игроков, сохранить мир и завершиться, а `finish()` просит о том же и ждет, пока поток закончится. Так клиент запускает свой сервер одиночной игры, а в поле `extend_server` его `LocalServerPlugin` передают функцию, которая добавляет на этот сервер собственные плагины.
+Чтобы запустить такой сервер в своей программе, передайте в `ServerThread::start` из `mcrs_minecraft_engine_server` замыкание, которое собирает приложение, и сервер заработает в отдельном потоке. `address()` возвращает адрес, как только сервер запустился, а при неудачном запуске не вернет его никогда, `request_shutdown()` просит сервер отключить игроков, сохранить мир и завершиться, а `finish()` просит о том же и ждет, пока поток закончится. Так клиент запускает свой сервер одиночной игры, а в поле `extend_server` его `LocalServerPlugin` передают функцию, которая добавляет на этот сервер собственные плагины.
 
 ## Замена правил смерти, возрождения и взмахов
 
@@ -65,7 +65,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 Бинарник читает настройки из окружения и превращает их в поля плагинов в `src/main.rs`:
 
-<Example file="src/main.rs" from="let settings = ServerSettings::read(" to=".build();" title="src/main.rs: от настроек к полям плагинов" />
+<Example file="src/main.rs" from="let Some(settings) = ServerSettings::read(" to=".build();" title="src/main.rs: от настроек к полям плагинов" />
 
 Так делает только бинарник. Библиотечный крейт не читает ради своих настроек ни переменные окружения, ни файлы, и каждая настройка - поле того плагина, который ее использует.[^278]
 

@@ -5,14 +5,17 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use wgpu::{Buffer, BufferUsages, CommandEncoder, Device, MapRangeError};
 
-use crate::gpu_buffers::COUNTERS;
-use mcrs_minecraft_entity_library::{MAX_ARRAYS, MAX_DEFINITIONS};
+use mcrs_minecraft_entity_library::{Capacities, MAX_ARRAYS};
 
-pub(crate) const COUNTER_VISIBLE: usize = 1;
-pub(crate) const COUNTER_FACES: usize = 17;
-pub(crate) const COUNTER_DROPPED: usize = 25;
-pub(crate) const COUNTER_IMPOSTORS: usize = 26;
-pub(crate) const COUNTER_REFUSED: usize = 37;
+pub(crate) const COUNTER_BONES: usize = 0;
+pub(crate) const COUNTER_FULL_RIGS: usize = 1;
+pub(crate) const COUNTER_FACES: usize = 2;
+pub(crate) const COUNTER_DROPPED: usize = 10;
+pub(crate) const COUNTER_IMPOSTORS: usize = 11;
+pub(crate) const COUNTER_REFUSED: usize = 22;
+pub(crate) const COUNTER_RESERVED_FACES: usize = 23;
+pub(crate) const COUNTER_VISIBLE: usize = 33;
+const READ_BYTES: u64 = COUNTER_VISIBLE as u64 * 4;
 const RING: usize = 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,30 +25,44 @@ pub struct EntityFrameCounts {
     pub faces: u32,
     pub dropped: u32,
     pub refused: u32,
+    pub wanted_bones: u32,
+    pub wanted_faces: u32,
 }
 
 impl EntityFrameCounts {
     #[must_use]
     pub fn of(counters: &[u32]) -> Self {
-        let sum = |first: usize, count: usize| -> u32 {
-            counters
-                .iter()
-                .skip(first)
-                .take(count)
-                .fold(0u32, |total, value| total.saturating_add(*value))
-        };
+        let counter = |at: usize| counters.get(at).copied().unwrap_or(0);
         Self {
-            full_rigs: sum(COUNTER_VISIBLE, MAX_DEFINITIONS),
-            impostors: counters.get(COUNTER_IMPOSTORS).copied().unwrap_or(0),
-            faces: sum(COUNTER_FACES, MAX_ARRAYS),
-            dropped: counters.get(COUNTER_DROPPED).copied().unwrap_or(0),
-            refused: counters.get(COUNTER_REFUSED).copied().unwrap_or(0),
+            full_rigs: counter(COUNTER_FULL_RIGS),
+            impostors: counter(COUNTER_IMPOSTORS),
+            faces: counters
+                .iter()
+                .skip(COUNTER_FACES)
+                .take(MAX_ARRAYS)
+                .fold(0u32, |total, value| total.saturating_add(*value)),
+            dropped: counter(COUNTER_DROPPED),
+            refused: counter(COUNTER_REFUSED),
+            wanted_bones: counter(COUNTER_BONES),
+            wanted_faces: counter(COUNTER_RESERVED_FACES),
         }
     }
 
     #[must_use]
     pub fn wanted_full_rigs(&self) -> u32 {
         self.full_rigs.saturating_add(self.refused)
+    }
+
+    #[must_use]
+    pub fn largest_demand(&self, capacities: Capacities) -> f32 {
+        [
+            (self.wanted_full_rigs(), capacities.full_rigs),
+            (self.wanted_bones, capacities.bones),
+            (self.wanted_faces, capacities.faces),
+        ]
+        .map(|(wanted, capacity)| wanted as f32 / capacity.max(1) as f32)
+        .into_iter()
+        .fold(0.0, f32::max)
     }
 }
 
@@ -90,7 +107,7 @@ impl CountsReadback {
             .map(|_| {
                 let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("entity counts readback"),
-                    size: COUNTERS * 4,
+                    size: READ_BYTES,
                     usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
@@ -106,7 +123,7 @@ impl CountsReadback {
             .iter_mut()
             .find(|(_, stage)| matches!(stage, Stage::Free))
         {
-            encoder.copy_buffer_to_buffer(counters, 0, buffer, 0, COUNTERS * 4);
+            encoder.copy_buffer_to_buffer(counters, 0, buffer, 0, READ_BYTES);
             *stage = Stage::Copied;
         }
     }

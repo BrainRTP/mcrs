@@ -8,6 +8,7 @@ use mcrs_minecraft_engine_bridge::{
     HostAnchorRef, OutboundQueue, bridge_outbound, dispatch_encode,
 };
 use mcrs_minecraft_engine_connection::InboundPacketRate;
+use mcrs_minecraft_engine_connection::LoginMode;
 use mcrs_minecraft_engine_connection::ServerSideConnection;
 use mcrs_minecraft_engine_dimension::{DimSpawnQueue, DimSpawnRequest};
 use mcrs_minecraft_engine_login::configuration::ConfigurationStatePlugin;
@@ -25,11 +26,13 @@ fn build_join_host_app() -> App {
 
     app.init_resource::<mcrs_minecraft_engine_connection::BridgeTelemetry>();
     app.init_resource::<mcrs_minecraft_engine_bridge::PendingConnections>();
+    app.init_resource::<mcrs_minecraft_engine_bridge::BridgeFrames>();
     app.init_resource::<mcrs_minecraft_engine_session::PlayerSessionCounter>();
     app.add_message::<InboundPlayerSpawn>();
 
     app.add_systems(Update, (bridge_outbound, dispatch_encode).chain());
-    app.add_plugins(LoginPlugin::offline());
+    app.insert_resource(LoginMode::Offline);
+    app.add_plugins(LoginPlugin::default());
     app.add_plugins(ConfigurationStatePlugin);
 
     app

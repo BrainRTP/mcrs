@@ -1,10 +1,10 @@
-- id: '2026-12-23'
-  date: '2026-12-23'
+- id: '2026-12-24'
+  date: '2026-12-24'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: d1a1c17d2
-  commits: 136
-  prs: 136
+  to: f8fb518ba
+  commits: 152
+  prs: 152
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -15,23 +15,15 @@
     ru: "Ванильные клиенты версий с 1.21.4 по 26.3 заходят на сервер 26.4: протокол переводится по шагам на сетевой границе, а самую старую версию, которую принимает сборка, задает feature в Cargo."
     prs: [1316, 1317, 1324, 1326, 1370, 1433]
     issues: [538, 539]
-  - en: "Fences, glass panes, bars, walls and fence gates connect to their neighbours."
-    ru: "Заборы, стеклянные панели, решетки, стены и калитки соединяются с соседними блоками."
-    prs: [1344]
-    issues: []
   - en: "The effect command adds and clears status effects, and the client draws rain fog, void darkness and the fog of the medium around the camera, with blindness and darkness applied."
     ru: "Команда effect выдает и снимает эффекты, а клиент рисует туман дождя, тьму пустоты и туман среды, в которой находится камера, с учетом слепоты и тьмы."
     prs: [1345]
     issues: [339]
-  - en: "Entity selectors find every loaded entity, so commands reach item entities and falling blocks; summon can spawn a warden, which stands still."
-    ru: "Селекторы находят любую загруженную сущность, поэтому команды достают до предметов на земле и падающих блоков; summon создает вардена, но он стоит на месте."
-    prs: [1315, 1415]
+  - en: "Entity selectors find every loaded entity, so commands reach item entities and falling blocks; summon can spawn a warden, which stands still, execute can test predicates, and the environmentattribute command is new."
+    ru: "Селекторы находят любую загруженную сущность, поэтому команды достают до предметов на земле и падающих блоков; summon создает вардена, но он стоит на месте, execute проверяет предикаты, и появилась команда environmentattribute."
+    prs: [1315, 1415, 1259]
     issues: []
     states: {"1415": "partial"}
-  - en: "The execute command can test named or inline predicates, and the environmentattribute command is new."
-    ru: "Команда execute проверяет предикаты по имени или заданные на месте, и появилась команда environmentattribute."
-    prs: [1259]
-    issues: []
   - en: "The say, me, msg, kick and stop commands work, signed chat commands are accepted, and one cancellable ChatEvent covers chat lines and the messages of say, me and msg; it replaces PlayerChatEvent."
     ru: "Работают команды say, me, msg, kick и stop, сервер принимает подписанные команды чата, а одно отменяемое событие ChatEvent охватывает строки чата и сообщения say, me и msg; оно заменяет PlayerChatEvent."
     prs: [1347]
@@ -48,14 +40,10 @@
     ru: "Клиент рисует лягушку, свинью, игрока и вардена по исходным файлам Bedrock из игры, которые скачивает сам, и проигрывает их контроллеры анимаций; мобы выглядят и двигаются как в Bedrock Edition."
     prs: [1431]
     issues: []
-  - en: "Item tooltips show enchantment lines, F3+H toggles advanced tooltips, italic text is drawn, and keybind text shows the default key of its binding."
-    ru: "В подсказках предметов видны строки зачарований, F3+H включает расширенные подсказки, курсив рисуется, а текст keybind показывает клавишу по умолчанию."
-    prs: [1358, 1359, 1386, 1391]
-    issues: [1021, 1022, 1026, 1148]
-  - en: "New client keys: F3+A reloads chunks, F3+D clears the chat, F3+N switches to spectator and back, and F3+P toggles Pause on Lost Focus; F1 hides the HUD only in the world with no screen open."
-    ru: "Новые клавиши клиента: F3+A перезагружает чанки, F3+D очищает чат, F3+N включает режим наблюдателя и возвращает прежний, F3+P переключает паузу при потере фокуса; F1 скрывает HUD только в мире без открытых экранов."
-    prs: [1384]
-    issues: [1212]
+  - en: "Item tooltips show enchantment lines, italic text is drawn, keybind text shows its default key, and new client keys reload chunks (F3+A), clear the chat (F3+D), switch to spectator and back (F3+N) and toggle advanced tooltips (F3+H)."
+    ru: "В подсказках предметов видны строки зачарований, курсив рисуется, текст keybind показывает клавишу по умолчанию, а новые клавиши клиента перезагружают чанки (F3+A), очищают чат (F3+D), включают режим наблюдателя и возвращают прежний (F3+N) и включают расширенные подсказки (F3+H)."
+    prs: [1358, 1359, 1386, 1391, 1384]
+    issues: [1021, 1022, 1026, 1148, 1212]
     states: {"1384": "partial"}
   - en: "The client follows rain, thunder and the world clocks from the server, and a player who joins late or changes dimension gets the current time of day."
     ru: "Клиент получает от сервера дождь, грозу и мировые часы, а игрок, который зашел позже или сменил измерение, сразу видит текущее время суток."
@@ -73,30 +61,46 @@
     ru: "Простаивающее соединение больше не держит буферы своего входа, пинг игрока равен реальному времени туда и обратно, клиент, который перестал отвечать, видит текст о тайм-ауте, а закрывающееся измерение отключает своих игроков."
     prs: [1432, 1438, 1439]
     issues: []
+  - en: "The server accepts players that BungeeCord forwards, with BungeeGuard tokens; MCRS_FORWARDING names the proxy, a proxy on another machine goes into MCRS_FORWARDING_PROXIES, and an embedding app can lay out compressed frames for its own proxy."
+    ru: "Сервер принимает игроков, которых пересылает BungeeCord, с токенами BungeeGuard; MCRS_FORWARDING называет прокси, прокси на другой машине указывают в MCRS_FORWARDING_PROXIES, а приложение со встроенным сервером может раскладывать сжатые фреймы под свой прокси."
+    prs: [1466, 1465]
+    issues: [1461]
+  - en: "MCRS_METRICS_ADDRESS turns on an endpoint in the Prometheus format with tick times, connections, joins, bytes, caches, entities and columns; it is off by default and has no password, so keep its port closed."
+    ru: "MCRS_METRICS_ADDRESS включает endpoint в формате Prometheus: время тиков, соединения, входы, байты, кеши, сущности и колонки; по умолчанию он выключен и пароля не имеет, поэтому порт наружу не открывайте."
+    prs: [1472]
+    issues: []
+  - en: "The server answers login and configuration packets between two ticks, translates and compresses a column once for each client version, and compresses a chat line once for all its recipients."
+    ru: "Сервер отвечает на пакеты логина и конфигурации между двумя тиками, транслирует и сжимает колонку один раз на версию клиента, а строку чата сжимает один раз для всех получателей."
+    prs: [1494, 1496, 1467, 1495]
+    issues: []
   - en: "The web client reads vanilla assets from the client jar in ranges, downloads only the assets it uses and reports the loading progress."
     ru: "Веб-клиент читает ванильные ассеты из jar клиента по диапазонам, скачивает только нужные и сообщает о ходе загрузки."
     prs: [1283, 1291]
     issues: []
-  - en: "A sword attack on the ground also sweeps nearby mobs, an attack while the player falls deals a critical hit, and attacks add food exhaustion; attack sounds and sweep particles are still missing."
-    ru: "Удар мечом на земле задевает соседних мобов размашистым ударом, удар в падении наносит критический урон, а атаки добавляют истощение; звуков атаки и частиц размашистого удара пока нет."
-    prs: [1396]
+  - en: "Fences, panes, bars, walls and fence gates connect to their neighbours; a sword attack on the ground also sweeps nearby mobs, an attack in a fall is a critical hit, and attacks add exhaustion, still without sounds and sweep particles."
+    ru: "Заборы, панели, решетки, стены и калитки соединяются с соседними блоками; удар мечом на земле задевает соседних мобов, удар в падении наносит критический урон, а атаки добавляют истощение, пока без звуков и частиц размашистого удара."
+    prs: [1344, 1396]
     issues: []
   - en: "A player under water loses air and then takes drowning damage, the client gets the air supply, and the game rules fall_damage, fire_damage, drowning_damage and freeze_damage switch those hits off for players."
     ru: "Игрок под водой теряет воздух и затем получает урон от утопления, клиент получает запас воздуха, а игровые правила fall_damage, fire_damage, drowning_damage и freeze_damage отключают такие удары по игрокам."
     prs: [1394]
     issues: [108]
-  - en: "The client stays on the Joining world screen until the columns around the player are loaded and lit, and MCRS_JOIN_DISTANCE sets how many columns the server waits for, from 0 to 32 with a default of 3."
-    ru: "Клиент остается на экране Joining world, пока колонки вокруг игрока не загружены и не освещены, а MCRS_JOIN_DISTANCE задает, скольких колонок сервер ждет: от 0 до 32, по умолчанию 3."
-    prs: [1371]
+  - en: "The client stays on the Joining world screen until the columns around the player are loaded and lit; MCRS_JOIN_DISTANCE sets how many columns the server waits for, and MCRS_KEEP_SPAWN_LOADED keeps the spawn columns loaded on an empty server."
+    ru: "Клиент остается на экране Joining world, пока колонки вокруг игрока не загружены и не освещены; MCRS_JOIN_DISTANCE задает, скольких колонок сервер ждет, а MCRS_KEEP_SPAWN_LOADED держит колонки у спавна мира загруженными на пустом сервере."
+    prs: [1371, 1493]
     issues: []
-  - en: "A Creative player who leaves in flight joins in flight again, and a plugin changes the game mode of a player with the ChangeGameMode event."
-    ru: "Игрок в креативе, который вышел в полете, после входа снова летит, а плагин меняет режим игры игрока событием ChangeGameMode."
-    prs: [1390]
+  - en: "MCRS_DEFAULT_GAMEMODE now also applies to a saved world and is written to its level.dat, a Creative player who leaves in flight joins in flight again, and a plugin changes the game mode of a player with the ChangeGameMode event."
+    ru: "MCRS_DEFAULT_GAMEMODE теперь действует и на сохраненный мир и записывается в его level.dat, игрок в креативе, который вышел в полете, после входа снова летит, а плагин меняет режим игры игрока событием ChangeGameMode."
+    prs: [1390, 1490]
     issues: [1214]
   - en: "A plugin can refuse a login and react to a join or a leave through the Auth, Login, Join and Leave events, and it can change or turn off the join and leave lines in chat."
     ru: "Плагин может отказать во входе и реагировать на вход и выход игрока через события Auth, Login, Join и Leave, а строки о входе и выходе в чате можно изменить или выключить."
     prs: [1464]
     issues: [283]
+  - en: "A plugin keeps a player out of the player list with UnlistedPlayer; a hidden player takes no place in the cap of visible players and stays hidden after a respawn, and the engine sends no header of the player list."
+    ru: "Плагин убирает игрока из списка игроков маркером UnlistedPlayer; скрытый игрок не занимает место в лимите видимых и остается скрытым после возрождения, а движок больше не шлет заголовок списка игроков."
+    prs: [1437, 1488, 1489]
+    issues: []
   - en: "A plugin can place entities without physics or AI, such as displays, item frames and armor stands: it builds them from components and changes a value with insert; the mcrs client does not draw them yet."
     ru: "Плагин может ставить сущности без физики и ИИ, например дисплеи, рамки и стойки для брони: собирает их из компонентов и меняет значение через insert; клиент mcrs их пока не рисует."
     prs: [1426]
@@ -105,9 +109,9 @@
     ru: "Программа, которая собирает клиент, может передать ресурс-паки поверх ванильного пака, клиентский плагин может забрать щелчки колеса мыши до прокрутки хотбара, а период кадра без окна задается полем OffscreenPlugin."
     prs: [1380, 1373, 1409]
     issues: [1300, 1303]
-  - en: "Crates now live in folders by layer under crates/, with eight layers and many crates renamed by capability, so paths and crate names change in dependent code; a dimension is one world, without cells."
-    ru: "Крейты разложены по папкам слоев в crates/, слоев стало восемь, многие крейты переименованы по назначению, поэтому в зависимом коде меняются пути и имена крейтов; измерение стало одним миром, без ячеек."
-    prs: [1248, 1251, 1262, 1280]
+  - en: "Crates live in folders by layer under crates/, and many are renamed by capability; the packet, connection and login crates return their own error types, and no check confirms that a crate builds without Bevy, without std or for wasm32."
+    ru: "Крейты разложены по папкам слоев в crates/, многие переименованы по назначению; крейты пакетов, соединения и логина возвращают собственные типы ошибок, а сборку крейта без Bevy, без std и под wasm32 больше ничто не проверяет."
+    prs: [1248, 1251, 1262, 1280, 1422, 1470]
     issues: [1271]
   - en: "Mob AI runs as one parallel pass over mob components and applies a decision in the same tick; the pathfinding library adds a ground node evaluator, a path search and a multi-node follower, but no mob calls the search yet."
     ru: "ИИ мобов работает одним параллельным проходом по компонентам и применяет решение в том же тике; в библиотеке поиска пути появились оценка узлов на земле, сам поиск и следование по нескольким узлам, но мобы поиск пока не вызывают."
@@ -126,16 +130,42 @@
     ru: "Custom payload игрового состояния и пакеты title, team, map, boss bar и sound типизированы, а клиент рисует заголовки и боссбары."
     prs: [1378, 1428]
     issues: [1301, 1417]
-  - en: "The packet, connection and login crates return their own error types instead of anyhow; the portability check is removed, so no automatic check confirms that a crate builds without Bevy, without std or for wasm32."
-    ru: "Крейты пакетов, соединения и логина возвращают собственные типы ошибок вместо anyhow; проверка portability удалена, поэтому сборку крейта без Bevy, без std и под wasm32 больше ничто автоматически не подтверждает."
-    prs: [1422, 1470]
-    issues: []
   breaking: []
   all:
+  - pr: 1497
+    title: "perf(worldgen): hand the parsed structure templates to the plan build and release them"
+  - pr: 1496
+    title: "perf(login)!: answer login and configuration packets between two ticks"
+  - pr: 1495
+    title: "perf(network): deflate a player chat line once for all its recipients"
+  - pr: 1494
+    title: "perf(login): send login and configuration packets in the tick that writes them"
+  - pr: 1493
+    title: "feat(respawn)!: keep the entry columns at the world spawn loaded on request"
+  - pr: 1492
+    title: "perf(server): add the lobby_load example that reports the cost of each player"
+  - pr: 1490
+    title: "fix(server)!: let a stated default game mode win over the save"
+  - pr: 1489
+    title: "feat(engine)!: send no header or footer of the player list"
+  - pr: 1488
+    title: "fix(replication)!: give a hidden player no rank and no place in the cap"
+  - pr: 1478
+    title: "perf(replication): select the listed players in one pass over a reused buffer"
+  - pr: 1472
+    title: "feat(metrics)!: export the health of a server to Prometheus"
+  - pr: 1471
+    title: "feat(entity-gpu): draw more than 16 client entity definitions"
   - pr: 1470
     title: "test!: remove repeated tests, share set-ups and drop the portability check"
   - pr: 1469
     title: "fix(player)!: tell a player the properties of its own profile"
+  - pr: 1467
+    title: "perf(network)!: translate and compress a column once per client version"
+  - pr: 1466
+    title: "feat(network)!: accept players forwarded by BungeeCord"
+  - pr: 1465
+    title: "feat(network)!: lay out compressed frames for a proxy with a frame hook"
   - pr: 1464
     title: "feat(login)!: public connection events and removable join and leave announcers"
   - pr: 1460
@@ -148,14 +178,16 @@
     title: "fix(bridge): despawn the socket entity on disconnect"
   - pr: 1438
     title: "fix(protocol)!: keep no working memory for an idle connection"
+  - pr: 1437
+    title: "feat(player)!: let a plugin keep a player out of the player list"
   - pr: 1435
     title: "feat(translation)!: prepare the registries once for each client version"
+  - pr: 1433
+    title: "feat(translation): join from vanilla clients 1.21.4 and 1.21.5"
   - pr: 1432
     title: "fix(network): measure keep-alive in the connection tasks"
   - pr: 1431
     title: "feat(entity): draw the mobs from the original Bedrock files and play animation controllers"
-  - pr: 1433
-    title: "feat(translation): join from vanilla clients 1.21.4 and 1.21.5"
   - pr: 1428
     title: "feat(protocol): type the title, team, map, boss bar and sound packets and draw titles and boss bars"
   - pr: 1426

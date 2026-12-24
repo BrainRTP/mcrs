@@ -124,8 +124,8 @@ sources:
   - pr:1187
 verified:
   snapshot: "26.4"
-  commit: d1a1c17d2
-  date: 2026-12-23
+  commit: f8fb518ba
+  date: 2026-12-24
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -167,7 +167,7 @@ mcrs has its own client, written in Rust on Bevy and wgpu. You can explore world
 | Titles and boss bars | The native client draws a title and a subtitle with their fade and backdrop, and the boss bars that a server sends. The flags of a boss bar darken the fog and the light and turn on the dense fog; the boss music does not play. The mcrs server itself sends no title and no boss bar[^pr1428] |
 | Death screen | The native client shows the server's death message and buttons to request respawn or leave for the title screen. Both buttons wait 20 ticks before they become active |
 | Pause menu and option screens | Works in the native client. Escape opens the pause menu. In a world that the client hosts, the world stops while the pause menu or an options screen is open, unless `MCRS_OPEN_TO_LAN` is on. The video settings change the render distance, the frame limit, vsync and fullscreen while the client runs, and the client keeps the options in `options.json` in the game directory |
-| Joining the mcrs server or an embedded one | Works. A vanilla client of the same snapshot can also join the mcrs server in offline mode |
+| Joining the mcrs server or an embedded one | Works. A vanilla client of the same snapshot can also join the mcrs server |
 
 <div class="mcrs-media-row">
 <Media src="picture/client-creative-inventory.png" alt="Creative inventory on the Building Blocks tab" caption="Creative inventory" />

@@ -37,12 +37,12 @@ sources:
   - docs/spec/dialog.md
   - docs/spec/block-connections.md
   - docs/spec/text-component.md
-  - crates/network/mcrs_minecraft_network_server/src/play_pings.rs
+  - crates/network/mcrs_minecraft_move_validate/src/play_pings.rs
   - crates/vanilla/player/mcrs_minecraft_vanilla_player_attack/src/in_attack_reach.rs
 verified:
   snapshot: "26.4"
-  commit: d1a1c17d2
-  date: 2026-12-23
+  commit: f8fb518ba
+  date: 2026-12-24
 ---
 import { fact } from '~/lib/facts.mjs';
 import Status from '~/components/Status.astro';
@@ -72,7 +72,7 @@ A rule has one of seven kinds: wire, client agreement, semantic, layout, deviati
 
 A spec is ready when its section "Unresolved" is empty and no rule has the label `source_suggested`. An implementer does not start on a spec that is not ready.
 
-On 2026-12-23, `docs/spec/` holds 188 Markdown files, the README included. The [specification index](/docs/en/reference/specs/) lists them by domain.
+On 2026-12-24, `docs/spec/` holds 188 Markdown files, the README included. The [specification index](/docs/en/reference/specs/) lists them by domain.
 
 [The specification index](/docs/en/reference/specs/) lists the remaining readiness limits; [Parity with vanilla](/docs/en/concepts/parity/) covers the implementation status of [connection acknowledgements](/docs/en/reference/glossary/) and reach checks.
 

@@ -3,7 +3,7 @@ title: Использование крейтов в своем проекте
 description: Как подключить крейт mcrs через git-зависимость с закрепленным rev и nightly-компилятором. Публикация на crates.io пока не работает.
 sidebar:
   order: 3
-translated_from: d1a1c17d2
+translated_from: f8fb518ba
 ---
 import { fact } from '~/lib/facts.mjs';
 
@@ -20,7 +20,7 @@ import Status from '~/components/Status.astro';
 
 ```toml
 [dependencies]
-mcrs_minecraft_protocol = { git = "https://github.com/PfauLabs/mcrs", rev = "d1a1c17d270badcced4f9281ea23ac8387e108d5", default-features = false }
+mcrs_minecraft_protocol = { git = "https://github.com/PfauLabs/mcrs", rev = "f8fb518baf383107c296955d1820bb523ff3dd5f", default-features = false }
 ```
 
 Cargo находит крейт по имени внутри репозитория, поэтому один и тот же адрес в `git` подходит для любого крейта mcrs. Для всех них в дереве зависимостей указывайте один `rev`.

@@ -5,7 +5,7 @@ use mcrs_minecraft_block::definition::Blocks;
 use mcrs_minecraft_block_support::SupportAndConnections;
 use mcrs_minecraft_core::{Direction, Look};
 use mcrs_minecraft_engine_block::BlockRules;
-use mcrs_minecraft_engine_bus::{PacketPayload, PacketTarget};
+use mcrs_minecraft_engine_bus::{ColumnAudience, PacketPayload, PacketTarget};
 use mcrs_minecraft_engine_column_streams::ColumnStreams;
 use mcrs_minecraft_engine_dimension::{DimensionTypeConfig, InDimension};
 use mcrs_minecraft_engine_entity::Transform;
@@ -34,8 +34,8 @@ use mcrs_voxel::{BlockPos, BlockStateId, ColumnPos, SectionPos};
 
 use crate::host_app::{self, PlayServer};
 use crate::support::{
-    Captured, Out, add_placing_plugins, capture, chats, placing_app_with, rows_hold, run_case,
-    stone_items, ticks, write_block,
+    Captured, Out, WATCHER, add_placing_plugins, capture, chats, hears, placing_app_with,
+    rows_hold, run_case, stone_items, ticks, write_block,
 };
 
 const PLACER: Uuid = Uuid::from_u128(1);
@@ -211,12 +211,12 @@ fn send(server: &mut PlayServer, placer: &Placer, packet: &ServerboundUseItemOn)
         Out::Packet(packet) if matches!(packet.target, PacketTarget::SinglePlayer(target) if target == placer.session) => {
             describe(&packet.data)
         }
-        Out::Change(change) if change.except != Some(placer.session) => describe(&change.payload),
+        Out::Change(change) if hears(placer.session, change) => describe(&change.payload),
         Out::Ack(ack) if ack.session == placer.session => Some(format!("ack {}", ack.sequence)),
         _ => None,
     };
     let watcher_gets = |out: &Out| match out {
-        Out::Change(change) => describe(&change.payload),
+        Out::Change(change) if hears(WATCHER, change) => describe(&change.payload),
         _ => None,
     };
     Answer {
@@ -231,6 +231,29 @@ pub(super) fn on_the_ground(_: &DimensionTypeConfig) -> BlockPos {
 
 fn at_the_top(config: &DimensionTypeConfig) -> BlockPos {
     BlockPos::new(10, config.min_y + config.height as i32 - 1, 8)
+}
+
+#[test]
+fn a_write_reaches_the_holders_only_when_its_flags_name_the_clients() {
+    let cases = [
+        (BlockUpdateFlags::CLIENTS, ColumnAudience::Everyone),
+        (BlockUpdateFlags::empty(), ColumnAudience::Newcomers),
+    ];
+    for (flags, audience) in cases {
+        let (mut server, placer, ground) = placer_beside(|_| BlockPos::new(8, 64, 8));
+        let dimension = server.world().get::<InDimension>(placer.player).unwrap().0;
+        write_block(&mut server, dimension, ground, BlockStateId::AIR, flags);
+        let heard: Vec<ColumnAudience> = ticks(&mut server, 2)
+            .iter()
+            .filter_map(|out| match out {
+                Out::Change(change) if matches!(change.payload, PacketPayload::BlockUpdate(_)) => {
+                    Some(change.audience)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heard, [audience], "{flags:?}");
+    }
 }
 
 fn plc_pla_001_a_creative_placer_gets_the_refresh_the_new_state_and_then_the_ack() {

@@ -21,6 +21,7 @@ use mcrs_minecraft_game_mode::GameMode;
 use mcrs_minecraft_item::{ItemHoverMap, Text};
 use mcrs_minecraft_lang::Language;
 use mcrs_minecraft_player_motion_state::RelativeRotation;
+use mcrs_minecraft_protocol::frame::PacketLife;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{Bounded, VarInt};
 use mcrs_minecraft_protocol_serverbound::serverbound::{
@@ -55,8 +56,8 @@ use crate::host_app::{self, PlayServer};
 use crate::mock_connection::drain_queue;
 use crate::support::{chats, player_display_name};
 use mcrs_minecraft_engine_bridge::{
-    OutboundFlush, OutboundQueue, PendingConnections, QueuedPacket, SessionConnection,
-    bridge_outbound,
+    BridgeFrames, OutboundFlush, OutboundQueue, PendingConnections, QueuedPacket,
+    SessionConnection, bridge_outbound,
 };
 use mcrs_minecraft_engine_connection::BridgeTelemetry;
 use mcrs_minecraft_engine_edge::{Answers, deliver_answers};
@@ -261,7 +262,7 @@ pub(crate) fn sent_tree(packets: &[PacketPayload]) -> ClientboundCommands<'_> {
     let bytes = packets
         .iter()
         .find_map(|packet| match packet {
-            PacketPayload::Commands(bytes) => Some(bytes),
+            PacketPayload::Commands { packet, .. } => Some(packet),
             _ => None,
         })
         .expect("the player receives its tree on joining");
@@ -1157,6 +1158,7 @@ fn bridged_tick(server: &mut PlayServer) {
 fn bridge_packets(app: &mut bevy_app::App) {
     app.init_resource::<BridgeTelemetry>();
     app.init_resource::<PendingConnections>();
+    app.init_resource::<BridgeFrames>();
     app.init_resource::<SessionAnchors>();
     app.add_systems(OutboundFlush, bridge_outbound);
 }
@@ -1991,7 +1993,7 @@ fn operator_tree(add_command_plugins: fn(&mut bevy_app::App)) -> Vec<u8> {
     packets
         .iter()
         .find_map(|packet| match packet {
-            PacketPayload::Commands(bytes) => Some(bytes.to_vec()),
+            PacketPayload::Commands { packet, .. } => Some(packet.to_vec()),
             _ => None,
         })
         .expect("the player receives its tree on joining")
@@ -2018,7 +2020,10 @@ fn the_commands_packet_does_not_depend_on_the_order_of_the_command_plugins() {
         ));
     });
     assert_eq!(vanilla_first, locate_first);
-    let packets = [PacketPayload::Commands(vanilla_first.into())];
+    let packets = [PacketPayload::Commands {
+        packet: vanilla_first.into(),
+        life: PacketLife::Held,
+    }];
     assert_eq!(
         root_literals(&packets),
         [

@@ -56,10 +56,10 @@ fn prepare(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let slot = impostors[id.x];
     let state = states[slot];
-    let current = ticks[current_tick(slot)];
+    let current = slot_ticks[slot].current;
     var previous = current;
-    if (tick_of_record[slot] == u32(i32(frame.tick) - state.clock_offset)) {
-        previous = ticks[previous_tick(slot)];
+    if (slot_ticks[slot].tick == u32(i32(frame.tick) - state.clock_offset)) {
+        previous = slot_ticks[slot].previous;
     }
     let pt = select(frame.partial_tick, 1.0, (state.flags & STATE_STOPPED) != 0u);
     let body_yaw = wrap_degrees(alerp(pt, turn_degrees(previous.fraction_z_body >> 16u), turn_degrees(current.fraction_z_body >> 16u)));
@@ -102,10 +102,9 @@ fn prepare(@builtin(global_invocation_id) id: vec3<u32>) {
         u32(light.x) | (u32(light.y) << 16u),
         select(0u, 1u, overlay.a < 1.0),
     );
-    var sizes = BOX_SIZES;
-    let size = sizes[min(state_definition(state), DEFINITIONS - 1u)];
-    let baby = select(1.0, size.y, (state.flags & STATE_BABY) != 0u);
-    let pixels = size.x * baby * scale * frame.projection_scale / max(length(to_camera), 1e-3);
+    let size = definitions[min(state_definition(state), DEFINITIONS - 1u)];
+    let baby = select(1.0, size.baby_scale, (state.flags & STATE_BABY) != 0u);
+    let pixels = size.box_height * baby * scale * frame.projection_scale / max(length(to_camera), 1e-3);
     if (pixels < SMALL_HEIGHT) {
         let widest = widest_layer(state, view);
         let rect = draw.rects[widest];

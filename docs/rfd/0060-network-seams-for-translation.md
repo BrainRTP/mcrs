@@ -68,8 +68,10 @@ The frame module of `mcrs_minecraft_protocol` holds two traits.
   zero or more native frames. `outbound` converts one native packet into records at the append
   (stage 1). `frame` converts a packet in the writer task (stage 2). `connection_packet` converts a
   packet that the connection writes on its own, a close or a keep-alive, for a phase. The
-  translating transform renumbers only the packet id of the native body. `frames_unchanged` tells
-  the writer queue that the transform changes no frame.
+  translating transform renumbers only the packet id of the native body. `shared_form` gives the
+  client form of a shared packet, or none. A form says that the output of `outbound`, and of
+  `frame` for that output, depends only on the packet and the form. `tally_since` and `add_tally`
+  keep the counters of a session that reuses the output.
 - `TransformSelector` gives the transform for an endpoint profile, or none. `oldest` gives the
   oldest profile that it admits. The refusal text uses it to name the supported range.
 
@@ -81,12 +83,55 @@ The frame module of `mcrs_minecraft_protocol` holds two traits.
 - **Inbound.** The reader task reads, decrypts, splits and decompresses a frame. Then the transform
   runs. The switch rules, the inbound phase and the movement check see native frames only.
 - **Outbound, stage 1.** Each writer appends to the writer queue. Stage 1 runs at the append.
-- **Shared frames.** A broadcast encodes a frame once. The cache of shared frames applies only to a
-  connection whose transform changes no frame. For the other connections, the queue translates the
-  shared packet. When a shared frame cannot be framed, `append_shared` returns the error to the
-  bridge. The bridge queues the packet unframed and counts the failure.
+- **Shared frames.** A broadcast encodes a frame once. The cache of shared frames holds one frame
+  for each form and compression threshold of a packet. A packet with no form takes the path of its
+  own connection.
+
+  The sender states the life of a packet in the payload. The frames of a `Dispatch` packet go at the end of the
+  dispatch. The frames of a `Held` packet stay as long as another owner holds the packet. Only the
+  column packets and the command trees are `Held`. A `Held` packet owns its whole buffer, because
+  another slice of the buffer counts as an owner. The bridge removes all frames when no connection
+  is left.
+
+  The cache counts the recipients for each form and threshold. It makes a frame only for the second
+  recipient of that pair. A dispatch frames at most 512 KiB of packets for translated forms and
+  for pairs with one recipient in the dispatch. The writer task frames all other packets.
+  Between two ticks, no dispatch starts after the deadline of the next tick, except the one that
+  each pass does first. Thus such work delays a tick by one dispatch at most.
+
+  When the cache cannot frame a packet, `append_shared` queues the packet unframed and returns
+  `FrameFailed`. The bridge counts the failure. This is the same for an unchanged packet and for a
+  translated packet. The writer task then meets the same error and ends the session with its reason.
+
+  For a packet with a head for each connection, the form sees the head only. A form promises that the
+  output is the unchanged packet for each head.
 - **Outbound, stage 2.** The writer task frames the packets in their wire order. Stage 2 runs there,
   off the tick.
+
+### Frame hook
+
+Some proxies use their own layout of a compressed frame toward a server. `Upstream` of
+`mcrs_minecraft_network_server` describes a proxy by its IP address. It can hold a `FrameHook`, a
+`fn` pointer that lays out each compressed frame for that proxy. FRAME-012 of
+`docs/spec/compression.md` states the result.
+
+- The hook runs in the writer task, after compression and before the cipher. The shared frames and
+  the tick do not know it.
+- The hook places the zlib stream and does not get a buffer to copy it to. A shared frame thus stays
+  one allocation for all recipients. With a cipher, each connection has its own copy, as before.
+- `into_raw_connection` takes the hook. `PacketIo` does not hold it, because the packets that
+  `PacketIo` sends itself do not go through the writer task.
+- The writer holds the hook as an optional value and checks it once for each frame. The check is
+  small next to the cipher and the socket.
+- mcrs holds no layout of a named proxy.
+
+These options were not chosen:
+
+- A header function in the encoder and in the key of the shared frames. The tick then runs it.
+- A generic parameter of the connection. It reaches the engine.
+- A type parameter of the writer. It saves the check, but each function of the writer task then
+  carries it for one function pointer.
+- A chain of `dyn` handlers. A handler can break the framing.
 
 ### Inbound queue
 
@@ -101,6 +146,64 @@ The frame module of `mcrs_minecraft_protocol` holds two traits.
   did nothing wrong, so a kick punishes the wrong side. The packet rate limit ends a flood.
 - A second queue behind this one was tried. It had no limit during the join, and it ended the
   connection with no text after the join.
+
+### Lifetime of a column version
+
+Status on 2026-12-23: built.
+
+The edge holds one version of a column for each dimension. The version is the column packet and the
+log of the changes after it. The frames of the packet live as long as the edge holds the packet.
+
+A column stream lives while a player holds the column or waits for it. A version that no player
+waits for is a kept version. A later player gets the packet and then the logged changes.
+
+The age of a version counts from its publication. A use does not make it younger. The edge checks
+the age and the size once in each tick, before it sends the columns. It removes a kept version in
+these cases:
+
+- It is 600 ticks (30 seconds) old.
+- All versions of the edge, with their logs, are larger than 64 MiB. The edge removes the oldest
+  publication first.
+- Its log needs more than 32 changes.
+
+The edge does not remove a version that a player waits for because of its age or its size. An old
+version goes at the first check after the last player took it. A waited version has a limit of 256 changes. Over
+that limit, the edge asks the dimension for a new version. A removed version sends no request. The
+next player who needs the column causes one.
+
+Each `ColumnChange` names its audience:
+
+- `Everyone`: the holders of the column get the change, and the log keeps it.
+- `Holders`: only the holders get the change. An event has this audience. It can skip one player,
+  and it can name a block. Then only the holders within 64 blocks of that block get the event.
+- `Newcomers`: only the log keeps the change.
+
+`ColumnAudience` holds this rule. The edge and the tests ask it who gets a change.
+
+At the end of each block step, the log holds each block write of that step. The holders get a write
+with the client flag at the next broadcast. A write that no broadcast of the step sent goes to the
+log as `Newcomers` in the same step. These are a write without the client flag, a write of the block
+events and a write in a pause. Without this rule, a player who takes the column before the next
+broadcast gets an old block.
+
+The data of a block entity follows the change of its block. The block step sends
+`block_entity_data` after the block packet of the section, to the same audience. It sends the data
+only for a type that has an update packet. A step that replaces the block with another block sends
+no data, because the block entity of the old block still exists in that step. The log counts the
+size of the data.
+
+The edge gives each column stream a subscription id. A request for a version carries the id, and
+the version returns it. The edge drops a version with another id. Such a version comes from a
+stream that ended, and it misses the changes between the two streams.
+
+A new version can hold other light than the clients that hold the column. The dimension then sends
+the light of the version to the holders.
+
+The 64 MiB limit and the limit of a column batch count the column packets and the logged changes.
+They do not count the frames.
+
+When a column does not encode, the dimension keeps it as unavailable. It tries again when the
+column enters the loaded area again, or when a player needs the column after all players left it.
 
 ### End of a connection
 
@@ -183,8 +286,9 @@ first.
   not reach the other stages, and no path exists for it. It stands until a rule needs such a fact;
   then the bounded control channel carries it.
 - A broadcast to many translated connections runs the rules once for each connection, and loses
-  the cache of shared frames. No measurement of this cost exists. It stands until the lobby
-  measures it, as RFD 59 says in "What would reopen this".
+  the cache of shared frames, for each packet with no form. Today only the chunk packet has a form.
+  No measurement of this cost exists. It stands until the lobby measures it, as RFD 59 says in
+  "What would reopen this".
 - Three trackers of the phase can disagree. Each derives from the same packets, and the login
   transcripts test the agreement. It stands.
 

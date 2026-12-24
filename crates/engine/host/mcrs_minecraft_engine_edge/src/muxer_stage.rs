@@ -10,6 +10,7 @@ use mcrs_minecraft_replication_codec::EntityCodec;
 use rustc_hash::FxHashSet;
 
 use crate::column_views::{ColumnViews, DimColumns, DimRequests};
+use crate::edge_stats::EdgeStats;
 use mcrs_minecraft_engine_bus::OutboundPlayerPacket;
 
 pub enum MuxerCall {
@@ -28,6 +29,7 @@ pub enum MuxerCall {
         blocked: FxHashSet<PlayerSession>,
     },
     Flush,
+    Measure,
     Entities(MuxerInput<EntityCodec>),
 }
 
@@ -35,6 +37,7 @@ pub enum MuxerOutput {
     Packets(Vec<OutboundPlayerPacket>),
     Requests(DimRequests),
     Entities(ViewerBytes),
+    Stats(EdgeStats),
 }
 
 #[derive(Default)]
@@ -74,6 +77,7 @@ impl MuxerStage {
                 }
             }
             MuxerCall::Flush => self.flush_outputs(step),
+            MuxerCall::Measure => step.emit(MuxerOutput::Stats(self.views.stats())),
             MuxerCall::Entities(input) => self.entities.apply(input),
         }
     }
@@ -135,11 +139,35 @@ mod tests {
     use mcrs_minecraft_protocol_field::Hand;
     use mcrs_minecraft_protocol_field::SwingAnimationKind;
     use mcrs_minecraft_replication::{
-        PlayerData, PlayerEntries, PlayerSpawn, Pose, SwingRecipients,
+        Listing, PlayerData, PlayerEntries, PlayerSpawn, Pose, Recipients,
     };
     use mcrs_voxel::{BlockPos, ColumnPos, SectionPos};
 
-    use mcrs_minecraft_engine_bus::{ColumnChange, ColumnVersion, PacketPayload, PlayerView};
+    use mcrs_minecraft_engine_bus::{
+        ColumnAudience, ColumnChange, ColumnRequest, ColumnVersion, PacketPayload, PlayerView,
+        SubscriptionId,
+    };
+
+    fn wanted_subscription(
+        link: &mut Link<MuxerStage>,
+        column: ColumnPos,
+    ) -> Option<SubscriptionId> {
+        let outputs: Vec<_> = link.outputs().collect();
+        outputs
+            .iter()
+            .filter_map(|output| match output {
+                MuxerOutput::Requests(wanted) => Some(&wanted.requests),
+                _ => None,
+            })
+            .flatten()
+            .find_map(|request| match request {
+                ColumnRequest::Want {
+                    column: wanted,
+                    subscription,
+                } if *wanted == column => Some(*subscription),
+                _ => None,
+            })
+    }
 
     fn setup_muxer(placement: Placement) -> (Entity, ColumnPos, Link<MuxerStage>) {
         let mut world = EcsWorld::new();
@@ -176,13 +204,15 @@ mod tests {
             blocked: FxHashSet::default(),
         });
         block_on(link.answered());
-        let _: Vec<_> = link.outputs().collect();
+        let subscription =
+            wanted_subscription(&mut link, column).expect("the observer wants the column");
 
         link.send(MuxerCall::Dim {
             dim,
             columns: DimColumns {
                 versions: vec![ColumnVersion {
                     column,
+                    subscription,
                     packet: Bytes::from_static(b"chunk"),
                 }],
                 ..DimColumns::default()
@@ -216,6 +246,7 @@ mod tests {
                                     look: <_>::default(),
                                 },
                                 game_mode: GameMode::Survival,
+                                listing: Listing::Listed,
                                 attributes: Vec::new(),
                                 entries: PlayerEntries::default(),
                             })
@@ -247,7 +278,7 @@ mod tests {
                                 hand: Hand::Main,
                                 animation: SwingAnimationKind::Whack,
                                 duration: 6,
-                                recipients: SwingRecipients::Observers,
+                                recipients: Recipients::Observers,
                             }
                             .into(),
                         ),
@@ -267,7 +298,7 @@ mod tests {
                         block_pos: BlockPos::new(1, 64, 1),
                         block_state_id: mcrs_minecraft_core::BlockStateNumber(1),
                     }),
-                    except: None,
+                    audience: ColumnAudience::Everyone,
                 }],
                 ..DimColumns::default()
             },
@@ -365,7 +396,7 @@ mod tests {
                         block_pos: BlockPos::new(1, 64, 1),
                         block_state_id: mcrs_minecraft_core::BlockStateNumber(1),
                     }),
-                    except: None,
+                    audience: ColumnAudience::Everyone,
                 }],
                 ..DimColumns::default()
             },

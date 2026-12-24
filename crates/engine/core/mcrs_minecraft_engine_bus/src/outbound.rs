@@ -1,3 +1,4 @@
+use crate::disconnect_cause::DisconnectCause;
 use crate::player_chat::UnsignedPlayerChat;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -7,21 +8,22 @@ use bytes::{BufMut, Bytes, BytesMut};
 use mcrs_minecraft_engine_session::PlayerSession;
 use mcrs_minecraft_game_mode::GameMode;
 use mcrs_minecraft_profile::Property;
+use mcrs_minecraft_protocol::frame::PacketLife;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{Encode, Packet};
 use mcrs_minecraft_protocol_clientbound::clientbound::{
-    ClientboundBlockChangedAck, ClientboundBlockDestruction, ClientboundBlockEvent,
-    ClientboundBlockUpdate, ClientboundChangeDifficulty, ClientboundChunkBatchFinished,
-    ClientboundChunkBatchStart, ClientboundChunkCacheRadius, ClientboundCommandSuggestions,
-    ClientboundContainerClose, ClientboundContainerSetContent, ClientboundContainerSetSlot,
-    ClientboundDisguisedChat, ClientboundEntityEvent, ClientboundEntityPositionSync,
-    ClientboundForgetLevelChunk, ClientboundGameEvent, ClientboundHurtAnimation,
-    ClientboundLevelEvent, ClientboundLightUpdate, ClientboundLogin, ClientboundOpenScreen,
-    ClientboundPlayerAbilities, ClientboundPlayerCombatKill, ClientboundPlayerLookAt,
-    ClientboundPlayerPosition, ClientboundRespawn, ClientboundSectionBlocksUpdate,
-    ClientboundSetChunkCacheCenter, ClientboundSetCursorItem, ClientboundSetHealth,
-    ClientboundSetHeldSlot, ClientboundSetTime, ClientboundSystemChatPacket, ClientboundTabList,
-    ClientboundTickingState, ClientboundTickingStep,
+    ClientboundBlockChangedAck, ClientboundBlockDestruction, ClientboundBlockEntityData,
+    ClientboundBlockEvent, ClientboundBlockUpdate, ClientboundChangeDifficulty,
+    ClientboundChunkBatchFinished, ClientboundChunkBatchStart, ClientboundChunkCacheRadius,
+    ClientboundCommandSuggestions, ClientboundContainerClose, ClientboundContainerSetContent,
+    ClientboundContainerSetSlot, ClientboundDisguisedChat, ClientboundEntityEvent,
+    ClientboundEntityPositionSync, ClientboundForgetLevelChunk, ClientboundGameEvent,
+    ClientboundHurtAnimation, ClientboundLevelEvent, ClientboundLightUpdate, ClientboundLogin,
+    ClientboundOpenScreen, ClientboundPlayerAbilities, ClientboundPlayerCombatKill,
+    ClientboundPlayerLookAt, ClientboundPlayerPosition, ClientboundRespawn,
+    ClientboundSectionBlocksUpdate, ClientboundSetChunkCacheCenter, ClientboundSetCursorItem,
+    ClientboundSetHealth, ClientboundSetHeldSlot, ClientboundSetTime, ClientboundSystemChatPacket,
+    ClientboundTabList, ClientboundTickingState, ClientboundTickingStep,
 };
 use mcrs_minecraft_resource::ResourceLocationBuf;
 use mcrs_minecraft_text::Text;
@@ -48,13 +50,18 @@ pub fn to(session: PlayerSession, data: PacketPayload) -> OutboundPlayerPacket {
     to_target(PacketTarget::SinglePlayer(session), data)
 }
 
-pub fn disconnect(session: PlayerSession, reason: Text) -> OutboundPlayerPacket {
-    to(session, PacketPayload::Disconnect(reason))
+pub fn disconnect(
+    session: PlayerSession,
+    cause: DisconnectCause,
+    reason: Text,
+) -> OutboundPlayerPacket {
+    to(session, PacketPayload::Disconnect { cause, reason })
 }
 
 pub fn illegal_characters(session: PlayerSession) -> OutboundPlayerPacket {
     disconnect(
         session,
+        DisconnectCause::IllegalChat,
         Text::translate("multiplayer.disconnect.illegal_characters", Vec::new()),
     )
 }
@@ -62,6 +69,7 @@ pub fn illegal_characters(session: PlayerSession) -> OutboundPlayerPacket {
 pub fn unexpected_last_seen(session: PlayerSession) -> OutboundPlayerPacket {
     disconnect(
         session,
+        DisconnectCause::ChatValidation,
         Text::translate("multiplayer.disconnect.chat_validation_failed", Vec::new()),
     )
 }
@@ -101,14 +109,19 @@ pub enum PacketPayload {
     LightUpdate(ClientboundLightUpdate<'static>),
     BlockUpdate(ClientboundBlockUpdate),
     SectionBlocksUpdate(ClientboundSectionBlocksUpdate<'static>),
+    BlockEntityData(ClientboundBlockEntityData),
     BlockEvent(ClientboundBlockEvent),
     LevelEvent(ClientboundLevelEvent),
     BlockChangedAck(ClientboundBlockChangedAck),
     BlockDestruction(ClientboundBlockDestruction),
-    Disconnect(Text),
+    Disconnect {
+        cause: DisconnectCause,
+        reason: Text,
+    },
     ChunkLoad {
         column: ColumnPos,
         packet: Bytes,
+        life: PacketLife,
     },
     ChunkUnload(ClientboundForgetLevelChunk),
     ChunkBatchStart(ClientboundChunkBatchStart),
@@ -132,7 +145,10 @@ pub enum PacketPayload {
     PlayerChat(UnsignedPlayerChat),
     DisguisedChat(ClientboundDisguisedChat<'static>),
     GameEvent(ClientboundGameEvent),
-    Commands(Bytes),
+    Commands {
+        packet: Bytes,
+        life: PacketLife,
+    },
     CommandSuggestions(ClientboundCommandSuggestions<'static>),
     SetTime(ClientboundSetTime),
     ChangeDifficulty(ClientboundChangeDifficulty),

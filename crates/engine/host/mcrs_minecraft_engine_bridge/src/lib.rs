@@ -4,14 +4,13 @@ mod bridge_queue;
 mod dim_inputs;
 mod disconnect;
 mod latency;
-mod online_count;
 mod player_chat_index;
 mod probes;
 mod session;
 
 pub use bridge::{
-    OutboundFlush, PendingConnections, attach_outbound_queue, bridge_inbound, bridge_outbound,
-    dispatch_encode, run_pending_flush,
+    BridgeFrames, OutboundFlush, PendingConnections, attach_outbound_queue, bridge_inbound,
+    bridge_outbound, dispatch_encode, run_pending_flush,
 };
 pub use bridge_plugin::BridgePlugin;
 pub use bridge_queue::{OutboundQueue, QueuedPacket};
