@@ -30,6 +30,13 @@ impl PlayerRoster {
         self.0.values().any(|players| !players.rows.is_empty())
     }
 
+    pub(crate) fn wanted_by(&self) -> impl Iterator<Item = CellId> {
+        self.0
+            .iter()
+            .filter(|(_, players)| players.wants_others)
+            .map(|(&cell, _)| cell)
+    }
+
     pub(crate) fn wants_others(&self, cell: CellId) -> bool {
         self.0
             .get(&cell)
