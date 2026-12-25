@@ -28,7 +28,6 @@ hashbrown = "0.16.1"
 fancy-regex = "0.16"
 regex = "1.12"
 derive-where = "1.6.1"
-serde_path_to_error = "0.1.20"
 bevy_ecs = { version = "0.20.1", features = ["debug"] }
 bevy_app = { version = "0.20.1" }
 bevy_math = "0.20.1"
@@ -120,6 +119,8 @@ mcrs_minecraft_protocol_serverbound = { path = "crates/data/protocol/mcrs_minecr
 mcrs_minecraft_client_column = { path = "crates/data/protocol/mcrs_minecraft_client_column" }
 mcrs_minecraft_nbt = { path = "crates/wire/mcrs_minecraft_nbt" }
 mcrs_minecraft_nbt_serde = { path = "crates/wire/mcrs_minecraft_nbt_serde" }
+mcrs_minecraft_data_value = { path = "crates/wire/mcrs_minecraft_data_value" }
+mcrs_minecraft_data_value_derive = { path = "crates/wire/mcrs_minecraft_data_value_derive" }
 mcrs_minecraft_snbt = { path = "crates/wire/mcrs_minecraft_snbt" }
 mcrs_minecraft_cipher = { path = "crates/wire/login/mcrs_minecraft_cipher" }
 mcrs_minecraft_key_exchange = { path = "crates/wire/login/mcrs_minecraft_key_exchange" }
@@ -681,6 +682,10 @@ opt-level = 3
 codegen-backend = "llvm"
 
 [profile.dev.package."mcrs_minecraft_nbt_serde"]
+opt-level = 3
+codegen-backend = "llvm"
+
+[profile.dev.package."mcrs_minecraft_data_value"]
 opt-level = 3
 codegen-backend = "llvm"
 
