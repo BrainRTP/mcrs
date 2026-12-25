@@ -9,6 +9,7 @@ use mcrs_engine_muxer::{ChunkStream, StreamNeed, StreamVersion};
 use mcrs_engine_tile_delta::ViewerId;
 use mcrs_minecraft_engine_column_lifecycle::MAX_SPAWNS_PER_TICK;
 use mcrs_minecraft_engine_session::{ChunkTrackingView, PlayerSession, VIEW_MARGIN};
+use mcrs_minecraft_numeric::{Itself, OnEqual, SortedVec};
 use mcrs_minecraft_protocol::VarInt;
 use mcrs_minecraft_protocol::frame::PacketLife;
 use mcrs_minecraft_protocol_clientbound::clientbound::{
@@ -42,6 +43,15 @@ pub struct ColumnViews {
     sessions: Vec<PlayerSession>,
     nearest: Vec<ColumnPos>,
     picked: Vec<Picked>,
+    closed: SortedVec<ViewerId, Itself>,
+    left: FxHashSet<DimColumn>,
+    changes: Vec<DimChange>,
+    acks: Vec<BlockActionAck>,
+}
+
+struct DimChange {
+    at: DimColumn,
+    change: ColumnChange,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -355,9 +365,22 @@ impl ColumnViews {
         let dim = player.dim;
         player.view.each_column(|column| {
             if player.state(column) != Some(ColumnState::Queued) {
-                self.leave(session, DimColumn { dim, column });
+                self.left.insert(DimColumn { dim, column });
             }
         });
+        self.closed.insert(viewer(session), OnEqual::Keep);
+    }
+
+    fn leave_closed(&mut self) {
+        if self.closed.is_empty() {
+            return;
+        }
+        let closed = mem::take(&mut self.closed);
+        let mut left = mem::take(&mut self.left);
+        for at in left.drain() {
+            self.change_stream(at, |stream| stream.leave_all(&closed));
+        }
+        self.left = left;
     }
 
     pub fn close_dim(&mut self, dim: Entity) {
@@ -435,12 +458,7 @@ impl ColumnViews {
         self.feeds.publish(at, version.subscription, version.packet);
     }
 
-    fn take_change(
-        &mut self,
-        dim: Entity,
-        change: ColumnChange,
-        out: &mut Vec<OutboundPlayerPacket>,
-    ) {
+    fn take_change(&mut self, dim: Entity, change: ColumnChange) {
         let at = DimColumn {
             dim,
             column: change.column,
@@ -448,11 +466,36 @@ impl ColumnViews {
         if change.audience.is_logged() {
             self.change_stream(at, |stream| stream.log(&change, logged_bytes(&change)));
         }
+        self.changes.push(DimChange { at, change });
+    }
+
+    pub(crate) fn take_changes(&mut self, out: &mut Vec<OutboundPlayerPacket>) {
+        let mut changes = mem::take(&mut self.changes);
+        for DimChange { at, change } in changes.drain(..) {
+            self.send_change(at, change, out);
+        }
+        self.changes = changes;
+        out.extend(self.acks.drain(..).map(|ack| {
+            to(
+                ack.session,
+                PacketPayload::BlockChangedAck(ClientboundBlockChangedAck {
+                    sequence: VarInt(ack.sequence),
+                }),
+            )
+        }));
+    }
+
+    fn send_change(
+        &self,
+        at: DimColumn,
+        change: ColumnChange,
+        out: &mut Vec<OutboundPlayerPacket>,
+    ) {
         let Some(stream) = self.feeds.get(at) else {
             return;
         };
         let players = &self.players;
-        let recipients: SmallVec<[PlayerSession; 8]> = stream
+        let recipients: SmallVec<[PlayerSession; 2]> = stream
             .holders()
             .map(|holder| PlayerSession(holder.0))
             .filter(|&session| {
@@ -474,7 +517,6 @@ impl ColumnViews {
         dim: Entity,
         published: DimColumns,
         views_out: &mut Vec<OutboundPlayerPacket>,
-        changes_out: &mut Vec<OutboundPlayerPacket>,
     ) {
         let DimColumns {
             views,
@@ -486,6 +528,7 @@ impl ColumnViews {
         for view in views {
             self.apply_view(dim, view, views_out);
         }
+        self.leave_closed();
         for ViewerPosition { session, position } in positions {
             if let Some(player) = self.players.get_mut(&session) {
                 player.position = Some(position);
@@ -495,16 +538,9 @@ impl ColumnViews {
             self.take_version(dim, version);
         }
         for change in changes {
-            self.take_change(dim, change, changes_out);
+            self.take_change(dim, change);
         }
-        changes_out.extend(acks.into_iter().map(|ack| {
-            to(
-                ack.session,
-                PacketPayload::BlockChangedAck(ClientboundBlockChangedAck {
-                    sequence: VarInt(ack.sequence),
-                }),
-            )
-        }));
+        self.acks.extend(acks);
     }
 
     pub fn send(
@@ -723,6 +759,8 @@ impl DimColumns {
 
 #[cfg(test)]
 mod tests {
+    use std::hash::BuildHasher;
+
     use super::*;
     use bevy_ecs::world::World as EcsWorld;
     use mcrs_minecraft_engine_bus::ColumnAudience;
@@ -730,6 +768,7 @@ mod tests {
         ClientboundBlockEvent, ClientboundBlockUpdate, ClientboundLevelEvent,
     };
     use mcrs_voxel::BlockPos;
+    use rustc_hash::FxBuildHasher;
 
     fn dim() -> Entity {
         EcsWorld::new().spawn_empty().id()
@@ -739,27 +778,35 @@ mod tests {
         ChunkTrackingView::new(ColumnPos::new(x, 0), 1, 1)
     }
 
-    fn look(
+    fn report(
         views: &mut ColumnViews,
         dim: Entity,
-        session: PlayerSession,
-        x: i32,
+        reported: Vec<PlayerView>,
     ) -> Vec<OutboundPlayerPacket> {
         let mut out = Vec::new();
-        views.apply_view(
+        views.take_dim(
             dim,
-            PlayerView {
-                session,
-                view: Some(view_at(x)),
+            DimColumns {
+                views: reported,
+                ..DimColumns::default()
             },
             &mut out,
         );
         out
     }
 
+    fn look(
+        views: &mut ColumnViews,
+        dim: Entity,
+        session: PlayerSession,
+        x: i32,
+    ) -> Vec<OutboundPlayerPacket> {
+        let view = Some(view_at(x));
+        report(views, dim, vec![PlayerView { session, view }])
+    }
+
     fn stand(views: &mut ColumnViews, dim: Entity, session: PlayerSession, position: DVec3) {
         let mut views_out = Vec::new();
-        let mut changes_out = Vec::new();
         views.take_dim(
             dim,
             DimColumns {
@@ -767,7 +814,6 @@ mod tests {
                 ..DimColumns::default()
             },
             &mut views_out,
-            &mut changes_out,
         );
     }
 
@@ -828,7 +874,8 @@ mod tests {
 
         publish(&mut views, dim, column, b"column");
         let mut out = Vec::new();
-        views.take_change(dim, block_change(column), &mut out);
+        views.take_change(dim, block_change(column));
+        views.take_changes(&mut out);
         assert!(out.is_empty(), "nobody holds the column yet");
 
         let sent: Vec<&str> = send(&mut views)
@@ -843,7 +890,8 @@ mod tests {
             .collect();
         assert_eq!(sent, ["start", "load", "change", "finish"]);
 
-        views.take_change(dim, block_change(column), &mut out);
+        views.take_change(dim, block_change(column));
+        views.take_changes(&mut out);
         assert!(
             matches!(&out[..], [packet] if matches!(&packet.target, PacketTarget::PlayerSet(set) if set.as_slice() == [session])),
             "a change after the send goes to the holder: {out:?}"
@@ -866,7 +914,8 @@ mod tests {
             audience: ColumnAudience::Newcomers,
             ..block_change(column)
         };
-        views.take_change(dim, silent, &mut out);
+        views.take_change(dim, silent);
+        views.take_changes(&mut out);
         assert!(out.is_empty(), "the holder hears nothing: {out:?}");
 
         look(&mut views, dim, newcomer, 0);
@@ -901,7 +950,8 @@ mod tests {
 
         publish(&mut views, dim, column, b"column");
         let mut out = Vec::new();
-        views.take_change(dim, event.clone(), &mut out);
+        views.take_change(dim, event.clone());
+        views.take_changes(&mut out);
         assert!(out.is_empty(), "nobody holds the column yet");
         let sent = send(&mut views);
         assert!(
@@ -912,7 +962,8 @@ mod tests {
         );
 
         stand(&mut views, dim, session, DVec3::new(0.0, 63.99, 0.0));
-        views.take_change(dim, event, &mut out);
+        views.take_change(dim, event);
+        views.take_changes(&mut out);
         assert!(
             matches!(&out[..], [packet] if matches!(packet.data, PacketPayload::BlockEvent(_))),
             "an event after the send goes to the holder: {out:?}"
@@ -946,7 +997,8 @@ mod tests {
         for y in [74.0, 73.99] {
             stand(&mut views, dim, session, DVec3::new(2.0, y, 3.0));
             let mut out = Vec::new();
-            views.take_change(dim, event.clone(), &mut out);
+            views.take_change(dim, event.clone());
+            views.take_changes(&mut out);
             heard.push(out.len());
         }
         assert_eq!(
@@ -995,8 +1047,8 @@ mod tests {
                 ..DimColumns::default()
             },
             &mut views_out,
-            &mut out,
         );
+        views.take_changes(&mut out);
 
         let sent: Vec<(&str, Vec<PlayerSession>)> = out
             .iter()
@@ -1248,5 +1300,67 @@ mod tests {
             !views.holds(session, column),
             "the respawn drops what the client held"
         );
+    }
+
+    fn sorted_requests(views: &mut ColumnViews) -> Vec<String> {
+        let mut requests: Vec<String> = views
+            .take_requests()
+            .flat_map(|DimRequests { dim, requests }| {
+                requests
+                    .into_iter()
+                    .map(move |request| format!("{dim} {request:?}"))
+            })
+            .collect();
+        requests.sort_unstable();
+        requests
+    }
+
+    #[test]
+    fn views_that_arrive_together_act_as_views_that_arrive_one_by_one() {
+        let mut world = EcsWorld::new();
+        let dims = [world.spawn_empty().id(), world.spawn_empty().id()];
+        let roll = |tick: u64, session: u64, salt: u64| {
+            FxBuildHasher.hash_one((tick, session, salt)) >> 32
+        };
+        let mut together = ColumnViews::default();
+        let mut one_by_one = ColumnViews::default();
+        let mut dropped = 0;
+        for tick in 0..300 {
+            let dim = dims[usize::from(roll(tick, 0, 0) % 4 == 0)];
+            let everyone_leaves = tick % 40 == 39;
+            let reported: Vec<PlayerView> = (0..12)
+                .filter(|&session| everyone_leaves || roll(tick, session, 1) % 3 == 0)
+                .map(|session| PlayerView {
+                    session: PlayerSession(session),
+                    view: (!everyone_leaves && roll(tick, session, 2) % 3 != 0)
+                        .then(|| view_at((roll(tick, session, 3) % 4) as i32)),
+                })
+                .collect();
+            let batched = report(&mut together, dim, reported.clone());
+            let single: Vec<OutboundPlayerPacket> = reported
+                .into_iter()
+                .flat_map(|view| report(&mut one_by_one, dim, vec![view]))
+                .collect();
+            assert_eq!(format!("{batched:?}"), format!("{single:?}"), "tick {tick}");
+            let requests = sorted_requests(&mut together);
+            assert_eq!(requests, sorted_requests(&mut one_by_one), "tick {tick}");
+            dropped += requests.len();
+
+            for views in [&mut together, &mut one_by_one] {
+                send(views);
+                for x in -3..8 {
+                    let column = ColumnPos::new(x, 0);
+                    if views.feeds.get(DimColumn { dim, column }).is_some() {
+                        publish(views, dim, column, b"column");
+                    }
+                }
+            }
+            assert_eq!(
+                format!("{:?}", send(&mut together)),
+                format!("{:?}", send(&mut one_by_one)),
+                "tick {tick}"
+            );
+        }
+        assert!(dropped > 0, "the views drop columns");
     }
 }

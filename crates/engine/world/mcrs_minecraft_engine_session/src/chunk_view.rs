@@ -26,6 +26,7 @@ impl PlayerViewDistance {
 pub const VIEW_MARGIN: u8 = 1;
 
 #[derive(Component, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[component(storage = "SparseSet")]
 pub struct SentChunkView(pub Option<ChunkTrackingView>);
 
 #[derive(Debug, PartialEq, Eq, Hash, Copy, Clone)]

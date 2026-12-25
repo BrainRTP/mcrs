@@ -190,7 +190,7 @@ fn login_packet(
     show_death_screen: bool,
     online_mode: bool,
 ) -> PacketPayload {
-    PacketPayload::PlayerLogin(ClientboundLogin {
+    PacketPayload::PlayerLogin(Box::new(ClientboundLogin {
         player_id: wire_id,
         hardcore: false,
         dimensions: spawn.dimensions.to_vec(),
@@ -203,7 +203,7 @@ fn login_packet(
         player_spawn_info,
         online_mode,
         enforces_secure_chat: false,
-    })
+    }))
 }
 
 fn spawn_player_entity(
