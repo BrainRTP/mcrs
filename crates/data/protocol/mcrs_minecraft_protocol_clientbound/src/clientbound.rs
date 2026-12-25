@@ -233,6 +233,11 @@ pub struct ClientboundGameEvent {
 }
 
 #[derive(Clone, Debug, Encode, Decode)]
+pub struct ClientboundChunksBiomes<'a> {
+    pub columns: Vec<crate::chunk::ColumnBiomesData<'a>>,
+}
+
+#[derive(Clone, Debug, Encode, Decode)]
 pub struct ClientboundLevelChunkWithLight<'a> {
     pub pos: ColumnPos,
     pub chunk_data: crate::chunk::ChunkData<'a>,
