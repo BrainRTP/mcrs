@@ -33,14 +33,14 @@ impl Plugin for VanillaFallingBlockPlugin {
     fn build(&self, app: &mut App) {
         app.world_mut()
             .get_resource_or_init::<DimensionBuilders>()
-            .add(build_dimension_falling_blocks);
+            .add(build_dimension_motion);
+        app.add_plugins(FallingBlockPlugin {
+            concrete_pairs: CONCRETE_PAIRS.clone(),
+            ..Default::default()
+        });
     }
 }
 
-fn build_dimension_falling_blocks(_: &World, _: &DimensionBuild<'_>, sub_app: &mut SubApp) {
+fn build_dimension_motion(_: &World, _: &DimensionBuild<'_>, sub_app: &mut SubApp) {
     add_entity_motion(sub_app);
-    sub_app.add_plugins(FallingBlockPlugin {
-        concrete_pairs: CONCRETE_PAIRS.clone(),
-        ..Default::default()
-    });
 }

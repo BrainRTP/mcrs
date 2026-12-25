@@ -17,9 +17,9 @@ use mcrs_engine_link::StageHost;
 use mcrs_engine_store::{
     Backing, ChunkVersion, SharedStore, StoreInput, StoreOutput, VersionedChunk,
 };
-use mcrs_minecraft_core::{Versioned, WorldDifficulty};
+use mcrs_minecraft_core::WorldDifficulty;
+use mcrs_minecraft_engine_block::{BlockTablesPlugin, DimensionBlockRules};
 use mcrs_minecraft_engine_column_lifecycle::ColumnCoverage;
-use mcrs_minecraft_engine_registries::RegistrySnapshot;
 use mcrs_minecraft_environment::{AdvanceTime, WorldClocks};
 use mcrs_minecraft_region_disk::RegionDisk;
 use mcrs_voxel::ColumnPos;
@@ -73,6 +73,14 @@ impl Plugin for DimCellsPlugin {
             TickDimensions,
             tick_dimensions.in_set(TickDimensionsSet::Tick),
         );
+    }
+
+    fn cleanup(&self, app: &mut App) {
+        if !app.world().contains_resource::<DimensionBlockRules>() {
+            let inert = BlockTablesPlugin::INERT;
+            inert.build(app);
+            inert.finish(app);
+        }
     }
 }
 
@@ -752,7 +760,6 @@ struct Globals {
     bans: Option<BanList>,
     game_rules: Option<GameRules>,
     tick_state: Option<TickState>,
-    registries: Option<Versioned<RegistrySnapshot>>,
     dimensions: Option<RunningDimensions>,
     services_keys: Option<ServicesKeys>,
     measure: Measure,
@@ -787,7 +794,6 @@ impl Globals {
             bans: changed(host),
             game_rules: changed(host),
             tick_state: changed(host),
-            registries: changed(host),
             dimensions: changed(host),
             services_keys: changed(host),
             measure: host
@@ -829,7 +835,6 @@ impl Globals {
             game_rules: self.game_rules.clone(),
             tick_state: self.tick_state,
             tick_timing,
-            registries: self.registries.clone(),
             dimensions: self.dimensions.clone(),
             services_keys: self.services_keys.clone(),
             players,

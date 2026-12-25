@@ -1,3 +1,4 @@
+use mcrs_minecraft_core::Baked;
 use std::sync::LazyLock;
 
 use bevy_app::App;
@@ -25,7 +26,6 @@ use mcrs_minecraft_engine_item::ItemCommandsExt;
 use mcrs_minecraft_engine_item::ItemPlugin;
 use mcrs_minecraft_engine_item::StackCommandsExt;
 use mcrs_minecraft_engine_mob::MobPublish;
-use mcrs_minecraft_engine_mob::PhysicsTables;
 use mcrs_minecraft_engine_physics::EntityMotionPlugin;
 use mcrs_minecraft_engine_section::{SectionIndex, SectionStates, Ticking};
 use mcrs_minecraft_engine_slots::Selected;
@@ -96,7 +96,7 @@ pub fn app() -> App {
     )
     .configure_sets(FixedUpdate, MobPublish.in_set(TickSet::Project))
     .insert_resource(ids)
-    .insert_resource(PhysicsTables::new(Tables::new(blocks.table)))
+    .insert_resource(Baked::new(Tables::new(blocks.table)))
     .init_resource::<BirthClock>()
     .insert_resource(*TABLE)
     .insert_resource(CurrentRegistries::new(test_registries().clone()))

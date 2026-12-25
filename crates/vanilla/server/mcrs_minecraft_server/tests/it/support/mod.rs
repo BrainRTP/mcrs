@@ -15,14 +15,14 @@ use mcrs_minecraft_dimension_key::registry_keys::{Dimension, DimensionType};
 use mcrs_minecraft_engine_bus::PacketPayload;
 use mcrs_minecraft_engine_dimension::DimensionList;
 use mcrs_minecraft_engine_player_state::ClientInfo;
-use mcrs_minecraft_engine_registries::{KnownPacks, install_item_table, install_registries};
+use mcrs_minecraft_engine_registries::{KnownPacks, install_registries};
 use mcrs_minecraft_item::{ItemHoverMap, Items, Text};
 use mcrs_minecraft_loot_table_bake::add_loot_tables;
 use mcrs_minecraft_protocol::client_information::ChatMode;
 use mcrs_minecraft_registries::Named;
 use mcrs_minecraft_registries::{Registries, Resolver};
 use mcrs_minecraft_registry_fixtures::{
-    test_corpus, test_known_packs, test_registries, test_registries_with,
+    test_corpus, test_item_table, test_known_packs, test_registries, test_registries_with,
 };
 use mcrs_minecraft_resource::{ResourceKeyBuf, ResourceLocationBuf};
 use mcrs_minecraft_resource_id::Id;
@@ -88,7 +88,9 @@ pub fn insert_registries(app: &mut App) {
         loot_registries().clone(),
         blocks.clone(),
         items.clone(),
-    );
+    )
+    .unwrap();
+    app.insert_resource(test_item_table());
 }
 
 pub fn dimension_type(name: impl std::fmt::Display) -> Id<DimensionType> {
@@ -321,7 +323,7 @@ pub fn add_placing_plugins(app: &mut App) {
 
 pub fn placing_app_with(table: ItemTable) -> App {
     let mut app = host_app::make_host_app();
-    install_item_table(app.world_mut(), table).unwrap();
+    app.insert_resource(table);
     add_placing_plugins(&mut app);
     app
 }

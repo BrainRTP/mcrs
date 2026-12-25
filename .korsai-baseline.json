@@ -723,11 +723,6 @@
     },
     {
       "rule": "pub-without-workspace-user",
-      "key": "mcrs_minecraft_block_support::block_support::BlockSupport::inert",
-      "fingerprint": "b3d735368c9ae5ff"
-    },
-    {
-      "rule": "pub-without-workspace-user",
       "key": "mcrs_minecraft_chunk::container::HeterogeneousPaletteData::packed_index_words",
       "fingerprint": "c7defceeacac57a0"
     },
@@ -1228,18 +1223,8 @@
     },
     {
       "rule": "pub-without-workspace-user",
-      "key": "mcrs_minecraft_engine_block::block_simulation::BlockDropRules",
-      "fingerprint": "43b1c24f2b750f9d"
-    },
-    {
-      "rule": "pub-without-workspace-user",
       "key": "mcrs_minecraft_engine_block::block_simulation::BlockSimulation",
       "fingerprint": "7e5f0b01a8b52ec0"
-    },
-    {
-      "rule": "pub-without-workspace-user",
-      "key": "mcrs_minecraft_engine_block::block_simulation::InertBlocks",
-      "fingerprint": "757cb39d05bfbe2c"
     },
     {
       "rule": "pub-without-workspace-user",
@@ -3005,11 +2990,6 @@
       "rule": "pub-without-workspace-user",
       "key": "mcrs_minecraft_server::generator_order::GeneratorOrderPlugin",
       "fingerprint": "d74256ceab12654a"
-    },
-    {
-      "rule": "pub-without-workspace-user",
-      "key": "mcrs_minecraft_server::vanilla_blocks::VANILLA_BAKE",
-      "fingerprint": "26b79a94555eb637"
     },
     {
       "rule": "pub-without-workspace-user",
@@ -5113,11 +5093,6 @@
     },
     {
       "rule": "test-only-api",
-      "key": "mcrs_minecraft_engine_registries::registry_snapshot::replace_registries",
-      "fingerprint": "5f6aab39285d86a9"
-    },
-    {
-      "rule": "test-only-api",
       "key": "mcrs_minecraft_engine_shared::background_writer::BackgroundWriter::has_pending",
       "fingerprint": "0205917bfc58c2c8"
     },
@@ -5485,11 +5460,6 @@
       "rule": "unwired-code",
       "key": "mcrs_minecraft_core::direction::DirectionSet::is_empty",
       "fingerprint": "1a4c074f93a15df2"
-    },
-    {
-      "rule": "unwired-code",
-      "key": "mcrs_minecraft_core::versioned::Versioned::version",
-      "fingerprint": "75123daf7047ced0"
     },
     {
       "rule": "unwired-code",
