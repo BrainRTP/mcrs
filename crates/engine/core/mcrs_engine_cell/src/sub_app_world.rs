@@ -162,7 +162,10 @@ mod tests {
         sub_app.add_systems(FixedUpdate, fixed);
         let world = SubAppWorld::new(sub_app, apply, take).with_idle_check(idle_after_three);
         let mut cells = Cells::new();
-        let cell = cells.add(world, Placement::Inline);
+        let cell = World::new().spawn_empty().id();
+        cells
+            .add(cell, world, Placement::Inline)
+            .expect("a new label");
 
         let mut last = Vec::new();
         for tick in 1..=5 {
@@ -184,7 +187,14 @@ mod tests {
         sub_app.add_systems(Startup, started);
         sub_app.add_systems(FixedUpdate, fixed);
         let mut cells = Cells::new();
-        let cell = cells.add(SubAppWorld::new(sub_app, apply, take), Placement::Thread);
+        let cell = World::new().spawn_empty().id();
+        cells
+            .add(
+                cell,
+                SubAppWorld::new(sub_app, apply, take),
+                Placement::Thread,
+            )
+            .expect("a new label");
 
         let mut outputs = Vec::new();
         for tick in 1..=2 {
