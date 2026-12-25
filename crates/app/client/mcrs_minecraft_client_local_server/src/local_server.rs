@@ -21,7 +21,7 @@ use mcrs_minecraft_engine_host::WorldOpenError;
 use mcrs_minecraft_engine_login::login::NetworkCompressionThreshold;
 use mcrs_minecraft_engine_server::{
     DataPack, DimensionWorldsPlugin, ServerCorePlugin, ServerNetworkPlugin, ServerThread,
-    ServerThreadError,
+    ServerThreadError, WorldFolder,
 };
 use mcrs_minecraft_engine_shared::{OpList, OpListEntry, PlayerOpLevel, WorldHost};
 use mcrs_minecraft_engine_tick::{PauseRequest, PauseRule, PauseWish};
@@ -146,7 +146,7 @@ fn ready_to_open(waiting: Res<WaitingOpen>, running: Option<Res<LocalServerThrea
         reason = "the server build allocates only on the frame that opens a local world"
     )
 )]
-#[cfg_attr(mcrs_lint, mcrs::alloc_sites(43))]
+#[cfg_attr(mcrs_lint, mcrs::alloc_sites(42))]
 #[cfg_attr(
     mcrs_lint,
     expect(
@@ -295,7 +295,7 @@ fn build_server(
         let base = server_plugins(&settings);
         let plugins = MinecraftServerPlugins {
             worlds: DimensionWorldsPlugin {
-                world: Some(folder),
+                world: Some(WorldFolder::Save(folder)),
                 column_traces,
                 ops: OpList::new(
                     std::iter::once(OpListEntry {

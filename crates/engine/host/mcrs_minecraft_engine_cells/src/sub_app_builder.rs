@@ -8,12 +8,12 @@ use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::Res;
 use bevy_ecs::world::World;
 use mcrs_engine_link::Placement;
-use mcrs_engine_store::MemoryDisk;
+use mcrs_engine_store::Backing;
 use tracing::{error, warn};
 
 use crate::assign_global_entity_id::assign_global_entity_id;
 use crate::dim::DimSubAppHandle;
-use crate::dim_cells::{ColumnDisk, DimCells};
+use crate::dim_cells::DimCells;
 use crate::dim_tick::{DimInbox, drain_dim_inbox, inbox_holds_messages};
 use crate::entity_id_ranges::EntityIdRanges;
 use crate::own_players::{OwnPlayers, report_own_players};
@@ -24,7 +24,7 @@ use mcrs_minecraft_engine_channel::{
 };
 use mcrs_minecraft_engine_dimension::{
     CellEntityIds, DimSpawnQueue, DimSpawnRequest, DimensionPlugins, DimensionTypeConfig,
-    DimensionTypeId, HasSkyLight, HasWeather, LevelEntropy, WorldSave,
+    DimensionTypeId, HasSkyLight, HasWeather, LevelEntropy, WorldSave, WorldSource,
 };
 use mcrs_minecraft_engine_dimension::{RunningDimension, RunningDimensions};
 use mcrs_minecraft_engine_player_flow::{DepartureRequests, OrderedPlayer};
@@ -441,6 +441,8 @@ pub enum DimSpawnError {
     NoColumnExtent,
     #[error("the dimension key leaves the world save")]
     DimensionOutsideSave,
+    #[error("the world is read from one folder and written to another")]
+    TwoFolders,
 }
 
 fn copy_host_resources(host: &World, sub_app: &mut SubApp) {
@@ -543,9 +545,9 @@ fn column_disk(
     world: &World,
     request: &DimSpawnRequest,
     layout: ColumnLayout,
-) -> Result<ColumnDisk, DimSpawnError> {
-    let Some(save) = world.get_resource::<WorldSave>() else {
-        return Ok(ColumnDisk::Memory(MemoryDisk::new()));
+) -> Result<Backing<RegionDisk>, DimSpawnError> {
+    let Some(source) = world.get_resource::<WorldSource>() else {
+        return Ok(Backing::None);
     };
     let blocks = world
         .get_resource::<Blocks>()
@@ -557,7 +559,8 @@ fn column_disk(
                 dimension: request.dimension.as_str().to_owned(),
                 dimension_type: request.dimension_type.number(),
             })?;
-    let dir = region_dir(&save.0, &request.dimension).ok_or(DimSpawnError::DimensionOutsideSave)?;
+    let dir =
+        region_dir(&source.0, &request.dimension).ok_or(DimSpawnError::DimensionOutsideSave)?;
     let sync = world
         .get_resource::<SynchronousChunkWrites>()
         .copied()
@@ -569,10 +572,16 @@ fn column_disk(
     let mut disk = RegionDisk::new(dir, layout, blocks.clone(), (**registries).clone())
         .with_synchronous_writes(sync.0)
         .with_record_compression(compression.0);
+    let Some(save) = world.get_resource::<WorldSave>() else {
+        return Ok(Backing::ReadOnly(disk));
+    };
+    if save.0 != source.0 {
+        return Err(DimSpawnError::TwoFolders);
+    }
     if let Some(quarantine) = quarantine_dir(&save.0, &request.dimension) {
         disk = disk.with_quarantine(quarantine);
     }
-    Ok(ColumnDisk::Region(Box::new(disk)))
+    Ok(Backing::ReadWrite(disk))
 }
 
 pub fn drain_dim_spawn_queue(app: &mut App) {

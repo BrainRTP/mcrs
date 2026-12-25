@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use bevy_app::{App, PluginGroup};
@@ -19,7 +18,7 @@ use mcrs_minecraft_engine_columns::LandingPace;
 use mcrs_minecraft_engine_dimension::{Dimension, InDimension};
 use mcrs_minecraft_engine_entity::{Player, Transform};
 use mcrs_minecraft_engine_section::{SectionIndex, spawn_block_entities};
-use mcrs_minecraft_engine_server::runner;
+use mcrs_minecraft_engine_server::{WorldFolder, runner};
 use mcrs_minecraft_engine_session::{Owner, PlayerSession, PlayerViewDistance, SentChunkView};
 use mcrs_minecraft_random_tick::BlockUpdateFlags;
 use mcrs_minecraft_server::MinecraftServerPlugins;
@@ -36,7 +35,7 @@ const PATIENCE: Duration = Duration::from_secs(120);
 pub struct WorldServer {
     pub worlds: Placement,
     pub rules: DimensionBlockRules,
-    pub save: Option<PathBuf>,
+    pub world: Option<WorldFolder>,
 }
 
 impl Default for WorldServer {
@@ -44,7 +43,7 @@ impl Default for WorldServer {
         Self {
             worlds: Placement::Inline,
             rules: DimensionBlockRules::default(),
-            save: None,
+            world: None,
         }
     }
 }
@@ -58,7 +57,7 @@ impl WorldServer {
         plugins.network.announce_on_lan = false;
         plugins.worlds.seed = 4;
         plugins.worlds.preset = "beta".to_owned();
-        plugins.worlds.world = self.save;
+        plugins.worlds.world = self.world;
         let mut app = App::new();
         app.add_plugins(plugins.build());
         app.insert_resource(self.rules);
@@ -119,8 +118,12 @@ pub fn lockstep_tick(app: &mut App, label: Entity) -> Vec<OutboundPlayerPacket> 
 }
 
 pub fn tick_until(app: &mut App, label: Entity, what: &str, done: impl Fn(&mut World) -> bool) {
+    tick_host_until(app, what, |app| done(crate::host_app::world(app, label)));
+}
+
+pub fn tick_host_until(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
     let deadline = Instant::now() + PATIENCE;
-    while !done(crate::host_app::world(app, label)) {
+    while !done(app) {
         assert!(Instant::now() < deadline, "{what} never happened");
         crate::host_app::tick(app);
     }
