@@ -11,6 +11,7 @@ use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::world::World;
 use bevy_platform::cell::SyncCell;
+use bevy_tasks::AsyncComputeTaskPool;
 use bevy_tasks::block_on;
 use bevy_tasks::futures::check_ready;
 use mcrs_engine_cell::{CellId, Cells, Tick};
@@ -27,6 +28,7 @@ use mcrs_voxel::ColumnPos;
 use rustc_hash::FxHashMap;
 
 use crate::autosave::AutosaveCadence;
+use crate::dim_opening::Openings;
 use crate::dim_tick;
 use crate::dim_tick::{DimInput, DimOutput, DimWorld, TickDimensions, TickDimensionsSet};
 use crate::dimension_stats::{DimensionStats, Measure};
@@ -54,6 +56,7 @@ impl Plugin for DimCellsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(PlayerPersistencePlugin);
         app.init_resource::<DimCells>();
+        app.init_resource::<Openings>();
         app.init_resource::<EntityIdRanges>();
         app.init_resource::<PlayerRoster>();
         app.init_resource::<RunningDimensions>();
@@ -246,6 +249,7 @@ impl DimCells {
         &mut self,
         label: Entity,
         sub_app: SubApp,
+        unsent_from: Tick,
         world: impl Into<StageHost<'a>>,
         store: impl Into<StageHost<'a>>,
     ) -> CellId {
@@ -258,7 +262,7 @@ impl DimCells {
             cell,
             Cell {
                 label,
-                unsent_from: self.tick,
+                unsent_from,
                 store_answers: Vec::new(),
                 generated: Vec::new(),
             },
@@ -270,6 +274,14 @@ impl DimCells {
             .cells
             .push(cell);
         cell
+    }
+
+    pub(crate) fn next_tick(&self) -> Tick {
+        self.tick
+    }
+
+    pub(crate) fn saves_last(&self) -> bool {
+        matches!(self.save, SavePhase::LastRequested | SavePhase::Closed)
     }
 
     pub(crate) fn set_disk<'a>(
@@ -300,7 +312,7 @@ impl DimCells {
         true
     }
 
-    pub(crate) fn retire_saved(&mut self) -> Vec<Retired> {
+    pub(crate) fn retire_saved(&mut self, pool: Option<&AsyncComputeTaskPool>) -> Vec<Retired> {
         let mut retired = Vec::new();
         let saved = self
             .retiring
@@ -319,7 +331,11 @@ impl DimCells {
                 self.wants.retain(|&(held, _), _| held != cell);
                 #[cfg(feature = "world-access")]
                 worlds.lent.remove(&cell);
-                block_on(worlds.cells.remove(cell));
+                let world = worlds.cells.remove(cell);
+                match pool {
+                    Some(pool) => pool.spawn(async move { drop(world.await) }).detach(),
+                    None => drop(block_on(world)),
+                }
             }
             store.request_flush();
             self.closing.push(ClosingStore {
@@ -1036,7 +1052,13 @@ mod tests {
         let mut host = World::new();
         let label = host.spawn_empty().id();
         let mut cells = DimCells::default();
-        cells.add(label, SubApp::new(), Placement::Inline, Placement::Inline);
+        cells.add(
+            label,
+            SubApp::new(),
+            Tick(0),
+            Placement::Inline,
+            Placement::Inline,
+        );
         host.insert_resource(cells);
         MessageRegistry::register_message::<RoutedInput>(&mut host);
         let ticked = |host: &mut World| {
@@ -1065,8 +1087,20 @@ mod tests {
         let closed = labels.spawn_empty().id();
         let opened = labels.spawn_empty().id();
         let mut cells = DimCells::default();
-        cells.add(closed, SubApp::new(), Placement::Inline, Placement::Thread);
-        cells.add(opened, SubApp::new(), Placement::Inline, Placement::Thread);
+        cells.add(
+            closed,
+            SubApp::new(),
+            Tick(0),
+            Placement::Inline,
+            Placement::Thread,
+        );
+        cells.add(
+            opened,
+            SubApp::new(),
+            Tick(0),
+            Placement::Inline,
+            Placement::Thread,
+        );
 
         cells.set_disk(opened, Backing::None, Placement::Thread);
         assert!(cells.remove(closed), "the closed dimension had an entry");
@@ -1083,7 +1117,13 @@ mod tests {
         let closed = labels.spawn_empty().id();
         let opened = labels.spawn_empty().id();
         let mut cells = DimCells::default();
-        cells.add(opened, SubApp::new(), Placement::Inline, Placement::Thread);
+        cells.add(
+            opened,
+            SubApp::new(),
+            Tick(0),
+            Placement::Inline,
+            Placement::Thread,
+        );
         let mut store = SharedStore::new(Backing::None, Placement::Inline);
         store.request_flush();
         cells.closing.push(ClosingStore {
@@ -1112,7 +1152,13 @@ mod tests {
         let mut labels = World::new();
         let closed = labels.spawn_empty().id();
         let mut cells = DimCells::default();
-        let cell = cells.add(closed, SubApp::new(), Placement::Inline, Placement::Thread);
+        let cell = cells.add(
+            closed,
+            SubApp::new(),
+            Tick(0),
+            Placement::Inline,
+            Placement::Thread,
+        );
         cells.set_disk(closed, Backing::None, Placement::Thread);
         let key = ColumnPos::new(1, 0);
         let Some(dim) = cells.dims.get_mut(&closed) else {
@@ -1133,7 +1179,7 @@ mod tests {
         for retiring in cells.retiring.values_mut() {
             retiring.stage = RetireStage::Saved;
         }
-        cells.retire_saved();
+        cells.retire_saved(None);
         let [closing] = cells.closing.as_mut_slice() else {
             panic!("the closed dimension has no closing store");
         };
@@ -1160,7 +1206,13 @@ mod tests {
             let label = Entity::PLACEHOLDER;
             let mut cells = DimCells::default();
             let (sub_app, _) = crate::dim_tick::tests::column_sub_app();
-            let cell = cells.add(label, sub_app, Placement::Inline, Placement::Thread);
+            let cell = cells.add(
+                label,
+                sub_app,
+                Tick(0),
+                Placement::Inline,
+                Placement::Thread,
+            );
             let globals = Globals::read(&host, cells.note_changes(&host));
             let tick = |cells: &mut DimCells| {
                 cells.tick(false, |_, unsent_from, save| {
@@ -1196,7 +1248,7 @@ mod tests {
             tick(&mut cells);
 
             let store = if close {
-                cells.retire_saved();
+                cells.retire_saved(None);
                 let [closing] = cells.closing.as_mut_slice() else {
                     panic!("the closed dimension has no closing store");
                 };
@@ -1225,7 +1277,13 @@ mod tests {
         let mut labels = World::new();
         let closed = labels.spawn_empty().id();
         let mut cells = DimCells::default();
-        let cell = cells.add(closed, SubApp::new(), Placement::Inline, Placement::Thread);
+        let cell = cells.add(
+            closed,
+            SubApp::new(),
+            Tick(0),
+            Placement::Inline,
+            Placement::Thread,
+        );
         cells.set_disk(closed, Backing::None, Placement::Thread);
         let key = ColumnPos::new(1, 0);
         let Some(dim) = cells.dims.get_mut(&closed) else {
@@ -1268,7 +1326,13 @@ mod tests {
         let closed = labels.spawn_empty().id();
         let opened = labels.spawn_empty().id();
         let mut cells = DimCells::default();
-        let cell = cells.add(opened, SubApp::new(), Placement::Inline, Placement::Thread);
+        let cell = cells.add(
+            opened,
+            SubApp::new(),
+            Tick(0),
+            Placement::Inline,
+            Placement::Thread,
+        );
         let mut store = SharedStore::new(Backing::None, Placement::Inline);
         store.request_flush();
         cells.closing.push(ClosingStore {
@@ -1330,7 +1394,15 @@ mod tests {
             let label = labels.spawn_empty().id();
             let mut cells = DimCells::default();
             let mut askers: Vec<CellId> = (0..2)
-                .map(|_| cells.add(label, SubApp::new(), Placement::Inline, Placement::Thread))
+                .map(|_| {
+                    cells.add(
+                        label,
+                        SubApp::new(),
+                        Tick(0),
+                        Placement::Inline,
+                        Placement::Thread,
+                    )
+                })
                 .collect();
             askers.truncate(asked);
             let Some(dim) = cells.dims.get_mut(&label) else {
@@ -1381,7 +1453,13 @@ mod tests {
     fn a_want_held_with_a_get_goes_to_the_generator_only_when_the_store_misses_the_column() {
         let label = Entity::PLACEHOLDER;
         let mut cells = DimCells::default();
-        let cell = cells.add(label, SubApp::new(), Placement::Inline, Placement::Thread);
+        let cell = cells.add(
+            label,
+            SubApp::new(),
+            Tick(0),
+            Placement::Inline,
+            Placement::Thread,
+        );
         let missing = ColumnPos::new(0, 0);
         let stored = ColumnPos::new(1, 0);
         let unheld = ColumnPos::new(2, 0);
