@@ -2,9 +2,9 @@
   date: '2026-12-26'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 146e84e53
-  commits: 199
-  prs: 199
+  to: e165ae0ac
+  commits: 200
+  prs: 200
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -31,9 +31,9 @@
     ru: "MCRS_METRICS_ADDRESS включает endpoint в формате Prometheus: время тиков, соединения, входы, байты, кеши, сущности и колонки; по умолчанию он выключен и пароля не имеет, поэтому порт наружу не открывайте."
     prs: [1472]
     issues: []
-  - en: "An embedding app can open a saved world read-only with WorldFolder::ReadOnly and leave out world generation or only the structures; a dimension without a generator loads its saved columns, and the generate_structures option of a world now works."
-    ru: "Приложение со встроенным сервером может открыть сохраненный мир только для чтения через WorldFolder::ReadOnly и убрать генерацию мира или только структуры; измерение без генератора загружает сохраненные колонки, а параметр мира generate_structures теперь работает."
-    prs: [1544, 1473, 1536]
+  - en: "An embedding app can open a saved world read-only with WorldFolder::ReadOnly, leave out world generation or only the structures, and build without commands, gameplay or worldgen through Cargo features; the generate_structures option of a world now works."
+    ru: "Приложение со встроенным сервером может открыть сохраненный мир только для чтения через WorldFolder::ReadOnly, убрать генерацию мира или только структуры и собрать сервер без команд, геймплея или генерации мира через Cargo features commands, gameplay и worldgen; параметр мира generate_structures теперь работает."
+    prs: [1544, 1473, 1536, 1574]
     issues: []
   - en: "On Windows the server saves the world when its console window closes; on x86-64 Linux the server binary uses jemalloc, so its build needs make and a C compiler, and the brand shows the project, version and commit."
     ru: "В Windows сервер сохраняет мир, когда закрывается окно консоли; на x86-64 под Linux бинарник сервера использует jemalloc, поэтому сборке нужны make и компилятор C, а бренд сервера показывает проект, версию и коммит."
@@ -134,6 +134,8 @@
   all:
   - pr: 1575
     title: "perf(protocol)!: one route for each client version and only the missing registries for older clients"
+  - pr: 1574
+    title: "perf!: less memory for standing players and a lobby without unused parts"
   - pr: 1568
     title: "perf: less memory for each connection and faster first columns in a burst of joins"
   - pr: 1565
