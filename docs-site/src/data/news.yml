@@ -2,9 +2,9 @@
   date: '2026-12-26'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 13616d7e4
-  commits: 203
-  prs: 203
+  to: 7d7298548
+  commits: 205
+  prs: 205
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -132,6 +132,10 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1579
+    title: "fix(protocol): correct the frostbite data and the block entity texts for older clients"
+  - pr: 1578
+    title: "feat(server): send only the tags that a client reads on request"
   - pr: 1576
     title: "refactor(protocol): translate a level chunk only through the plan of the route"
   - pr: 1575
