@@ -64,7 +64,9 @@ const UPLOAD_MB: usize = 4;
 
 #[cfg(not(target_family = "wasm"))]
 fn async_compute_threads() -> usize {
-    (bevy::tasks::available_parallelism() / 2).max(4)
+    bevy::tasks::available_parallelism()
+        .saturating_sub(1)
+        .max(4)
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -86,7 +88,7 @@ const MESH_IN_FLIGHT: usize = 128;
 #[cfg(target_family = "wasm")]
 const MESH_PER_FRAME: usize = 32;
 
-pub const MAX_VIEW_DISTANCE: u8 = *VIEW_DISTANCE_RANGE.end();
+const MAX_VIEW_DISTANCE: u8 = *VIEW_DISTANCE_RANGE.end();
 
 #[derive(Resource, Clone, Default)]
 pub struct Knobs {
@@ -532,7 +534,6 @@ impl Knobs {
             sections: limits.sections,
             upload_time: UPLOAD_TIME,
             sprites: SpriteBudget {
-                tint_size: [limits.tint_span; 2],
                 upload: self.upload_budget(),
             },
         });
@@ -689,7 +690,6 @@ pub struct TerrainLimits {
     pub arena_scale: usize,
     pub groups: usize,
     pub sections: usize,
-    pub tint_span: std::num::NonZero<u32>,
 }
 
 #[cfg(test)]

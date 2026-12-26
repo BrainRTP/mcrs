@@ -61,6 +61,8 @@ The label `design` marks a rule that states a choice of mcrs where the game stat
   - the world of the dimension has a section of the column loaded, or a section that waits for its load;
   - the view of a player contains the column or one of the eight columns around it;
   - a read of the column waits for its answer.
+- **Read-only world**: a world that the plugin configuration opens only for reading
+  (SAVE-READONLY-001).
 - **Saved data file**: a gzip NBT file below `data/`, with the layout of SAVE-DATA-001.
 - **Unknown field**: a field in a save file that the field set of this document does not list.
 
@@ -180,9 +182,32 @@ the id of the clock, for example `minecraft:overworld`.
 | `legacy_custom_options` | string | none | The generator options of a very old world. |
 | `dimensions` | compound | required | One compound for each dimension key. |
 
-A compound in `dimensions` has the two required keys `type` and `generator`. The key `type` is the
-id of a dimension type. The key `generator` is a compound in the data pack format of a chunk
-generator: its string `type` and the keys of that type.
+A compound in `dimensions` has the two required keys `type` and `generator`. The compound has the
+same format as a dimension of a world preset and as a dimension file of a data pack. `dimensions`
+must have the key `minecraft:overworld`, as a world preset must. These are all the fields:
+
+| Place | Fields |
+| --- | --- |
+| a dimension | `type`, `generator` |
+| `generator` | `type`, and the fields of that type |
+| `generator`, `minecraft:noise` | `biome_source`, `settings` |
+| `generator`, `minecraft:flat` | `settings`, with the fields of `flat-generator.md`, FLAT-SET-001 |
+| `generator`, `minecraft:debug` | none |
+| `biome_source` | `type`, and the fields of that type |
+| `biome_source`, `minecraft:multi_noise` | `preset`, or `biomes`: a list of compounds with `biome` and `parameters` |
+| `parameters` | `temperature`, `humidity`, `continentalness`, `erosion`, `depth`, `weirdness`, `offset` |
+| `biome_source`, `minecraft:fixed` | `biome` |
+| `biome_source`, `minecraft:checkerboard` | `biomes`, `scale` |
+| `biome_source`, `minecraft:the_end` | none |
+
+The `type` of a dimension, the `settings` of a noise generator and `preset` have two forms. The value
+is a key of a registry, or an inline entry with the fields of the file of that registry.
+Each field of `parameters` other than `offset` is a number, a list of two numbers, or a compound with
+`min` and `max`.
+
+The saved form has no field that the data pack form does not have. The two forms differ only in
+which optional fields are present. The save always writes `lakes`, `features` and `biome` of the flat
+settings. It leaves out `scale` when the value is 2, the default value.
 
 `data/mcrs/birth_clock.dat`. Only the server uses this file. The compound `data` has the required
 long `tick`, the value of the birth clock. The game does not read the file.
@@ -207,9 +232,16 @@ file or the new file, never a partial file.
 An unknown field in `level.dat`, in a saved data file, in a column record or in a player file is a
 loud error. The server reports the file and the field name, and it does not load that file. The
 server keeps no raw bag of unknown fields, and it does not write an unknown field back. This is
-decision #388. Two exceptions exist: the compounds of block entities (SAVE-CHUNK-001) and the
-entity save compounds in a player file (SAVE-PLAYER-001). Issue #738 removes both. The known field
+decision #388. Three exceptions exist: the compounds of block entities (SAVE-CHUNK-001), the entity
+save compounds in a player file (SAVE-PLAYER-001) and the part `dimensions` (below). Issue #738
+removes the first two. The known field
 set of each file is in SAVE-LEVEL-001, SAVE-DATA-001, SAVE-CHUNK-001 and SAVE-PLAYER-001.
+
+The part `dimensions` of `world_gen_settings.dat` has another rule. It has the format of a data pack
+file, and the reader ignores an unknown field in it, as the game does. The server writes this file
+only when it creates a world. Thus an unknown field stays in the file, and it has no effect. Such a
+field comes only from a tool or an edit by hand, because the `DataVersion` of the save is exact. The
+other fields of `world_gen_settings.dat` keep the strict rule.
 
 A file that exists and does not read back is not replaced with defaults. In the list `attributes` of
 a player file, only an unknown key is such a failure; the other rows of ATR-SAV-002 of `attributes.md`
@@ -274,12 +306,15 @@ and the kind of lock; semantic for the rest. Confidence: medium.
 ## SAVE-LOCK-002: The lock of a save directory in mcrs
 
 1. The server takes the lock of SAVE-LOCK-001 when it opens a save directory, before it reads or
-   writes another file of it. It writes the content of SAVE-LOCK-001 and tries the lock with no
-   wait. When the host gives the server a lock that the host holds on that save directory, the
-   server keeps that lock and takes no second lock. Steps 4 and 5 then apply to the given lock.
-2. When another process holds the lock, the server does not start. It writes no other file of the
-   save directory. The start returns an error of its own type. A caller can tell this error from
-   another I/O error, and the error names the save directory.
+   writes another file of it. It tries the lock with no wait. When it holds the lock, it writes the
+   content of SAVE-LOCK-001. When the host gives the server a lock that the host holds on that save
+   directory, the server keeps that lock and takes no second lock. Steps 4 and 5 then apply to the
+   given lock. When the given lock is a shared lock, the server does not start. The start returns
+   an error of its own type that names the save directory, and `session.lock` does not change.
+2. When another process holds the lock, the server does not start. It changes no file of the save
+   directory, and `session.lock` keeps its content and its modification time. The start returns an
+   error of its own type. A caller can tell this error from another I/O error, and the error names
+   the save directory.
 3. The lock is an exclusive lock on the whole of `session.lock`, which the game sees as locked,
    and which sees the lock of the game. The kind for each system is:
    - Linux: an open file description lock (`F_OFD_SETLK`). It conflicts with the POSIX record
@@ -295,7 +330,8 @@ and the kind of lock; semantic for the rest. Confidence: medium.
    these properties, so mcrs does not use it for its own lock.
 5. The server holds the lock until the shutdown of SAVE-SHUTDOWN-001 has made its last write. Then
    it releases the lock. It does not remove `session.lock`.
-6. A server with no save directory takes no lock.
+6. A server with no save directory takes no lock. A read-only world takes the lock of SAVE-LOCK-003
+   and not this lock.
 7. The world list of the mcrs client tests the lock as SAVE-LOCK-001 states.
 8. A delete of the mcrs client takes the lock before it removes a file. When another process holds
    the lock, the delete removes no file. The delete removes `session.lock` while it still holds
@@ -316,11 +352,34 @@ hand-over of steps 1 and 10: no other process can take a new world between the c
 start. `source_suggested` for the claim that the vanilla client does the same: it takes the lock
 when it makes the folder and gives the same lock to its local server (SAVE-NEW-001, step 1). No
 tool can drive the create of the vanilla client yet, so no experiment confirms it (issue #973).
+`design` for the order of step 1: the game writes the content before it tries the lock, and a
+refused writer must not change a world that a reader holds.
 `source_suggested` for the content of step 1 and for the lock of the game that step 3 must meet.
 `design` for the kind of lock of mcrs in steps 3 and 4. On macOS, two processes show that a
 `flock` lock and a POSIX record lock conflict in both directions. In one process, a second handle
 sees a `flock` lock as held. Kind: file format for steps 1 and 3; semantic for the rest.
 Confidence: medium.
+
+## SAVE-LOCK-003: The shared lock of a read-only world
+
+1. The server opens `session.lock` for read before it reads another file of the save directory. It
+   does not write to the file.
+2. The server tries a shared lock on the whole file with no wait. The kind for each system is the
+   kind of SAVE-LOCK-002, step 3, in its shared form.
+3. Several servers can hold the shared lock of one save directory at the same time. While one of
+   them holds it, the game and each mcrs server that writes see the save directory as locked.
+4. When another process holds the exclusive lock, the server does not start. The start returns the
+   error of SAVE-LOCK-002, step 2.
+5. When `session.lock` does not exist, the server does not make it. It writes a warning and runs
+   with no lock. Then nothing stops another process that writes to the save directory.
+6. The server releases the lock at the end of its shutdown.
+
+When the host gives the server an exclusive lock that the host holds on the save directory, the
+server keeps that lock.
+
+Provenance: `design`. Reason: a reader must stop a writer, because a writer can replace a record
+while the server reads it. A reader must not stop another reader. Kind: semantic. Confidence:
+medium. On macOS, two processes show steps 3 and 4.
 
 ## SAVE-NEW-001: A new world in the game
 
@@ -427,8 +486,9 @@ For a new world, the server writes these files before its first tick:
 
 1. When `world_gen_settings.dat` is missing, the server writes it with the seed of its plugin
    configuration, the dimensions that the plugin gives or the dimensions of the world preset of
-   the plugin, `generate_structures` 1 and `bonus_chest` 0. A configuration with no seed gives a
-   random `i64`.
+   the plugin, `generate_structures` and `bonus_chest` 0. `generate_structures` is 0 when the
+   plugin configuration turns the structures off, and 1 in each other case. A configuration with
+   no seed gives a random `i64`.
 2. Then the server writes `level.dat` with these keys:
    - `LevelName`: the folder id of the save directory;
    - `GameType`: the default game mode of the plugin configuration, or creative when the
@@ -463,8 +523,11 @@ server does:
    check of `Data.DataVersion` of SAVE-VERSION-002, step 2, to `level.dat_old`. When the check
    passes, it reads `level.dat_old` as SAVE-LEVEL-001 states. The check and the read occur before
    the server renames a file.
-2. When the check and the read succeed, the server renames `level.dat_old` to `level.dat`. Then
-   it opens the world from that file, as SAVE-NEW-003, rows 1 and 2, state.
+2. When the check and the read succeed, the server opens the world from that level, as
+   SAVE-NEW-003, rows 1 and 2, state. When the world opens, the server renames `level.dat_old` to
+   `level.dat` before it writes another file. The read of the generation settings and the check of
+   the dimension list occur before the rename. When one of them fails, the server changes no file
+   of the save directory. A failure after the rename does not restore the name.
 3. When the read fails, the server does not start. The start returns an error that names
    `level.dat_old`. The server changes no file of the save directory.
 4. When the check fails, the server does not start. The start returns the error of
@@ -517,7 +580,9 @@ column is written.
 
 A saved column whose status is below `minecraft:full` reads as a missing column. The server does
 not quarantine the region for it. The world can generate the column. The server does not write over
-the saved bytes of that column until the world produces a full column at that position. A region
+the saved bytes of that column until the world produces a full column at that position. In a
+dimension with no world generator, a changed column of air is such a full column
+(SAVE-COLUMN-002). A region
 write that writes other columns of the region keeps the record of that column unchanged.
 
 The game runs a datafixer for a file of an older version. Thus the server writes the world version of this game version
@@ -1094,8 +1159,17 @@ Provenance: `design`. Kind: semantic. Confidence: high. SAVE-CHUNK-001 states th
 
 A column that the server unloads is written when at least one of these is true:
 
-- at least one section came from a dirty column or a region file, or changed since it landed;
-- a scheduled block or fluid tick changed since the column landed.
+- at least one section changed since it landed;
+- some sections came from a dirty column or a region file, and the other sections did not;
+- a scheduled block or fluid tick changed since the last record of the column.
+
+The scheduled ticks of a column changed when one of these is true:
+
+- a tick of the column is active, thus its delay runs;
+- the number of ticks of the column is not the number of ticks in its last record. A tick that ran
+  after a periodic write is such a change, also when it changed no block.
+
+The last record is the record that the column landed from, or a later write of the loaded column.
 
 A column that came back from the data layer unchanged is not written again. The server writes a
 generated column when the world generator answers (SAVE-COLUMN-005) and when its light is done
@@ -1103,15 +1177,30 @@ generated column when the world generator answers (SAVE-COLUMN-005) and when its
 scheduled ticks leave the simulation queues on every cold path, also when the column is not
 written.
 
-A change to a block entity after its section landed marks the section dirty. A block entity that is
-created in the same tick as the section lands does not mark the section, because the section is
-already new. A save-all request writes every loaded column that this server owns, whether or not it
-is marked.
+A block entity that comes, changes or leaves after its section landed marks the section dirty. The
+block entities that land with the section do not mark it. A plugin that changes the biomes, the
+structures or the record of a loaded column marks a section of that column dirty itself.
+
+A save-all request writes each loaded column that this server owns, except a column that came back
+from the data layer unchanged. Such a column obeys all these conditions:
+
+- each section came from a dirty column or a region file;
+- no section changed since it landed;
+- no scheduled block or fluid tick changed since the last record of the column.
+
+A dimension with no world generator uses a column of air for each column with no record. This column
+counts as a column that came back from the data layer unchanged. Thus only a change writes it.
+Reason: a later start with a world generator can then generate it. A column with a status below
+`minecraft:full` reads as a column with no record (SAVE-VERSION-001), so it is also a column of air.
+A change of that column of air replaces the saved bytes of the partial column with a full column. A
+later start with a world generator then does not generate that column. The biome of the column is
+`minecraft:the_void`. When that biome has no id below 256, the biome is the biome with the id 0, and
+the server writes a warning.
 
 Every `6000` host ticks, the dimension writes the loaded columns that have a changed section or
 changed scheduled ticks. The write copies their scheduled ticks and does not take them out of the
 queues, so the world keeps running. It clears the section marks of the columns that it writes. A
-save-all still writes every loaded column and takes the ticks out. It runs only when the dimension
+save-all also writes each loaded generated column. It runs only when the dimension
 stops, at the shutdown or at the close of SAVE-IO-011. Thus this is safe. The command `save-all`
 uses the periodic write, not this save-all (SAVE-IO-006).
 
@@ -1358,9 +1447,9 @@ before the column on disk (SAVE-IO-001). Thus a column that cooled and loads aga
 same run does not read the older region record.
 
 A save-all request is serviced after the heightmaps are updated, at the end of the tick of the
-dimension. It snapshots every loaded column that this server owns, without light. It takes the
-scheduled ticks out of the simulation, sets `last_update` to the current game time, and puts each
-column into the data layer. At the shutdown, the host then sends a flush request to the data layer
+dimension. It snapshots each loaded column that SAVE-COLUMN-002 selects, without light. It copies
+the scheduled ticks, sets `last_update` to the current game time, and puts each column into the
+data layer. At the shutdown, the host then sends a flush request to the data layer
 of every dimension and waits for the answers (SAVE-IO-005). At the close of one dimension, the host
 sends a flush request to that data layer only and does not wait (SAVE-IO-011).
 
@@ -1550,6 +1639,9 @@ wait for the disk. Each other request leaves the tick free for the players. Kind
 
 ## SAVE-IO-011: The close of a dimension while the server runs
 
+This rule applies to a world that the server writes. SAVE-READONLY-001 states the close for a
+read-only world.
+
 A user of the library can close a dimension while the server runs. Later, the user can open a
 dimension with the same dimension key again. A close has these steps:
 
@@ -1734,7 +1826,11 @@ structures as the unlit column. Only the light is new. The dirty column follows 
 The light pass runs for an unlit column only when the world loads it or a read gets it. An unlit
 column that nobody loads and nobody reads stays unlit in the data layer.
 
-Results:
+A dimension with no world generator does the light pass, but it does not write the lit column. The
+light at the edge of the saved map comes from columns of air (SAVE-COLUMN-002). After a later start
+with a world generator, that light is wrong.
+
+Results, for a dimension with a world generator:
 
 - A read after the second write gets the lit column and needs no light pass.
 - A column goes through the light pass one time while the data layer keeps its lit column.
@@ -1823,6 +1919,50 @@ loads goes to the client. A restart is not necessary.
 Provenance: `design`. Reason: a generated column in the place of a saved column hides the failure
 from the players, and a later write of it destroys the saved column. Kind: durability. Confidence:
 high.
+
+## SAVE-READONLY-001: A read-only world
+
+A server that opens a read-only world reads the save directory and never changes it. No file and no
+directory below the save directory is made, changed, renamed or removed, from the start to the end
+of the process.
+
+**Open.** The server takes the lock of SAVE-LOCK-003. Then it opens the world with these
+differences from SAVE-NEW-003 and SAVE-LEVEL-002:
+
+1. When `level.dat` and `level.dat_old` are missing, the server does not start. The start returns an
+   error that names `level.dat`. The server makes no new world.
+2. When `world_gen_settings.dat` is missing, the server does not start. The start returns an error
+   that names the file.
+3. When only `level.dat_old` exists, the server reads it and does not rename it.
+4. A game mode or a difficulty of the plugin configuration applies to this run only.
+
+**Columns.** The data layer keeps each column of a write request in memory for as long as its
+dimension is open. A read request gets that column first (SAVE-IO-001), and then the column of the
+region file. A flush request completes with no record write. A generated column and a saved column
+with new light are also kept in memory (SAVE-COLUMN-005). No limit applies to this memory.
+
+**Damage.** The server makes no quarantine copy. A damaged column gets an unreadable answer
+(SAVE-QUARANTINE-002), and the world does not generate a replacement. Each message of the data
+layer about the column holds its damage. The pause of SAVE-QUARANTINE-001 does not apply.
+
+**Close.** When a dimension closes, its changes are lost. A dimension that opens again with the same
+dimension key gets the columns of the region files.
+
+**World state.** The server reads the weather, the game rules, the world clocks and the birth clock
+at the start. It never writes them.
+
+**Players.** The server reads and writes no player file. Each join is the join of a player with no
+player file.
+
+Results:
+
+- A player breaks a block and moves away until the column unloads. The player comes back, and the
+  block is still broken.
+- The server stops and starts again. The block is there.
+- A player changes the inventory, leaves and joins again. The player is at the spawn with the
+  default game mode and an empty inventory.
+
+Provenance: `design`. RFD 80 gives the reasons. Kind: semantic. Confidence: high.
 
 ## SAVE-SHUTDOWN-001: Shutdown
 

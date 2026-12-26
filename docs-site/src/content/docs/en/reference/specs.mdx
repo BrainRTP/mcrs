@@ -31,6 +31,10 @@ sources:
   - docs/spec/bedrock-game-packets.md
   - docs/spec/bedrock-handshake.md
   - docs/spec/bedrock-wire.md
+  - docs/spec/biome-tint.md
+  - docs/spec/player-list.md
+  - docs/spec/client-player-list.md
+  - docs/spec/player-skin-parts.md
   - docs/spec/block-breaking.md
   - docs/spec/block-drops.md
   - docs/spec/block-entity-models.md
@@ -250,6 +254,7 @@ A rule id such as `CMD-TP-013` has a domain prefix, a topic and a number. Tests 
 | Player movement and pose | `movement-checks.md`, `teleport-confirmation.md`, `dimension-change.md`, `player-pose.md`, `spectator-camera.md` | `MVC-*`, `TP-CONFIRM-*`, `DIM`, `POSE-*`, `SPC-*` |
 | Client knowledge and reach | `client-knowledge.md`, `reach.md` | `CK-*`, `RCH-*` |
 | Players: hunger, experience, death, melee attack | `hunger.md`, `experience.md`, `player-death.md`, `player-attack.md` | `HNG-*`, `XP-*`, `PLD-*`, `ATK-*` |
+| Player list, skin parts and main arm | `player-list.md`, `client-player-list.md`, `player-skin-parts.md` | `PLIST-*`, `CPL-*`, `SKP-*` |
 | Entities: physics, fluids, damage, effects, tracking, geometry | `entity-physics.md`, `entity-fluids.md`, `entity-damage.md`, `environment-damage.md`, `attributes.md`, `status-effects.md`, `projectiles.md`, `entity-tracking.md`, `entity-geometry.md`, `entity-animation.md`, `entity-ai-timing.md`, `arm-swing.md` | `PHY`, `FLD-*`, `DMG`, `ENV-*`, `ATR-*`, `EFX-*`, `PRJ-*`, `TRK`, `EGEO`, `EANIM`, `AIT`, `SWG` |
 | Mobs: brain, goals, pathfinding, species | `mob-brain.md`, `mob-brain-sensors.md`, `mob-goals.md`, `mob-combat-goals.md`, `pathfinding.md`, `mob-animals.md`, `mob-pig.md`, `mob-wolf.md`, `mob-llama.md`, `mob-frog.md`, `mob-warden.md` | `BRAIN-*`, `GOAL`, `CGOAL`, `PATH`, `ANIM`, `MPIG`, `WOLF`, `LLAMA`, `MFROG`, `WARDEN-*` |
 | Molang | `molang.md`, `molang-queries.md` | `MOL`, `MOLQ` |
@@ -263,12 +268,12 @@ A rule id such as `CMD-TP-013` has a domain prefix, a topic and a number. Tests 
 | Client: health, food, air and experience HUD | `client-health-hud.md`, `client-air-hud.md`, `client-experience-hud.md` | `CHH-*`, `CAH-*`, `CXH-*` |
 | Still entities: displays, interactions, item frames and armor stands | `still-entity-data.md` | `SED-*` |
 | Client: inventory, container screens, creative inventory | `client-inventory.md`, `client-container-screen.md`, `client-creative-inventory.md` | `CINV-*`, `CCS-*`, `CCI-*` |
-| Block models and light | `block-model-resolution.md`, `block-face-bake.md`, `block-entity-models.md`, `block-smooth-light.md`, `client-sign-text.md` | `BMR`, `BFB`, `BEM`, `BSL`, `SIGN` |
+| Block models and light | `block-model-resolution.md`, `block-face-bake.md`, `block-entity-models.md`, `block-smooth-light.md`, `biome-tint.md`, `client-sign-text.md` | `BMR`, `BFB`, `BEM`, `BSL`, `TINT`, `SIGN` |
 | Client: item models | `item-model.md` | `IMD-*` |
 | Sound subsystem | `client-sound.md`, `server-sounds.md` | `CSND-*`, `SSND-*` |
 | Client: layers of resource packs | `resource-pack-layers.md` | `RPL-*` |
 
-An entry here means that a specification exists, not that its behavior is implemented or ready to implement. `client-knowledge.md` and `reach.md` still have unrun experiments and rules marked `source_suggested`. `client-crosshair.md`, `dialog.md`, `block-connections.md` and `text-component.md` also have unresolved cases. Crosshair sprite names and sizes are asset-confirmed, dialog and connection fixtures confirm some rules, and text output has fixture-confirmed rules; none of these facts makes the whole specification ready. For the implementation status of [connection acknowledgements](/docs/en/reference/glossary/) and reach checks, see [Parity with vanilla](/docs/en/concepts/parity/).
+An entry here means that a specification exists, not that its behavior is implemented or ready to implement. `client-knowledge.md` and `reach.md` still have unrun experiments and rules marked `source_suggested`. `client-crosshair.md`, `dialog.md`, `block-connections.md` and `text-component.md` also have unresolved cases. Crosshair sprite names and sizes are asset-confirmed, dialog and connection fixtures confirm some rules, and text output has fixture-confirmed rules; none of these facts makes the whole specification ready. For the implementation status of reach checks, see [Parity with vanilla](/docs/en/concepts/parity/).
 
 Most specs list their own id prefixes in a table near the top. When that table and this page differ, the table in the file is the full list.
 

@@ -20,7 +20,7 @@ pub use column_request::{ColumnRequest, SubscriptionId};
 pub use column_version::ColumnVersion;
 pub use disconnect_cause::DisconnectCause;
 pub use outbound::{
-    OutboundPlayerPacket, PacketPayload, PacketTarget, PlayerInfoEntry, disconnect,
+    BatchNumber, CrowdPicks, OutboundPlayerPacket, PacketPayload, PacketTarget, disconnect,
     illegal_characters, send_own_entity_state, to, to_target, unexpected_last_seen,
 };
 pub use player_chat::UnsignedPlayerChat;

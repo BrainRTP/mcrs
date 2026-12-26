@@ -23,7 +23,7 @@
 105: { state: wip, title: "Carry the cause of a change through mutating events" }
 106: { state: works }
 107: { state: wip, title: "Status effects on entities" }
-108: { state: partial, title: "Drowning" }
+108: { state: works }
 112: { state: partial, title: "Experience orbs and the experience bar" }
 115: { state: wip, title: "Other players see held items and armour" }
 116: { state: works }
@@ -200,9 +200,9 @@
 918: { state: wip, title: "Run the server: config file, release build, restart on crash, world backup" }
 925: { state: wip, title: "Bulk block edits: one fast path for very large changes" }
 956: { state: wip, title: "perf(registry): load structure templates on demand, not with the registries" }
-966: { state: partial, title: "Show the weather and the advance of time that the server sends" }
+966: { state: works }
 968: { state: wip, title: "Stop a dedicated server on a held world folder before it binds" }
-981: { state: wip, title: "Keep the open menu of a player across a cell crossing" }
+981: { state: declined }
 995: { state: works }
 999: { state: works }
 1000: { state: works }
@@ -219,7 +219,7 @@
 1027: { state: works }
 1031: { state: wip }
 1032: { state: wip }
-1033: { state: wip, title: "Client: the Operator Items Tab option in the controls screen" }
+1033: { state: works }
 1034: { state: works }
 1035: { state: works }
 1036: { state: partial }
@@ -292,3 +292,4 @@
 1417: { state: works }
 1427: { state: wip, title: "Client: draw displays, item frames and armor stands" }
 1461: { state: works, title: "Accept players forwarded by BungeeCord, next to Velocity" }
+1509: { state: works, title: "Command engine: plugin-supplied dynamic argument suggestions for ask_server nodes" }

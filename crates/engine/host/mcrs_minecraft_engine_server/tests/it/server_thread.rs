@@ -5,7 +5,7 @@ use bevy_app::{App, AppExit};
 use mcrs_minecraft_engine_host::WorldOpenError;
 use mcrs_minecraft_engine_server::{
     DataPack, DimensionWorldsPlugin, ServerCorePlugin, ServerNetworkPlugin, ServerThread,
-    ServerThreadError,
+    ServerThreadError, WorldFolder,
 };
 use mcrs_minecraft_engine_shared::Weather;
 fn server_app(world: PathBuf) -> Result<App, &'static str> {
@@ -28,12 +28,12 @@ fn server_app(world: PathBuf) -> Result<App, &'static str> {
             ..Default::default()
         },
         DimensionWorldsPlugin {
-            world: Some(world),
+            world: Some(WorldFolder::Save(world)),
             ..Default::default()
         },
         ServerNetworkPlugin {
             announce_on_lan: false,
-            ..Default::default()
+            ..ServerNetworkPlugin::embedded()
         },
     ));
     app.insert_resource(Weather {

@@ -68,13 +68,17 @@ Fixtures and developer tools live in `tools/`, outside the layers.
   Configuration comes through the plugin.
 - Library code never panics (clippy denies the panicking calls); input a caller
   can get wrong returns `Option` or `Result`.
+- A function that encodes a value derives each count and length from that value. It does not take
+  them as parameters. A literal in place of a value that the specification defines is a defect.
 - Validate external input once, at the point where it enters: a packet field, a
   file or a command argument. Code after that point trusts the value and does
   not check it again.
 - The world that handles a packet checks it. A dimension that refuses a packet
   disconnects the player with `mcrs_minecraft_engine_bus::disconnect`. The main app
   does not check that packet again.
-- A rule that the client and the server both apply has one home in a rules crate.
+- A rule that the client and the server both apply has one home in a rules crate. When a crate below
+  the rules also applies it, the home is the lowest crate that needs it. An example is
+  `RelativeFlags` in `mcrs_minecraft_core`, which the translation hops use.
 - A `pub` item in layers 1–5 is a commitment to users. Keep the rest
   `pub(crate)`, and give errors that cross a public boundary a type a caller can
   match on. `anyhow` is only for tests, `tools/` and `examples/`; `xtask lint`
@@ -170,6 +174,12 @@ materialization one owner. See the skill `bevy-ecs`.
   lower crate lacks its `bevy` feature. Add the derive behind that feature instead.
 - A check that can refuse the start of the server runs in `Plugin::finish`. A system of
   `PreStartup` already opens the world.
+- The server installs its registries once. Bake a table that all dimensions share in
+  `Plugin::finish`, never in a system. A selection and a finished bake are two facts: record
+  the selection in `build`, and test the baked table for the result. A table that depends only on
+  the registries is baked where they are installed. The client bakes in a system, because the registries of a server arrive later.
+- Do not chain `.run_if` with `resource_exists_and_changed`: each condition runs, so the change is
+  lost while another condition is false. Join the conditions with `.and_then`, the changed one last.
 - A plugin registers only the messages that it reads. A writer does not register
   the message of another plugin: a missing consumer must be an error.
 - A message or a field that production code writes has a reader in production.
@@ -216,7 +226,9 @@ it is touched for another reason.
 
 - **No shared ownership.** No `Arc` or `Rc`. Data has one owner, and the owner
   lends it. Data that crosses a world or a thread is moved, or copied when its
-  version changes.
+  version changes. One exception (RFD 71): an immutable value that `'static`
+  pool tasks read can have shared ownership. Give each kind of such a value one
+  named type and one release rule. Interior mutability stays forbidden.
 - **No interior mutability or locks.** No `Mutex`, `RwLock`, `RefCell`, `Cell`,
   `OnceCell` holding mutable state, or atomics used as shared state.
 - **No trait objects.** No `dyn` and no `Any`. A heterogeneous set is a generic
@@ -309,7 +321,8 @@ Do not write tests by default.
 
 The skill `orchestrate` lists the agent roles, their models, the shape of the work, when
 to stop, the check budget and the brief. A design decision and its reason go into an
-RFD under `docs/rfd/`.
+RFD under `docs/rfd/`. An RFD that reverses a decision marks the old text as superseded in the
+same pull request.
 
 ## Shipping
 

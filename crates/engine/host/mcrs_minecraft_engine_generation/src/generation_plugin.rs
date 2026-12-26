@@ -46,11 +46,12 @@ fn route_column_requests(
         }
     }
     for (label, mut requests) in &mut requests {
+        requests.apply_coverage(cells.take_coverage(label));
         for ask in cells.take_generation_asks(label) {
-            requests.ask(ask.cell, ask.column, ask.pin);
+            requests.ask(ask.column, ask.pin, ask.kind);
         }
-        for (cell, centres) in cells.take_load_centres(label) {
-            requests.set_centres(cell, centres);
+        for centres in cells.take_load_centres(label) {
+            requests.set_centres(centres);
         }
     }
 }
@@ -64,8 +65,11 @@ fn deliver_generated_columns(
             continue;
         }
         for answer in answers.drain_in_column_order() {
-            let askers = requests.take_askers(answer.column);
-            cells.deliver_generated(label, answer, askers.as_deref().unwrap_or(&[]));
+            if requests.forget_ask(answer.column).is_some() {
+                cells.deliver_generated(label, answer);
+            } else {
+                cells.put_generated(label, answer);
+            }
         }
     }
 }

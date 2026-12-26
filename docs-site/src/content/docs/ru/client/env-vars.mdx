@@ -26,7 +26,7 @@ import Status from '~/components/Status.astro';
 | `MCRS_USERNAME` | `Player` | Имя игрока. | `config.rs` |
 | `MCRS_ACCESS_TOKEN`, `MCRS_PROFILE_ID` | нет | Нативный клиент: токен доступа Minecraft и UUID профиля его аккаунта. С токеном клиент проходит онлайн-вход под этим профилем; токен без верного `MCRS_PROFILE_ID` останавливает клиент с сообщением в stderr. В отладочном выводе настроек токен скрыт. | `config.rs`, `join.rs` |
 | `MCRS_VIEW` | `32` | Дальность прорисовки в колонках, от 2 до 96. Приоритетнее файла настроек. | `config.rs` |
-| `MCRS_OPTIONS` | `options.json` в игровой папке | Путь к JSON-файлу с полями `fov`, `fov_effect_scale`, `smooth_light`, `clouds`, `brightness`, `view_distance`, `gui_scale`, `sensitivity`, `vsync`, `fullscreen`, `max_framerate`, `improved_transparency`, `improved_fog`, `simulation_distance`, `menu_background_blur`, `operator_items_tab`, `advanced_tooltips`, `pause_on_lost_focus` (включено), `save_unsent_chats` (выключено), `auto_suggest_commands` (включено), `text_background_opacity` (от 0 до 1, по умолчанию 0.5) и `text_background` (`chat` или `everywhere`, по умолчанию `chat`). Пропущенное поле берет значение по умолчанию. Неизвестные поля дают ошибку. Если переменная не задана, клиент читает `options.json` из игровой папки, когда такой файл есть. Настройки, измененные в меню, нативный клиент записывает обратно в файл. Для `MCRS_VIEW`, `MCRS_VSYNC` и `MCRS_FULLSCREEN` (и для оконного режима, который включает `MCRS_RESOLUTION`) файл хранит свои значения: переменная действует на сессию, а настройка, измененная в меню, заменяет сохраненное значение. | `options.rs` |
+| `MCRS_OPTIONS` | `options.json` в игровой папке | Путь к JSON-файлу с полями `fov`, `fov_effect_scale`, `smooth_light`, `clouds`, `brightness`, `view_distance`, `gui_scale`, `sensitivity`, `vsync`, `fullscreen`, `max_framerate`, `improved_transparency`, `improved_fog`, `biome_blend_radius`, `simulation_distance`, `menu_background_blur`, `operator_items_tab`, `advanced_tooltips`, `pause_on_lost_focus` (включено), `save_unsent_chats` (выключено), `auto_suggest_commands` (включено), `text_background_opacity` (от 0 до 1, по умолчанию 0.5) и `text_background` (`chat` или `everywhere`, по умолчанию `chat`). Пропущенное поле берет значение по умолчанию. Неизвестные поля дают ошибку. Если переменная не задана, клиент читает `options.json` из игровой папки, когда такой файл есть. Настройки, измененные в меню, нативный клиент записывает обратно в файл. Для `MCRS_VIEW`, `MCRS_VSYNC` и `MCRS_FULLSCREEN` (и для оконного режима, который включает `MCRS_RESOLUTION`) файл хранит свои значения: переменная действует на сессию, а настройка, измененная в меню, заменяет сохраненное значение. | `options.rs` |
 | `MCRS_FULLSCREEN` | файл настроек (выкл) | Занять весь дисплей. Приоритетнее файла настроек. Не действует, если задана `MCRS_RESOLUTION`. | `config.rs` |
 | `MCRS_OPEN_TO_LAN` | выкл | Встроенный сервер слушает на всех интерфейсах и объявляет себя. Всех игроков, кроме хозяина, он проверяет через Mojang, поэтому гостю нужен аккаунт Minecraft. | `config.rs` |
 | `MCRS_GUI_SCALE` | файл настроек (`0`, авто) | Фиксированный масштаб GUI. Приоритетнее файла настроек и меню. | `config.rs` |
@@ -35,7 +35,7 @@ import Status from '~/components/Status.astro';
 | `MCRS_OCCLUSION` | вкл | Тест окклюзии по пирамиде глубины. `0` рисует каждую группу, которая проходит пирамиду видимости (frustum) и граф пещер. | `config.rs` |
 | `MCRS_CAVE` | вкл | Отсечение по графу пещер. | `config.rs` |
 | `MCRS_CHUNK_MAP`, `MCRS_LIGHT_LEVELS` | выкл | Отладочные оверлеи. | `config.rs` |
-| `MCRS_ASYNC` | половина ядер, не меньше 4 | Максимум потоков нативного асинхронного вычислительного пула (построение мешей, декодирование колонок, освещение). Браузерная точка входа не применяет эту настройку. | `config.rs`, `native.rs` |
+| `MCRS_ASYNC` | число ядер минус один, не меньше 4 | Максимум потоков нативного асинхронного вычислительного пула (построение мешей, декодирование колонок, освещение). Браузерная точка входа не применяет эту настройку. | `config.rs`, `native.rs` |
 | `MCRS_MESH`, `MCRS_MESH_FLIGHT` | 2048, 2048 (web: 32, 128) | Сколько секций построитель мешей берет за кадр и сколько задач может быть в работе одновременно. | `config.rs` |
 | `MCRS_UPLOAD` | `16` (web: `4`) | Бюджет загрузки на кадр, в МиБ. | `config.rs` |
 | `MCRS_ARENA` | 192,640,512 (web: 32,208,80) | Базовые бюджеты арен в десятичных МБ для квадов, моделей и граней, в виде `quads,models,faces`. Нативная точка входа умножает каждый бюджет на 4, браузер использует как есть. Буферы растут по мере надобности. | `config.rs`, `native.rs`, `web.rs` |
@@ -43,7 +43,7 @@ import Status from '~/components/Status.astro';
 | `MCRS_OFFSCREEN` | нет | Нативный клиент рисует мир и GUI в изображение `<width>x<height>` пикселей без окна ОС. Оба размера должны быть положительными. Приоритетнее `MCRS_RESOLUTION`; съемка сцены с `MCRS_SCENE_DIR` приоритетнее этой переменной. | `offscreen.rs`, `native.rs` |
 | `MCRS_OFFSCREEN_FPS` | `60` (`1/60` с) | Нативный клиент: частота кадров рендеринга без окна, положительное число кадров в секунду. Неположительные, бесконечные и не преобразующиеся в ненулевой `Duration` значения пишут сообщение и возвращаются к `1/60` с. | `config.rs`, `offscreen.rs` |
 
-`operator_items_tab` по умолчанию равен `false`. Значение `true` в файле настроек разрешает вкладку предметов оператора, если у игрока есть права оператора. Кнопки для этого параметра в настройках управления пока нет.[^1033]
+`operator_items_tab` по умолчанию равен `false`. При значении `true` творческий инвентарь показывает вкладку Operator Utilities игроку в творческом режиме с уровнем оператора 2 или выше. Значение меняется кнопкой Operator Items Tab в настройках управления или в файле настроек.
 
 ## Параметры для замеров
 
@@ -84,5 +84,3 @@ import Status from '~/components/Status.astro';
 Текущие возможности и ограничения перечислены на странице [Клиент сегодня](/docs/ru/client/overview/).
 
 [^1057]: <Status pr={1057} state="works" /> Добавляет отложенную загрузку определений блоков в нативном клиенте.
-
-[^1033]: <Status issue={1033} /> Кнопка вкладки предметов оператора в настройках управления.

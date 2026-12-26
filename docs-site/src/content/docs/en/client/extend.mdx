@@ -52,7 +52,7 @@ This page is for a Rust developer who writes a client plugin and a server plugin
 
 A server plugin sends a custom payload as a `PacketPayload::CustomPayload { channel, data }` inside an `OutboundPlayerPacket` message. `channel` is a `ResourceLocationBuf` and `data` is raw `Bytes`. The target is a `PacketTarget`: one player, a set, a dimension or everyone. The packet does not change prediction state, and a broadcast is encoded once and shared.[^pr1378]
 
-<Example file="crates/vanilla/server/mcrs_minecraft_server/tests/it/bridge/custom_payload.rs" from="fn single_player_receives_exact_custom_payload_bytes" to={"epoch: 0,\n        });"} title="A server plugin sends one payload" />
+<Example file="crates/vanilla/server/mcrs_minecraft_server/tests/it/bridge/custom_payload.rs" from="fn single_player_receives_exact_custom_payload_bytes" to={"            },\n        });"} title="A server plugin sends one payload" />
 
 The client side has one trait and one registration call. A type implements `CustomPayloadChannel` with a `CHANNEL` and a `decode` over the bytes, and the app calls `register_custom_payload::<P>()` once for it. A second call for the same type does nothing. A system then reads `MessageReader<CustomPayload<P>>`; each message carries the `connection` entity and the decoded `payload`.
 

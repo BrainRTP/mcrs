@@ -3,7 +3,7 @@ use bevy_state::state::State;
 use mcrs_minecraft_assets::AppState;
 use mcrs_minecraft_engine_columns::BlockHeightmapPredicates;
 use mcrs_minecraft_engine_dimension::DimSpawnQueue;
-use mcrs_minecraft_engine_server::DimensionWorldsPlugin;
+use mcrs_minecraft_engine_server::{DimensionWorldsPlugin, WorldFolder};
 use mcrs_minecraft_environment::{WorldClock, WorldClocks};
 use mcrs_minecraft_environment_key::registry_keys::WorldClock as WorldClockKey;
 use mcrs_minecraft_light_engine::block_light::BlockLightRegistry;
@@ -13,7 +13,7 @@ use mcrs_minecraft_registry_fixtures::test_registries;
 use mcrs_minecraft_save::{WorldGenSettings, write_world_gen_settings};
 use mcrs_minecraft_server::MinecraftServerPlugins;
 use mcrs_minecraft_world_preset::chunk_generator::ChunkGenerator;
-use mcrs_minecraft_world_preset::dimension::DimensionEntry;
+use mcrs_minecraft_world_preset::dimension::{DimensionEntry, StructureGeneration};
 
 use crate::support::preset;
 
@@ -21,6 +21,7 @@ fn debug_dimension(dimension_type: &str) -> DimensionEntry {
     DimensionEntry {
         dimension_type: crate::support::dimension_type(dimension_type),
         generator: ChunkGenerator::Debug,
+        structures: StructureGeneration::On,
     }
 }
 
@@ -52,7 +53,7 @@ fn save_supplies_dimension_list_and_startup_builds_tables() {
     .unwrap();
 
     let mut app = booted(DimensionWorldsPlugin {
-        world: Some(world.clone()),
+        world: Some(WorldFolder::Save(world.clone())),
         preset: "test:absent".to_owned(),
         ..Default::default()
     });

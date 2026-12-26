@@ -6,7 +6,7 @@ sidebar:
 kind: reference
 audience: [player, observer, rust]
 stability: changing
-tracking: [29, 112, 132, 133, 135, 136, 137, 337, 338, 341, 342, 344, 521, 966, 1300, 1427]
+tracking: [29, 112, 132, 133, 135, 136, 137, 337, 338, 341, 342, 344, 521, 1300, 1427]
 sources:
   - crates/app/mcrs_minecraft_client/src/vanilla.rs
   - crates/render/model/mcrs_minecraft_resource_set/src/resource_set.rs
@@ -97,7 +97,6 @@ sources:
   - issue:137
   - issue:1032
   - issue:1031
-  - issue:1033
   - issue:1036
   - issue:1021
   - issue:1196
@@ -192,10 +191,10 @@ mcrs has its own client, written in Rust on Bevy and wgpu. You can explore world
 |---|---|
 | Sound | <Status issue={136} />. The client is silent |
 | Particles | <Status issue={137} /> |
-| Weather (rain, snow, lightning) | <Status issue={341} />. The client takes the rain and thunder level from the server's packets; rain dims the moon and thickens the fog under open sky. Rain, snow and lightning are not drawn[^966] |
+| Weather (rain, snow, lightning) | <Status issue={341} />. The client takes the rain and thunder level from the server's packets[^966]; rain dims the moon and thickens the fog under open sky. Rain, snow and lightning are not drawn |
 | Combat | The client ignores velocity packets for its own player, so received knockback is missing, as is camera tilt on a hit. Attack sounds remain follow-up work on the server[^1106] |
 | Creative inventory details | Saved hotbars have no content (<Status issue={1032} />) |
-| Creative session settings | The client assumes only the `minecraft:vanilla` feature flag (<Status issue={1031} />). The operator tab option has no button in Controls (<Status issue={1033} />); [Client variables](/docs/en/client/env-vars/) describes the file setting |
+| Creative session settings | The client assumes only the `minecraft:vanilla` feature flag (<Status issue={1031} />) |
 | Item icons | Special models such as chests and shields draw no icon. An icon holds at most 4 layers and 4 tints in a layer; for an item model of a resource pack above either limit the client logs a warning with the model name, and the icon does not hold the model whole (<Status issue={1039} />). Dynamic icons such as clocks and compasses do not refresh while their slot stays unchanged (<Status issue={1036} />) |
 | Item tooltips | The advanced component count can be low (<Status issue={1023} />). Disabled-item warnings and map summaries are not filled in yet, and creative stew tooltips do not list effects |
 | Displays, item frames and armor stands | <Status issue={1427} />. The client does not draw them, and it cannot aim at an item frame |
@@ -209,7 +208,7 @@ The author checks the client on an Apple M4 Max with macOS and Metal. On Linux t
 
 ## Health and death
 
-The native HUD draws normal or hardcore hearts, including half hearts, extra rows for higher maximum health, absorption hearts, frozen hearts, blinking when health changes and a shake at low health. It does not yet draw poisoned or withered hearts or the regeneration wave. The food bar shakes, has no hunger-effect appearance, and stays visible on a living vehicle. The death screen has no score line.[^1085]
+The native HUD draws normal, hardcore, poisoned, withered and frozen hearts (including half hearts), absorption hearts, extra rows for higher maximum health, damage blinking, the regeneration wave and a shake at low health. The food bar shows hunger-effect sprites and shakes when saturation is empty, but it stays visible on a living vehicle. The death screen has no score line.[^1085]
 
 On death, Respawn asks the server to revive the player; Title Screen leaves the world. In hardcore mode the first button is labeled Spectate and sends the same request. The screen closes when the player is alive again. If the server asks for immediate respawn, the client sends the request without opening the screen. The mcrs server currently returns the player to the world spawn; beds and respawn anchors are treated as missing, and hardcore rules, the full reset and packet resend after death are unfinished.[^1082]
 
@@ -225,7 +224,7 @@ For clients without a window, scripted input and bot APIs, see [Automate the cli
 
 ## A 96-column view
 
-The client asks for 32 columns of view by default, where a column is a stack of 16x16x16 sections. That is the vanilla maximum. You can raise it to 96 in the video settings or with `MCRS_VIEW`. The memory at 96 columns is not bounded yet.[^337] If your GPU or RAM is small, lower Render Distance in the video settings, or start the client with a smaller `MCRS_VIEW`, the number of columns it asks for.
+The client asks for 32 columns of view by default, where a column is a stack of 16x16x16 sections. That is the vanilla maximum. You can raise it to 96 in the video settings or with `MCRS_VIEW`. A server can send less: an mcrs server sends at most 16 columns unless its [`MCRS_MAX_VIEW_DISTANCE`](/docs/en/reference/env-vars/) is higher. The memory at 96 columns is not bounded yet.[^337] If your GPU or RAM is small, lower Render Distance in the video settings, or start the client with a smaller `MCRS_VIEW`, the number of columns it asks for.
 
 <div class="mcrs-media-row">
 <Media src="picture/client-view-distance-32.png" alt="View from a height with MCRS_VIEW=32" caption="32, the default" />

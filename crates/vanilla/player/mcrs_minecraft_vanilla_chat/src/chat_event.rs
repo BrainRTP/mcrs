@@ -1,7 +1,7 @@
 use bevy_ecs::prelude::*;
 use mcrs_minecraft_command_effects::Worlds;
 use mcrs_minecraft_engine_bus::{PacketPayload, PacketTarget, UnsignedPlayerChat, to_target};
-use mcrs_minecraft_engine_shared::UnlistedPlayer;
+use mcrs_minecraft_engine_shared::HiddenBy;
 use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol_clientbound::chat::ChatTypeId;
 use mcrs_minecraft_protocol_clientbound::clientbound::ClientboundDisguisedChat;
@@ -54,7 +54,8 @@ pub(crate) fn send(world: &mut World, mut message: ChatEvent) {
     };
     let unlisted = message
         .player
-        .is_some_and(|player| world.get::<UnlistedPlayer>(player).is_some());
+        .and_then(|player| world.get::<HiddenBy>(player))
+        .is_some_and(HiddenBy::hides_row);
     let player_body = message
         .body
         .as_ref()
@@ -74,15 +75,17 @@ pub(crate) fn send(world: &mut World, mut message: ChatEvent) {
             None => None,
         };
         let payload = match &player_body {
-            Some((body, uuid, unsigned_content)) => PacketPayload::PlayerChat(UnsignedPlayerChat {
-                sender: *uuid,
-                content: body.text.clone(),
-                timestamp: body.timestamp,
-                unsigned_content: unsigned_content.clone(),
-                chat_type: delivery.chat_type,
-                sender_name: sender_name.clone(),
-                target_name,
-            }),
+            Some((body, uuid, unsigned_content)) => {
+                PacketPayload::PlayerChat(Box::new(UnsignedPlayerChat {
+                    sender: *uuid,
+                    content: body.text.clone(),
+                    timestamp: body.timestamp,
+                    unsigned_content: unsigned_content.clone(),
+                    chat_type: delivery.chat_type,
+                    sender_name: sender_name.clone(),
+                    target_name,
+                }))
+            }
             None => PacketPayload::DisguisedChat(ClientboundDisguisedChat {
                 message: content.clone(),
                 chat_type: delivery.chat_type,

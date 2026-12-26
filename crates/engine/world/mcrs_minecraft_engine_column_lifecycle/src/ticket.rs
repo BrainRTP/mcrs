@@ -102,6 +102,9 @@ fn apply_column_tickets(
         match *ticket {
             ColumnTicket::Raise(column) => loading.add_ticket(column, changed),
             ColumnTicket::Lower(column) => loading.remove_ticket(column, changed),
+            ColumnTicket::Hold(area) => loading.shift_area(None, Some(area), changed),
+            ColumnTicket::Release(area) => loading.shift_area(Some(area), None, changed),
+            ColumnTicket::Move { from, to } => loading.shift_area(Some(from), Some(to), changed),
         }
     }
 }
@@ -200,6 +203,7 @@ pub fn spawn_chunks(
         if !loading.has_pending_spawns() {
             continue;
         }
+        let _span = tracing::info_span!("world::section_spawns").entered();
 
         centers.clear();
         centers.extend(

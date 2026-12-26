@@ -1,13 +1,15 @@
 use alloc::borrow::ToOwned;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 use core::net::{IpAddr, SocketAddr};
-use core::num::NonZeroUsize;
+use core::num::{NonZeroU32, NonZeroUsize};
 
-use mcrs_minecraft_core::Difficulty;
+use mcrs_minecraft_core::{Difficulty, MaxViewDistance};
 use mcrs_minecraft_game_mode::GameMode;
 
+use crate::limit_setting::{LimitSetting, RateSetting};
 use crate::reader::{Reader, flag};
 use crate::setting_error::SettingError;
 use crate::world_settings::WorldSettings;
@@ -93,6 +95,7 @@ impl LoginModeSetting {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ServerSettings {
+    pub bind_address: Option<IpAddr>,
     pub port: Option<u16>,
     pub compute_threads: Option<NonZeroUsize>,
     pub default_game_mode: Option<GameMode>,
@@ -103,12 +106,16 @@ pub struct ServerSettings {
     pub accept_transfers: bool,
     pub enable_status: bool,
     pub hide_online_players: bool,
+    pub max_players: Option<u32>,
+    pub max_players_per_ip: Option<LimitSetting<NonZeroU32>>,
+    pub join_rate: Option<LimitSetting<RateSetting>>,
     pub login_mode: LoginModeSetting,
     pub forwarding_proxies: ForwardingProxies,
     pub prevent_proxy_connections: bool,
     pub key_rotation_period_seconds: u32,
     pub proxy_upstreams: Vec<IpAddr>,
     pub world: WorldSettings,
+    pub max_view_distance: MaxViewDistance,
     pub metrics_address: Option<SocketAddr>,
     pub keep_spawn_loaded: bool,
 }
@@ -116,6 +123,7 @@ pub struct ServerSettings {
 impl Default for ServerSettings {
     fn default() -> Self {
         Self {
+            bind_address: None,
             port: None,
             compute_threads: None,
             default_game_mode: None,
@@ -126,12 +134,16 @@ impl Default for ServerSettings {
             accept_transfers: false,
             enable_status: true,
             hide_online_players: false,
+            max_players: None,
+            max_players_per_ip: None,
+            join_rate: None,
             login_mode: LoginModeSetting::Online,
             forwarding_proxies: ForwardingProxies::Listed(Vec::new()),
             prevent_proxy_connections: false,
             key_rotation_period_seconds: 60,
             proxy_upstreams: Vec::new(),
             world: WorldSettings::default(),
+            max_view_distance: MaxViewDistance::DEFAULT,
             metrics_address: None,
             keep_spawn_loaded: false,
         }
@@ -153,6 +165,8 @@ impl ServerSettings {
             )
             .unwrap_or(defaults.forwarding_proxies);
         let settings = Self {
+            bind_address: reader
+                .read_or_stop("BIND_ADDRESS", "an IP address", |raw| raw.parse().ok()),
             port: reader.read("PORT", "a port from 1 to 65535", positive),
             compute_threads: reader.read("COMPUTE_THREADS", "a positive count", |raw| {
                 raw.parse().ok()
@@ -173,6 +187,19 @@ impl ServerSettings {
             accept_transfers: reader.flag("ACCEPT_TRANSFERS", defaults.accept_transfers),
             enable_status: reader.flag("ENABLE_STATUS", defaults.enable_status),
             hide_online_players: reader.flag("HIDE_ONLINE_PLAYERS", defaults.hide_online_players),
+            max_players: reader.read("MAX_PLAYERS", "a whole number, 0 or more", |raw| {
+                raw.parse().ok()
+            }),
+            max_players_per_ip: reader.read(
+                "MAX_PLAYERS_PER_IP",
+                "a positive count or off",
+                |raw| LimitSetting::parse(raw, |raw| raw.parse().ok()),
+            ),
+            join_rate: reader.read(
+                "JOIN_RATE",
+                "logins at once and seconds for one more, such as 3/4, or off",
+                |raw| LimitSetting::parse(raw, RateSetting::parse),
+            ),
             login_mode: LoginModeSetting::read_from(
                 &mut reader,
                 &defaults.login_mode,
@@ -199,6 +226,17 @@ impl ServerSettings {
                 )
                 .unwrap_or(defaults.proxy_upstreams),
             world: WorldSettings::read_from(&mut reader),
+            max_view_distance: reader
+                .read(
+                    "MAX_VIEW_DISTANCE",
+                    &format!(
+                        "columns from {} to {}",
+                        MaxViewDistance::MIN.columns(),
+                        MaxViewDistance::MAX.columns()
+                    ),
+                    |raw| raw.parse().ok().and_then(MaxViewDistance::new),
+                )
+                .unwrap_or(defaults.max_view_distance),
             metrics_address: reader.read("METRICS_ADDRESS", "an IP address with a port", |raw| {
                 raw.parse().ok()
             }),
@@ -261,8 +299,8 @@ fn positive(raw: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
     use alloc::vec::Vec;
-    use alloc::{format, vec};
 
     fn read(pairs: &[(&str, &str)]) -> (Option<ServerSettings>, Vec<&'static str>) {
         let mut rejected = Vec::new();
@@ -281,6 +319,7 @@ mod tests {
     #[test]
     fn each_setting_reads_its_spellings_and_a_bad_value_keeps_the_default() {
         let (settings, rejected) = read(&[
+            ("BIND_ADDRESS", " 127.0.0.1 "),
             ("PORT", " 25570 "),
             ("COMPUTE_THREADS", "8"),
             ("WORLD_SEED", "-1"),
@@ -303,12 +342,17 @@ mod tests {
             ("LOCAL_PACKS", " worldgen, ,probe "),
             ("SPAWN", " 1.5, 70 ,-3 "),
             ("JOIN_DISTANCE", " 0 "),
+            ("MAX_VIEW_DISTANCE", " 96 "),
             ("METRICS_ADDRESS", " 127.0.0.1:9100 "),
             ("KEEP_SPAWN_LOADED", " On "),
+            ("MAX_PLAYERS", " 500 "),
+            ("MAX_PLAYERS_PER_IP", " OFF "),
+            ("JOIN_RATE", " 10 / 2 "),
         ]);
         assert_eq!(
             settings,
             Some(ServerSettings {
+                bind_address: Some([127, 0, 0, 1].into()),
                 port: Some(25570),
                 compute_threads: NonZeroUsize::new(8),
                 default_game_mode: Some(GameMode::Survival),
@@ -338,8 +382,15 @@ mod tests {
                     spawn: Some([1.5, 70.0, -3.0]),
                     join_distance: Some(0),
                 },
+                max_view_distance: MaxViewDistance::MAX,
                 metrics_address: Some(([127, 0, 0, 1], 9100).into()),
                 keep_spawn_loaded: true,
+                max_players: Some(500),
+                max_players_per_ip: Some(LimitSetting::Off),
+                join_rate: Some(LimitSetting::AtMost(RateSetting {
+                    at_once: NonZeroU32::new(10).unwrap(),
+                    seconds_for_one: NonZeroU32::new(2).unwrap(),
+                })),
             })
         );
         assert_eq!(rejected, ["ENABLE_STATUS"]);
@@ -493,8 +544,9 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_proxy_setting_gives_no_settings() {
+    fn an_unreadable_address_or_proxy_setting_gives_no_settings() {
         for (name, value) in [
+            ("BIND_ADDRESS", "localhost"),
             ("FORWARDING", "enabled"),
             ("FORWARDING_PROXIES", "velocity"),
             ("PROXY_UPSTREAMS", "192.0.2.1,localhost"),
@@ -516,6 +568,9 @@ mod tests {
         let (settings, rejected) = read(&[
             ("PORT", "0"),
             ("COMPUTE_THREADS", "0"),
+            ("MAX_PLAYERS", "-1"),
+            ("MAX_PLAYERS_PER_IP", "0"),
+            ("JOIN_RATE", "3/0"),
             ("WORLD_SEED", "18446744073709551615"),
             ("DEFAULT_GAMEMODE", "hardcore"),
             ("DIFFICULTY", "4"),
@@ -525,6 +580,7 @@ mod tests {
             ("LOCAL_PACKS", "worldgen,../mcrs"),
             ("SPAWN", "1,2"),
             ("JOIN_DISTANCE", "33"),
+            ("MAX_VIEW_DISTANCE", "1"),
             ("METRICS_ADDRESS", "9100"),
         ]);
         let settings = settings.unwrap();
@@ -547,11 +603,15 @@ mod tests {
                 "DEFAULT_GAMEMODE",
                 "DIFFICULTY",
                 "MOB_AI",
+                "MAX_PLAYERS",
+                "MAX_PLAYERS_PER_IP",
+                "JOIN_RATE",
                 "ONLINE_MODE",
                 "KEY_ROTATION_PERIOD_SECONDS",
                 "LOCAL_PACKS",
                 "SPAWN",
                 "JOIN_DISTANCE",
+                "MAX_VIEW_DISTANCE",
                 "METRICS_ADDRESS"
             ]
         );

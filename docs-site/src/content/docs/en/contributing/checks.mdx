@@ -25,7 +25,7 @@ sources:
   - crates/app/mcrs_minecraft_client/Cargo.toml
   - .cargo/config.toml
   - scripts/rustc-wrapper
-  - kiln.toml
+  - chugun.toml
   - docs/ecs-lint.md
   - lints/src/mcrs_lint_driver.rs
   - lints/src/ecs_lint.rs
@@ -80,14 +80,14 @@ Each trigger runs a fixed set of checks. Run `scripts/hooks/run-checks` with no 
 | `crate-map` | `docs/crates.md` must match the descriptions in all manifests under `crates/`. This is the package map to read before adding a helper or a type. |
 | `unused-dependencies` | `cargo-machete` must find no dependency that a crate does not use. A dependency that a macro expansion or a feature needs goes in `[package.metadata.cargo-machete] ignored` of its manifest. CI installs the version in `CARGO_MACHETE_VERSION` of `xtask/src/checks.rs`. |
 | `debt` | `.lint-expectations` counts the clippy and ECS lint suppressions, and `.korsai-baseline.json` lists the korsai findings. Each file must match the code, and neither may grow against the merge base. CI installs the korsai version that `xtask/src/debt.rs` pins. The label `debt-growth` on a pull request lets growth through, and the owner sets it. |
-| `ecs-lint` | Build the rustc driver in `lints/`, check its fixture, then check all workspace targets with warnings denied. The driver runs through kiln when kiln is the `RUSTC_WRAPPER`, and as the workspace wrapper otherwise. |
+| `ecs-lint` | Build the rustc driver in `lints/`, check its fixture, then check all workspace targets with warnings denied. The driver runs through chugun when chugun is the `RUSTC_WRAPPER`, and as the workspace wrapper otherwise. |
 | `keys` | When generator inputs or outputs change, the generated registry key sources must match what the generator writes from the stored reports. Never edit a generated file by hand. |
 | `layer-dependencies` | A crate under `crates/` depends only on crates of its own layer directory and the layers below it. Only render and app crates depend on a render crate, and a render crate depends on no network or engine crate. A path outside `crates/` is only a dev-dependency or a build dependency. A crate under `crates/` has `anyhow` only as a dev-dependency, because its errors have a type that a caller can match on. |
 | `example-dependencies` | Each package under `examples/` obeys its normal dependency policy in `examples/dependencies.json`. A pattern that starts with `!` exempts the names it matches from the other patterns. A failure shows the dependency path. |
 
 ## ECS lint driver
 
-With kiln as `RUSTC_WRAPPER`, `kiln.toml` makes kiln run the built ECS lint driver for workspace crates during `cargo check`, builds and tests, and cache the result across worktrees. Without kiln, a plain `cargo check` compiles without the lints, and `cargo xtask lint` sets the driver itself. To get the lints in every `cargo check` without kiln, set `build.rustc-workspace-wrapper` to the absolute path of `scripts/rustc-wrapper` in your own `~/.cargo/config.toml`; see `docs/ecs-lint.md`. Clippy uses its own wrapper, so `ecs-lint` runs a separate check. Build the driver with `scripts/hooks/run-checks lint-driver`; until it exists, `scripts/rustc-wrapper` stops with an error that names this command.
+With chugun as `RUSTC_WRAPPER`, `chugun.toml` makes chugun run the built ECS lint driver for workspace crates during `cargo check`, builds and tests, and cache the result across worktrees. Without chugun, a plain `cargo check` compiles without the lints, and `cargo xtask lint` sets the driver itself. To get the lints in every `cargo check` without chugun, set `build.rustc-workspace-wrapper` to the absolute path of `scripts/rustc-wrapper` in your own `~/.cargo/config.toml`; see `docs/ecs-lint.md`. Clippy uses its own wrapper, so `ecs-lint` runs a separate check. Build the driver with `scripts/hooks/run-checks lint-driver`; until it exists, `scripts/rustc-wrapper` stops with an error that names this command.
 
 The driver checks system access, run conditions, blocking calls and allocation paths. It follows calls into dependencies with lint facts, and it checks a system that one crate defines and another registers at the registration. It does not yet follow calls into crates without Bevy, where the kernels live.[^1183] An `alloc_in_tick` expectation must state its site count with `mcrs::alloc_sites(N)`; a changed count fails. Tracked local collections that grow and macro allocation sites count too. Project run conditions that fire on events or pending work use `mcrs::event_condition`. Setup, rule definitions and limits are in [the ECS lint guide](https://github.com/PfauLabs/mcrs/blob/main/docs/ecs-lint.md).
 

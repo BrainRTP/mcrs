@@ -18,7 +18,9 @@ import { Aside } from '@astrojs/starlight/components';
 
 ## Что нужно
 
-Rust ставится через [rustup](https://rustup.rs). Версию выбирать не нужно, потому что [`rust-toolchain.toml`](https://github.com/PfauLabs/mcrs/blob/main/rust-toolchain.toml) закрепляет `nightly-2026-09-02`, и rustup скачает ее при первом вызове `cargo`. Он же добавит rustfmt, clippy, цели wasm32 и кодогенератор Cranelift, которым отладочная сборка компилирует большую часть крейтов workspace.
+Rust ставится через [rustup](https://rustup.rs). Версию выбирать не нужно, потому что [`rust-toolchain.toml`](https://github.com/PfauLabs/mcrs/blob/main/rust-toolchain.toml) закрепляет `nightly-2026-09-02`, и rustup скачает ее при первом вызове `cargo`. Он же добавит rustfmt, clippy, цели wasm32 и кодогенератор Cranelift, которым отладочная сборка компилирует большую часть крейтов workspace. В Windows отладочная сборка использует LLVM.
+
+На x86-64 под Linux бинарник сервера использует аллокатор jemalloc. Сборка компилирует jemalloc из исходников, поэтому там нужны `make` и компилятор C.
 
 На Linux клиент работает и с Wayland, и с X11.
 

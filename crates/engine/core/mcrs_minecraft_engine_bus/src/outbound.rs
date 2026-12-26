@@ -1,15 +1,13 @@
 use crate::disconnect_cause::DisconnectCause;
 use crate::player_chat::UnsignedPlayerChat;
-use alloc::string::String;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::message::{Message, MessageWriter};
 use bytes::{BufMut, Bytes, BytesMut};
+use core::ops::Range;
 use mcrs_minecraft_engine_session::PlayerSession;
-use mcrs_minecraft_game_mode::GameMode;
-use mcrs_minecraft_profile::Property;
 use mcrs_minecraft_protocol::frame::PacketLife;
-use mcrs_minecraft_protocol::uuid::Uuid;
 use mcrs_minecraft_protocol::{Encode, Packet};
 use mcrs_minecraft_protocol_clientbound::clientbound::{
     ClientboundBlockChangedAck, ClientboundBlockDestruction, ClientboundBlockEntityData,
@@ -34,8 +32,15 @@ use smallvec::SmallVec;
 pub struct OutboundPlayerPacket {
     pub target: PacketTarget,
     pub data: PacketPayload,
-    pub session: PlayerSession,
-    pub epoch: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BatchNumber(pub u64);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CrowdPicks {
+    pub batch: BatchNumber,
+    pub picks: Range<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,7 +48,7 @@ pub enum PacketTarget {
     SinglePlayer(PlayerSession),
     AllInDim(Entity),
     AllPlayers,
-    PlayerSet(SmallVec<[PlayerSession; 8]>),
+    PlayerSet(SmallVec<[PlayerSession; 2]>),
 }
 
 pub fn to(session: PlayerSession, data: PacketPayload) -> OutboundPlayerPacket {
@@ -96,17 +101,12 @@ pub fn send_own_entity_state(
 }
 
 pub fn to_target(target: PacketTarget, data: PacketPayload) -> OutboundPlayerPacket {
-    OutboundPlayerPacket {
-        target,
-        data,
-        session: PlayerSession(0),
-        epoch: 0,
-    }
+    OutboundPlayerPacket { target, data }
 }
 
 #[derive(Clone, Debug)]
 pub enum PacketPayload {
-    LightUpdate(ClientboundLightUpdate<'static>),
+    LightUpdate(Box<ClientboundLightUpdate<'static>>),
     BlockUpdate(ClientboundBlockUpdate),
     SectionBlocksUpdate(ClientboundSectionBlocksUpdate<'static>),
     BlockEntityData(ClientboundBlockEntityData),
@@ -127,22 +127,21 @@ pub enum PacketPayload {
     ChunkBatchStart(ClientboundChunkBatchStart),
     ChunkBatchFinished(ClientboundChunkBatchFinished),
     Replication(Vec<Bytes>),
+    Crowd(CrowdPicks),
     EntityPosSync(ClientboundEntityPositionSync),
-    PlayerLogin(ClientboundLogin),
-    Respawn(ClientboundRespawn),
+    PlayerLogin(Box<ClientboundLogin>),
+    Respawn(Box<ClientboundRespawn>),
     OpLevelEntityEvent(ClientboundEntityEvent),
     SetChunkCacheCenter(ClientboundSetChunkCacheCenter),
     SetChunkCacheRadius(ClientboundChunkCacheRadius),
-    PlayerInfoUpdate {
-        entry: PlayerInfoEntry,
-    },
+    PlayerInfo(Bytes),
     TabList(ClientboundTabList<'static>),
     PlayerPosition(ClientboundPlayerPosition),
     PlayerLookAt(ClientboundPlayerLookAt),
     PlayerAbilities(ClientboundPlayerAbilities),
     OwnEntityState(Bytes),
     SystemChat(ClientboundSystemChatPacket<'static>),
-    PlayerChat(UnsignedPlayerChat),
+    PlayerChat(Box<UnsignedPlayerChat>),
     DisguisedChat(ClientboundDisguisedChat<'static>),
     GameEvent(ClientboundGameEvent),
     Commands {
@@ -167,13 +166,4 @@ pub enum PacketPayload {
         channel: ResourceLocationBuf,
         data: Bytes,
     },
-}
-
-#[derive(Clone, Debug)]
-pub struct PlayerInfoEntry {
-    pub player_uuid: Uuid,
-    pub username: String,
-    pub properties: Vec<Property>,
-    pub game_mode: GameMode,
-    pub listed: bool,
 }

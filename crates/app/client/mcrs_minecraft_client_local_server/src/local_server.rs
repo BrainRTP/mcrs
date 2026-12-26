@@ -1,11 +1,9 @@
 use std::net::{Ipv4Addr, SocketAddr};
-use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use bevy::asset::io::file::FileAssetReader;
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
-use bevy::tasks::AsyncComputeTaskPool;
 use mcrs_minecraft_client_connection::{CancelJoin, ConnectionEnded, JoinRequest};
 use mcrs_minecraft_client_local_world::{
     LocalServer, LocalServerError, LocalServerPhase, LocalServerStopped, LocalWorldError,
@@ -14,6 +12,7 @@ use mcrs_minecraft_client_local_world::{
 use mcrs_minecraft_client_options::VIEW_DISTANCE_DEFAULT;
 use mcrs_minecraft_client_session::{JoinedGame, RequestedViewDistance};
 use mcrs_minecraft_client_world_time::{LocalWorldPause, world_ticks_run};
+use mcrs_minecraft_core::MaxViewDistance;
 use mcrs_minecraft_datapack::DirectoryPacks;
 use mcrs_minecraft_engine_column_lifecycle::{
     ColumnTraceSender, ColumnTracing, column_trace_channel,
@@ -23,7 +22,7 @@ use mcrs_minecraft_engine_host::WorldOpenError;
 use mcrs_minecraft_engine_login::login::NetworkCompressionThreshold;
 use mcrs_minecraft_engine_server::{
     DataPack, DimensionWorldsPlugin, ServerCorePlugin, ServerNetworkPlugin, ServerThread,
-    ServerThreadError,
+    ServerThreadError, WorldFolder,
 };
 use mcrs_minecraft_engine_shared::{OpList, OpListEntry, PlayerOpLevel, WorldHost};
 use mcrs_minecraft_engine_tick::{PauseRequest, PauseRule, PauseWish};
@@ -38,8 +37,6 @@ use mcrs_minecraft_save::{SaveError, SaveLock};
 use mcrs_minecraft_server::MinecraftServerPlugins;
 use mcrs_minecraft_server_settings::WorldSettings;
 use mcrs_minecraft_worldgen_builtin::add_vanilla_worldgen;
-
-const CLIENT_RESERVED_THREADS: usize = 1;
 
 #[derive(Clone)]
 pub struct LocalServerPlugin {
@@ -150,7 +147,7 @@ fn ready_to_open(waiting: Res<WaitingOpen>, running: Option<Res<LocalServerThrea
         reason = "the server build allocates only on the frame that opens a local world"
     )
 )]
-#[cfg_attr(mcrs_lint, mcrs::alloc_sites(45))]
+#[cfg_attr(mcrs_lint, mcrs::alloc_sites(33))]
 #[cfg_attr(
     mcrs_lint,
     expect(
@@ -236,15 +233,6 @@ fn server_plugins(settings: &LocalServerPlugin) -> MinecraftServerPlugins {
         ..defaults
     }
     .with_local_packs(settings.world.local_packs.iter().cloned())
-    .with_thread_budget(server_threads())
-}
-
-fn server_threads() -> NonZeroUsize {
-    let client_pool = AsyncComputeTaskPool::try_get().map_or(0, |pool| pool.thread_num());
-    let threads = bevy::tasks::available_parallelism()
-        .saturating_sub(client_pool)
-        .saturating_sub(CLIENT_RESERVED_THREADS);
-    NonZeroUsize::new(threads).unwrap_or(NonZeroUsize::MIN)
 }
 
 pub(crate) fn data_pack_registries(
@@ -308,7 +296,7 @@ fn build_server(
         let base = server_plugins(&settings);
         let plugins = MinecraftServerPlugins {
             worlds: DimensionWorldsPlugin {
-                world: Some(folder),
+                world: Some(WorldFolder::Save(folder)),
                 column_traces,
                 ops: OpList::new(
                     std::iter::once(OpListEntry {
@@ -326,6 +314,7 @@ fn build_server(
                 host: Some(profile),
                 spawn: settings.world.spawn,
                 synchronous_writes: SynchronousWrites::Off,
+                max_view_distance: MaxViewDistance::MAX,
                 ..Default::default()
             },
             network: ServerNetworkPlugin {

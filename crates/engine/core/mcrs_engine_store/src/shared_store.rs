@@ -1,38 +1,34 @@
 use std::collections::VecDeque;
 
-use mcrs_engine_link::{Link, Placement};
+use mcrs_engine_link::{Link, StageHost};
 
+use crate::backing::Backing;
 use crate::disk_store::DiskStore;
-use crate::store_messages::{StoreAnswer, StoreInput};
+use crate::store_messages::{StoreInput, StoreOutput};
 use crate::store_stage::{StageOutput, StoreStage};
 
-pub struct SharedStore<D: DiskStore, R> {
+pub struct SharedStore<D: DiskStore> {
     link: Link<StoreStage<D>>,
-    askers: VecDeque<R>,
-    ready: VecDeque<StoreAnswer<R, D::Key, D::Chunk>>,
+    ready: VecDeque<StoreOutput<D::Key, D::Chunk>>,
     flushes_owed: usize,
     last_flush_ok: bool,
 }
 
-impl<D: DiskStore, R: Copy> SharedStore<D, R> {
-    pub fn new(disk: D, placement: Placement) -> Self {
+impl<D: DiskStore> SharedStore<D> {
+    pub fn new<'a>(backing: Backing<D>, host: impl Into<StageHost<'a>>) -> Self {
         Self {
-            link: Link::new(StoreStage::new(disk), placement),
-            askers: VecDeque::new(),
+            link: Link::new(StoreStage::new(backing), host),
             ready: VecDeque::new(),
             flushes_owed: 0,
             last_flush_ok: true,
         }
     }
 
-    pub fn send(&mut self, from: R, input: StoreInput<D::Key, D::Chunk>) {
-        if matches!(input, StoreInput::Get { .. }) {
-            self.askers.push_back(from);
-        }
+    pub fn send(&mut self, input: StoreInput<D::Key, D::Chunk>) {
         self.link.send(input);
     }
 
-    pub fn answers(&mut self) -> impl Iterator<Item = StoreAnswer<R, D::Key, D::Chunk>> + '_ {
+    pub fn answers(&mut self) -> impl Iterator<Item = StoreOutput<D::Key, D::Chunk>> + '_ {
         self.collect();
         self.ready.drain(..)
     }
@@ -44,11 +40,7 @@ impl<D: DiskStore, R: Copy> SharedStore<D, R> {
                     self.flushes_owed = self.flushes_owed.saturating_sub(1);
                     self.last_flush_ok = ok;
                 }
-                StageOutput::Answer(output) => {
-                    if let Some(to) = self.askers.pop_front() {
-                        self.ready.push_back(StoreAnswer { to, output });
-                    }
-                }
+                StageOutput::Answer(output) => self.ready.push_back(output),
             }
         }
     }
@@ -72,50 +64,76 @@ impl<D: DiskStore, R: Copy> SharedStore<D, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::MemoryDisk;
-    use crate::disk_store::{BatchRecord, DiskRead, EncodeEnd, Encoding};
-    use crate::store_messages::StoreOutput;
+    use crate::disk_store::{BatchRecord, DecodeEnd, DiskRead, EncodeEnd, Encoding, Reading};
     use crate::versioned_chunk::{ChunkVersion, VersionedChunk};
+    use mcrs_engine_link::Placement;
+    use std::convert::Infallible;
+
+    struct Broken;
+    impl DiskStore for Broken {
+        type Key = u32;
+        type Chunk = &'static str;
+        type Encoded = &'static str;
+        type Decoded = Infallible;
+        type Error = std::io::Error;
+        type Region = ();
+        fn region_of(_: u32) {}
+        fn read(
+            &mut self,
+            _: u32,
+            _: impl FnOnce() -> DecodeEnd<Self>,
+        ) -> Reading<&'static str, Self::Error> {
+            Reading::Done(Ok(DiskRead::Missing))
+        }
+        fn finish_read(
+            &mut self,
+            _: u32,
+            decoded: Infallible,
+        ) -> Result<DiskRead<&'static str>, Self::Error> {
+            match decoded {}
+        }
+        fn encode(
+            &mut self,
+            _: u32,
+            chunk: &&'static str,
+            _: impl FnOnce() -> EncodeEnd<Self>,
+        ) -> Encoding<&'static str, Self::Error> {
+            Encoding::Done(Ok(chunk))
+        }
+        fn write_batch<'a>(
+            &mut self,
+            _: impl IntoIterator<Item = BatchRecord<'a, u32, &'static str>, IntoIter: Clone>,
+        ) -> Result<(), Self::Error> {
+            Err(std::io::Error::other("full"))
+        }
+    }
 
     #[test]
-    fn each_answer_goes_to_the_part_that_asked() {
+    fn each_get_sees_the_puts_sent_before_it() {
         for placement in [Placement::Inline, Placement::Thread] {
-            let mut store: SharedStore<MemoryDisk<u32, &'static str>, char> =
-                SharedStore::new(MemoryDisk::new(), placement);
+            let mut store: SharedStore<Broken> = SharedStore::new(Backing::None, placement);
             let written = VersionedChunk {
                 version: ChunkVersion(1),
-                chunk: "written by b",
+                chunk: "written",
             };
-            store.send('a', StoreInput::Get { key: 1 });
-            store.send(
-                'b',
-                StoreInput::Put {
-                    key: 1,
-                    chunk: written.clone(),
-                },
-            );
-            store.send('b', StoreInput::Get { key: 2 });
-            store.send('a', StoreInput::Get { key: 1 });
+            store.send(StoreInput::Get { key: 1 });
+            store.send(StoreInput::Put {
+                key: 1,
+                chunk: written.clone(),
+            });
+            store.send(StoreInput::Get { key: 2 });
+            store.send(StoreInput::Get { key: 1 });
             bevy_tasks::block_on(store.answered());
 
-            let answers: Vec<StoreAnswer<char, u32, &'static str>> = store.answers().collect();
+            let answers: Vec<StoreOutput<u32, &'static str>> = store.answers().collect();
             assert_eq!(
                 answers,
                 [
-                    StoreAnswer {
-                        to: 'a',
-                        output: StoreOutput::Missing { key: 1 },
-                    },
-                    StoreAnswer {
-                        to: 'b',
-                        output: StoreOutput::Missing { key: 2 },
-                    },
-                    StoreAnswer {
-                        to: 'a',
-                        output: StoreOutput::Found {
-                            key: 1,
-                            chunk: written,
-                        },
+                    StoreOutput::Missing { key: 1 },
+                    StoreOutput::Missing { key: 2 },
+                    StoreOutput::Found {
+                        key: 1,
+                        chunk: written,
                     },
                 ],
                 "{placement:?}"
@@ -124,64 +142,28 @@ mod tests {
     }
 
     #[test]
-    fn a_flush_reports_failure_and_leaves_the_askers_in_order() {
-        struct Broken;
-        impl DiskStore for Broken {
-            type Key = u32;
-            type Chunk = &'static str;
-            type Encoded = &'static str;
-            type Error = std::io::Error;
-            type Region = ();
-            fn region_of(_: u32) {}
-            fn read(&mut self, _: u32) -> Result<DiskRead<&'static str>, Self::Error> {
-                Ok(DiskRead::Missing)
-            }
-            fn encode(
-                &mut self,
-                _: u32,
-                chunk: &&'static str,
-                _: impl FnOnce() -> EncodeEnd<&'static str, Self::Error>,
-            ) -> Encoding<&'static str, Self::Error> {
-                Encoding::Done(Ok(chunk))
-            }
-            fn write_batch<'a>(
-                &mut self,
-                _: impl IntoIterator<Item = BatchRecord<'a, u32, &'static str>, IntoIter: Clone>,
-            ) -> Result<(), Self::Error> {
-                Err(std::io::Error::other("full"))
-            }
-        }
+    fn a_flush_reports_failure_and_keeps_the_answers() {
         for placement in [Placement::Inline, Placement::Thread] {
-            let mut store: SharedStore<Broken, char> = SharedStore::new(Broken, placement);
-            store.send(
-                'a',
-                StoreInput::Put {
-                    key: 1,
-                    chunk: VersionedChunk {
-                        version: ChunkVersion(1),
-                        chunk: "x",
-                    },
+            let mut store: SharedStore<Broken> =
+                SharedStore::new(Backing::ReadWrite(Broken), placement);
+            store.send(StoreInput::Put {
+                key: 1,
+                chunk: VersionedChunk {
+                    version: ChunkVersion(1),
+                    chunk: "x",
                 },
-            );
-            store.send('a', StoreInput::Get { key: 2 });
+            });
+            store.send(StoreInput::Get { key: 2 });
             store.request_flush();
             assert!(!bevy_tasks::block_on(store.flushed()), "{placement:?}");
             let answers: Vec<_> = store.answers().collect();
-            assert_eq!(
-                answers,
-                [StoreAnswer {
-                    to: 'a',
-                    output: StoreOutput::Missing { key: 2 },
-                }],
-                "{placement:?}"
-            );
+            assert_eq!(answers, [StoreOutput::Missing { key: 2 }], "{placement:?}");
         }
     }
 
     #[test]
-    fn a_flush_of_a_memory_store_succeeds() {
-        let mut store: SharedStore<MemoryDisk<u32, &'static str>, char> =
-            SharedStore::new(MemoryDisk::new(), Placement::Inline);
+    fn a_flush_of_a_store_with_no_disk_succeeds() {
+        let mut store: SharedStore<Broken> = SharedStore::new(Backing::None, Placement::Inline);
         store.request_flush();
         assert!(bevy_tasks::block_on(store.flushed()));
     }

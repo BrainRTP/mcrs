@@ -1,22 +1,22 @@
 use mcrs_minecraft_resource::{RegistryValue, ResourceLocationBuf};
-use std::fmt;
 
 use crate::{ItemValue, Text};
 use mcrs_minecraft_codec::validated;
 use mcrs_minecraft_codec::{
     Bounded, CompactList, NonEmpty, Validate, default_true, is_default, is_true,
 };
+use mcrs_minecraft_data_value::{DataKind, DataValue, data_value};
 use mcrs_minecraft_nbt::nbt_tag::NbtCompound;
 use mcrs_minecraft_nbt::nbt_tag::NbtTag;
-use mcrs_minecraft_nbt_serde::{from_tag, to_nbt_compound};
+use mcrs_minecraft_nbt_serde::to_nbt_compound;
 use mcrs_minecraft_registries::{
-    Named, Namer, Refs, Resolve, ResolveError, Resolved, Resolver, dispatch, registry_value,
+    Named, Namer, Refs, Resolve, ResolveError, Resolved, Resolver, registry_value,
 };
 use mcrs_minecraft_text::field_name;
 type ClickEvent<M> = mcrs_minecraft_text::ClickEvent<ItemValue<M>>;
 use mcrs_minecraft_item_component_key::dialog_action_type_keys::DialogActionType;
+use serde::de::Error as _;
 use serde::de::value::StrDeserializer;
-use serde::de::{Error as _, MapAccess, Visitor, value};
 use serde::ser::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -65,7 +65,6 @@ impl AfterAction {
 
 #[registry_value]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PlainMessage<M: Refs = Resolved> {
     pub contents: Text<M>,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -79,6 +78,7 @@ pub struct Description<M: Refs = Resolved>(pub PlainMessage<M>);
 
 impl<'de> Deserialize<'de> for Description<Named> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[data_value]
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Repr {
@@ -98,7 +98,6 @@ impl<'de> Deserialize<'de> for Description<Named> {
 
 #[registry_value]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ItemBody<M: Refs = Resolved> {
     pub item: ItemValue<M>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,7 +113,7 @@ pub struct ItemBody<M: Refs = Resolved> {
 }
 
 #[registry_value]
-#[dispatch(registry = mcrs_minecraft_item_component_key::dialog_body_type_keys::DialogBodyType)]
+#[data_value(registry = mcrs_minecraft_item_component_key::dialog_body_type_keys::DialogBodyType)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum DialogBody<M: Refs = Resolved> {
     Item(ItemBody<M>),
@@ -139,7 +138,6 @@ impl<'de> Deserialize<'de> for InputKey {
 
 #[registry_value]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct BooleanInput<M: Refs = Resolved> {
     pub key: InputKey,
     pub label: Text<M>,
@@ -155,7 +153,7 @@ validated!(NumberRangeInput<Named>);
 
 #[registry_value]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(remote = "Self", deny_unknown_fields)]
+#[serde(remote = "Self")]
 pub struct NumberRangeInput<M: Refs = Resolved> {
     pub key: InputKey,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -208,7 +206,7 @@ impl<M: Refs> Validate for NumberRangeInput<M> {
 
 #[registry_value]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(remote = "Self", deny_unknown_fields)]
+#[serde(remote = "Self")]
 pub struct OptionEntry<M: Refs = Resolved> {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -225,29 +223,18 @@ impl Serialize for OptionEntry<Named> {
 
 impl<'de> Deserialize<'de> for OptionEntry<Named> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct EntryVisitor;
-
-        impl<'de> Visitor<'de> for EntryVisitor {
-            type Value = OptionEntry<Named>;
-
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("an option id or an option")
-            }
-
-            fn visit_str<E: serde::de::Error>(self, id: &str) -> Result<OptionEntry<Named>, E> {
-                Ok(OptionEntry {
-                    id: id.to_owned(),
-                    display: None,
-                    initial: false,
-                })
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<OptionEntry<Named>, A::Error> {
-                OptionEntry::deserialize(value::MapAccessDeserializer::new(map))
-            }
+        let value = DataValue::deserialize(d)?;
+        if let Some(id) = value.as_ref().as_str() {
+            return Ok(OptionEntry {
+                id: id.to_owned(),
+                display: None,
+                initial: false,
+            });
         }
-
-        d.deserialize_any(EntryVisitor)
+        if value.as_ref().kind() != DataKind::Map {
+            return Err(D::Error::custom("expected an option id or an option"));
+        }
+        OptionEntry::deserialize(value.as_ref().into_deserializer()).map_err(D::Error::custom)
     }
 }
 
@@ -255,7 +242,7 @@ validated!(SingleOptionInput<Named>);
 
 #[registry_value]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(remote = "Self", deny_unknown_fields)]
+#[serde(remote = "Self")]
 pub struct SingleOptionInput<M: Refs = Resolved> {
     pub key: InputKey,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -283,7 +270,6 @@ impl<M: Refs> Validate for SingleOptionInput<M> {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Multiline {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_lines: Option<Positive>,
@@ -295,7 +281,7 @@ validated!(TextInput<Named>);
 
 #[registry_value]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(remote = "Self", deny_unknown_fields)]
+#[serde(remote = "Self")]
 pub struct TextInput<M: Refs = Resolved> {
     pub key: InputKey,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -322,7 +308,7 @@ impl<M: Refs> Validate for TextInput<M> {
 }
 
 #[registry_value]
-#[dispatch(registry = mcrs_minecraft_item_component_key::input_control_type_keys::InputControlType)]
+#[data_value(registry = mcrs_minecraft_item_component_key::input_control_type_keys::InputControlType)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Input<M: Refs = Resolved> {
     Boolean(BooleanInput<M>),
@@ -371,13 +357,12 @@ impl<'de> Deserialize<'de> for CommandTemplate {
     }
 }
 
-#[dispatch(registry = mcrs_minecraft_item_component_key::dialog_action_type_keys::DialogActionType, unsupported(OpenUrl, RunCommand, SuggestCommand, ShowDialog, ChangePage, CopyToClipboard, Custom))]
+#[data_value(registry = mcrs_minecraft_item_component_key::dialog_action_type_keys::DialogActionType, unsupported(OpenUrl, RunCommand, SuggestCommand, ShowDialog, ChangePage, CopyToClipboard, Custom))]
 #[derive(Debug, Clone, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub enum DynamicAction {
-    #[dispatch(DynamicRunCommand)]
+    #[data_value(DynamicRunCommand)]
     RunCommand { template: CommandTemplate },
-    #[dispatch(DynamicCustom)]
+    #[data_value(DynamicCustom)]
     Custom {
         id: ResourceLocationBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -438,26 +423,20 @@ impl Serialize for Action<Named> {
 
 impl<'de> Deserialize<'de> for Action<Named> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let mut compound = NbtCompound::deserialize(d)?;
-        let (_, kind) = compound
-            .child_tags
-            .extract_if(.., |(key, _)| key == field_name::TYPE)
-            .next()
+        let mut value = DataValue::deserialize(d)?;
+        let kind = value
+            .as_ref()
+            .get(field_name::TYPE)
             .ok_or_else(|| D::Error::missing_field(field_name::TYPE))?;
-        let NbtTag::String(kind) = kind else {
+        let Some(kind) = kind.as_str() else {
             return Err(D::Error::custom("'type' is not a string"));
         };
-        let entry = DialogActionType::deserialize(StrDeserializer::<D::Error>::new(&kind))?;
+        let entry = DialogActionType::deserialize(StrDeserializer::<D::Error>::new(kind))?;
 
         match entry {
             DialogActionType::DynamicRunCommand | DialogActionType::DynamicCustom => {
-                compound.child_tags.push((
-                    field_name::TYPE.to_owned(),
-                    NbtTag::String(entry.as_static_str().to_owned()),
-                ));
-                return from_tag(NbtTag::Compound(compound))
-                    .map(Action::Dynamic)
-                    .map_err(D::Error::custom);
+                value.insert(field_name::TYPE, entry.as_static_str());
+                return value.read().map(Action::Dynamic);
             }
             DialogActionType::OpenUrl
             | DialogActionType::RunCommand
@@ -467,33 +446,13 @@ impl<'de> Deserialize<'de> for Action<Named> {
             | DialogActionType::CopyToClipboard
             | DialogActionType::Custom => {}
         }
-        let kind = entry.location();
-        let name = kind.path();
-
-        let given: Vec<String> = compound
-            .child_tags
-            .iter()
-            .map(|(key, _)| key.clone())
-            .collect();
-        compound.child_tags.push((
-            field_name::ACTION.to_owned(),
-            NbtTag::String(name.to_owned()),
-        ));
-        let event: ClickEvent<Named> =
-            from_tag(NbtTag::Compound(compound)).map_err(D::Error::custom)?;
-        let written = to_nbt_compound(&event).map_err(D::Error::custom)?;
-        if let Some(unknown) = given.iter().find(|key| written.get(key).is_none()) {
-            return Err(D::Error::custom(format_args!(
-                "unknown field `{unknown}` in the {kind} action"
-            )));
-        }
-        Ok(Action::Static(event))
+        value.insert(field_name::ACTION, entry.location().path());
+        value.read().map(Action::Static)
     }
 }
 
 #[registry_value]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ActionButton<M: Refs = Resolved> {
     pub label: Text<M>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -523,7 +482,7 @@ macro_rules! dialog_type {
 
         #[registry_value]
         #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-        #[serde(remote = "Self", deny_unknown_fields)]
+        #[serde(remote = "Self")]
         pub struct $name<M: Refs = Resolved> {
             pub title: Text<M>,
             #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -593,7 +552,7 @@ dialog_type!(DialogList {
 });
 
 #[registry_value]
-#[dispatch(registry = mcrs_minecraft_item_component_key::dialog_type_keys::DialogType)]
+#[data_value(registry = mcrs_minecraft_item_component_key::dialog_type_keys::DialogType)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Dialog<M: Refs = Resolved> {
     Notice(Notice<M>),

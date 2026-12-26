@@ -78,9 +78,9 @@ import { Aside } from '@astrojs/starlight/components';
 |---|---|---|---|
 | Brigadier, `registerCommand` | `add_command`, типизированное дерево команд, узлы литералов и аргументов | <Status pr={579} state="works" /> | Эталон - ванильные команды |
 | Tab-дополнение и пакет команд с уровнями | Дерево команд с уровнями прав и пакет команд | <Status issue={285} /> | См. [Добавить команду](/docs/ru/plugins/commands/) |
-| `hasPermission("x.y")` | `PermissionCheck::Require(CommandLevel::..)`, уровень оператора 0-4 в `PlayerOpLevel` | <Status issue={285} /> | Строковых узлов прав нет, плагина вроде LuckPerms тоже нет |
+| `hasPermission("x.y")` | `requires(CommandLevel::..)` на узле, уровень оператора 0-4 в `PlayerOpLevel` | <Status issue={285} /> | Строковых узлов прав нет, плагина вроде LuckPerms тоже нет |
 | Whitelist, бан-лист | Ресурс бан-листа и команды `/ban` и `/whitelist` | <Status state="works" doc="crates/vanilla/server/mcrs_minecraft_server/tests/it/access/ban.rs" /> | Покрыто тестами `ban.rs` и `whitelist.rs` |
-| Свой тип аргумента | Добавляется только при компиляции, как часть набора команд | <Status issue={285} /> | |
+| Свой тип аргумента | `CustomArgument`: встроенный тип, который принимает меньше, со своими подсказками | <Status issue={1509} /> | См. [Добавить команду](/docs/ru/plugins/commands/) |
 
 ## Данные и конфиг
 

@@ -50,6 +50,7 @@ Id правила, например `CMD-TP-013`, состоит из префи
 | Движение и поза игрока | `movement-checks.md`, `teleport-confirmation.md`, `dimension-change.md`, `player-pose.md`, `spectator-camera.md` | `MVC-*`, `TP-CONFIRM-*`, `DIM`, `POSE-*`, `SPC-*` |
 | Что знает клиент и дальность действия | `client-knowledge.md`, `reach.md` | `CK-*`, `RCH-*` |
 | Игроки: голод, опыт, смерть, ближняя атака | `hunger.md`, `experience.md`, `player-death.md`, `player-attack.md` | `HNG-*`, `XP-*`, `PLD-*`, `ATK-*` |
+| Список игроков, слои скина и основная рука | `player-list.md`, `client-player-list.md`, `player-skin-parts.md` | `PLIST-*`, `CPL-*`, `SKP-*` |
 | Сущности: физика, жидкости, урон, эффекты, трекинг, геометрия | `entity-physics.md`, `entity-fluids.md`, `entity-damage.md`, `environment-damage.md`, `attributes.md`, `status-effects.md`, `projectiles.md`, `entity-tracking.md`, `entity-geometry.md`, `entity-animation.md`, `entity-ai-timing.md`, `arm-swing.md` | `PHY`, `FLD-*`, `DMG`, `ENV-*`, `ATR-*`, `EFX-*`, `PRJ-*`, `TRK`, `EGEO`, `EANIM`, `AIT`, `SWG` |
 | Мобы: мозг, цели, поиск пути, виды | `mob-brain.md`, `mob-brain-sensors.md`, `mob-goals.md`, `mob-combat-goals.md`, `pathfinding.md`, `mob-animals.md`, `mob-pig.md`, `mob-wolf.md`, `mob-llama.md`, `mob-frog.md`, `mob-warden.md` | `BRAIN-*`, `GOAL`, `CGOAL`, `PATH`, `ANIM`, `MPIG`, `WOLF`, `LLAMA`, `MFROG`, `WARDEN-*` |
 | Molang | `molang.md`, `molang-queries.md` | `MOL`, `MOLQ` |
@@ -63,12 +64,12 @@ Id правила, например `CMD-TP-013`, состоит из префи
 | Клиент: индикаторы здоровья, еды, воздуха и опыта | `client-health-hud.md`, `client-air-hud.md`, `client-experience-hud.md` | `CHH-*`, `CAH-*`, `CXH-*` |
 | Неподвижные сущности: дисплеи, взаимодействия, рамки и стойки для брони | `still-entity-data.md` | `SED-*` |
 | Клиент: инвентарь, экраны контейнеров, творческий инвентарь | `client-inventory.md`, `client-container-screen.md`, `client-creative-inventory.md` | `CINV-*`, `CCS-*`, `CCI-*` |
-| Модели блоков и свет | `block-model-resolution.md`, `block-face-bake.md`, `block-entity-models.md`, `block-smooth-light.md`, `client-sign-text.md` | `BMR`, `BFB`, `BEM`, `BSL`, `SIGN` |
+| Модели блоков и свет | `block-model-resolution.md`, `block-face-bake.md`, `block-entity-models.md`, `block-smooth-light.md`, `biome-tint.md`, `client-sign-text.md` | `BMR`, `BFB`, `BEM`, `BSL`, `TINT`, `SIGN` |
 | Клиент: модели предметов | `item-model.md` | `IMD-*` |
 | Звуковая подсистема | `client-sound.md`, `server-sounds.md` | `CSND-*`, `SSND-*` |
 | Клиент: слои ресурс-паков | `resource-pack-layers.md` | `RPL-*` |
 
-Запись в индексе означает, что спецификация есть. Она не подтверждает готовность к реализации или наличие работающего поведения. В `client-knowledge.md` и `reach.md` еще есть непроведенные эксперименты и правила с меткой `source_suggested`. В `client-crosshair.md`, `dialog.md`, `block-connections.md` и `text-component.md` тоже остались нерешенные случаи. Имена и размеры спрайтов прицела подтверждены ассетами, часть правил диалогов и соединений блоков - фикстурами, у вывода текста тоже есть подтвержденные фикстурами правила. Ни один из этих фактов не делает спецификацию готовой целиком. Состояние реализации [подтверждений соединения](/docs/ru/reference/glossary/) и проверок досягаемости описано на странице [Совпадение с ванилью](/docs/ru/concepts/parity/).
+Запись в индексе означает, что спецификация есть. Она не подтверждает готовность к реализации или наличие работающего поведения. В `client-knowledge.md` и `reach.md` еще есть непроведенные эксперименты и правила с меткой `source_suggested`. В `client-crosshair.md`, `dialog.md`, `block-connections.md` и `text-component.md` тоже остались нерешенные случаи. Имена и размеры спрайтов прицела подтверждены ассетами, часть правил диалогов и соединений блоков - фикстурами, у вывода текста тоже есть подтвержденные фикстурами правила. Ни один из этих фактов не делает спецификацию готовой целиком. Состояние реализации проверок досягаемости описано на странице [Совпадение с ванилью](/docs/ru/concepts/parity/).
 
 Большинство спецификаций перечисляют свои префиксы id в таблице ближе к началу. Если та таблица расходится с этой страницей, полным списком считайте таблицу в файле.
 

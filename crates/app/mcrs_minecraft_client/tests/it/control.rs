@@ -1,6 +1,9 @@
 use std::io::Read;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(windows)]
+use std::os::windows::net::UnixStream;
 use std::time::Duration;
 
 use bevy::math::DVec3;
@@ -138,21 +141,17 @@ fn send_command(app: &mut App, command: &str) -> Option<()> {
 
 fn join_with_control(address: &str) -> LocalWorld {
     let plugin_address = address.to_owned();
-    LocalWorld::join(
-        "control-attack",
-        |_| {},
-        move |app| {
-            app.add_plugins((
-                LocalPlayerPlugin,
-                ClientWorldPlugin,
-                BlockBreakingPlugin,
-                ControlPlugin,
-            ))
-            .insert_resource(Control::bind(&plugin_address).unwrap())
-            .init_resource::<Damaged>()
-            .add_systems(Update, record_damage);
-        },
-    )
+    LocalWorld::join("control-attack", test_support::offline_server, move |app| {
+        app.add_plugins((
+            LocalPlayerPlugin,
+            ClientWorldPlugin,
+            BlockBreakingPlugin,
+            ControlPlugin,
+        ))
+        .insert_resource(Control::bind(&plugin_address).unwrap())
+        .init_resource::<Damaged>()
+        .add_systems(Update, record_damage);
+    })
 }
 
 fn build_pig_arena(app: &mut App) -> (Entity, i32) {

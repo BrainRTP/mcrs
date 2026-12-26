@@ -21,6 +21,10 @@ sources:
   - .config/nextest.toml
   - assets/minecraft/version.json
   - tools/vanilla-oracle/build.gradle
+  - .cargo/config.toml
+  - src/main.rs
+  - pr:1502
+  - pr:1530
   - pr:1057
   - issue:321
 verified:
@@ -41,7 +45,9 @@ A detailed install guide will come before the alpha. Today only developers use t
 
 ## What you need
 
-Install Rust through [rustup](https://rustup.rs). You do not pick a version, because [`rust-toolchain.toml`](https://github.com/PfauLabs/mcrs/blob/main/rust-toolchain.toml) pins `nightly-2026-09-02` and rustup downloads it on the first `cargo` call. It also adds rustfmt, clippy, the wasm32 targets and the Cranelift code generator, which a debug build uses for most workspace crates.
+Install Rust through [rustup](https://rustup.rs). You do not pick a version, because [`rust-toolchain.toml`](https://github.com/PfauLabs/mcrs/blob/main/rust-toolchain.toml) pins `nightly-2026-09-02` and rustup downloads it on the first `cargo` call. It also adds rustfmt, clippy, the wasm32 targets and the Cranelift code generator, which a debug build uses for most workspace crates. On Windows a debug build uses LLVM.
+
+On x86-64 Linux the server binary uses jemalloc as its allocator. The build compiles jemalloc from source, so it needs `make` and a C compiler there.
 
 On Linux the client supports both Wayland and X11.
 

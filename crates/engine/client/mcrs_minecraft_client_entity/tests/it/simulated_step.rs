@@ -6,6 +6,7 @@ use mcrs_minecraft_client_column::Column;
 use mcrs_minecraft_client_column_cache::{ColumnChange, ColumnStore};
 use mcrs_minecraft_client_entity::NetworkEntities;
 use mcrs_minecraft_client_session::ClientPhysicsTables;
+use mcrs_minecraft_client_session_fixtures::air_section;
 use mcrs_minecraft_collision_query::Tables;
 use mcrs_minecraft_collision_table::collision_table;
 use mcrs_minecraft_core::Look;
@@ -22,7 +23,7 @@ use mcrs_minecraft_protocol_clientbound::clientbound::{
 use mcrs_minecraft_protocol_field::LpVec3;
 use mcrs_minecraft_protocol_field::entity::{MetaDataValue, Metadata, MetadataEntry};
 use mcrs_minecraft_registries::CurrentRegistries;
-use mcrs_minecraft_registry_fixtures::{test_corpus, test_registries};
+use mcrs_minecraft_registry_fixtures::{test_corpus, test_item_table, test_registries};
 use mcrs_minecraft_volume::ColumnLayout;
 use mcrs_voxel::{BlockPos, BlockStateId, ColumnPos};
 
@@ -53,7 +54,10 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
 fn client_over_a_floor() -> Client {
     let mut store = ColumnStore::default();
     store.enter(ColumnLayout::new(-4, 8).expect("a column extent"));
-    store.insert(ColumnPos::new(0, 0), Column::unlit(-4, vec![None; 8]));
+    store.insert(
+        ColumnPos::new(0, 0),
+        Column::unlit(-4, vec![air_section(0); 8]),
+    );
     store.set_block(FLOOR, state("minecraft:stone"));
     let blocks = test_corpus().0.clone();
     let registries = CurrentRegistries::new(test_registries().clone());
@@ -62,6 +66,7 @@ fn client_over_a_floor() -> Client {
     client.app.insert_resource(store);
     client.app.insert_resource(blocks);
     client.app.insert_resource(registries);
+    client.app.insert_resource(test_item_table());
     client.app.insert_resource(tables);
     client
 }

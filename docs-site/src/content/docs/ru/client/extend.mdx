@@ -14,7 +14,7 @@ import Example from '~/components/Example.astro';
 
 Серверный плагин отправляет свою нагрузку как `PacketPayload::CustomPayload { channel, data }` внутри сообщения `OutboundPlayerPacket`. `channel` - это `ResourceLocationBuf`, `data` - сырые `Bytes`. Получателя задает `PacketTarget`: один игрок, набор игроков, измерение или все. Пакет не меняет состояние предсказания, а широковещательный пакет кодируется один раз и раздается всем.[^pr1378]
 
-<Example file="crates/vanilla/server/mcrs_minecraft_server/tests/it/bridge/custom_payload.rs" from="fn single_player_receives_exact_custom_payload_bytes" to={"epoch: 0,\n        });"} title="Серверный плагин отправляет одну нагрузку" />
+<Example file="crates/vanilla/server/mcrs_minecraft_server/tests/it/bridge/custom_payload.rs" from="fn single_player_receives_exact_custom_payload_bytes" to={"            },\n        });"} title="Серверный плагин отправляет одну нагрузку" />
 
 На стороне клиента нужны один трейт и один вызов регистрации. Тип реализует `CustomPayloadChannel`: задает `CHANNEL` и `decode`, который разбирает байты, а приложение один раз вызывает для него `register_custom_payload::<P>()`. Повторный вызов для того же типа ничего не делает. Дальше система читает `MessageReader<CustomPayload<P>>`; каждое сообщение несет сущность `connection` и разобранный `payload`.
 

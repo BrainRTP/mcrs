@@ -11,7 +11,7 @@ doctest = false
 workspace = true
 
 [dependencies]
-mcrs_minecraft_anvil.workspace = true
+mcrs_minecraft_profile_key = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_random.workspace = true
 mcrs_minecraft_region_file.workspace = true
 bevy_app.workspace = true
@@ -19,12 +19,13 @@ bevy_asset.workspace = true
 bevy_ecs.workspace = true
 bevy_platform.workspace = true
 bevy_tasks.workspace = true
-mcrs_engine_cell = { workspace = true, features = ["bevy"] }
+mcrs_engine_cell.workspace = true
 mcrs_engine_link.workspace = true
 mcrs_engine_store.workspace = true
 mcrs_minecraft_assets.workspace = true
 mcrs_minecraft_block = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_core = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_random_tick.workspace = true
 mcrs_minecraft_engine_damage.workspace = true
 mcrs_minecraft_dimension_environment = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_dimension_key.workspace = true
@@ -43,15 +44,19 @@ mcrs_minecraft_engine_registries.workspace = true
 mcrs_minecraft_engine_section.workspace = true
 mcrs_minecraft_engine_session.workspace = true
 mcrs_minecraft_engine_shared.workspace = true
+mcrs_minecraft_engine_tab_list.workspace = true
 mcrs_minecraft_engine_tick.workspace = true
 mcrs_minecraft_engine_world.workspace = true
 mcrs_minecraft_entity_type_key = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_environment = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_game_mode = { workspace = true, features = ["bevy"] }
+mcrs_minecraft_pose = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_region_disk.workspace = true
 mcrs_minecraft_registries = { workspace = true, features = ["bevy"] }
 mcrs_minecraft_resource.workspace = true
 mcrs_minecraft_resource_id.workspace = true
+mcrs_minecraft_volume.workspace = true
+mcrs_minecraft_worldgen_key.workspace = true
 mcrs_voxel.workspace = true
 rustc-hash.workspace = true
 thiserror.workspace = true
@@ -60,7 +65,8 @@ mcrs_minecraft_engine_player.workspace = true
 mcrs_minecraft_engine_player_flow.workspace = true
 
 [dev-dependencies]
-mcrs_minecraft_volume.workspace = true
+mcrs_minecraft_anvil.workspace = true
+mcrs_minecraft_chunk.workspace = true
 mcrs_minecraft_chunk_key.workspace = true
 mcrs_minecraft_command.workspace = true
 mcrs_minecraft_heightmap.workspace = true

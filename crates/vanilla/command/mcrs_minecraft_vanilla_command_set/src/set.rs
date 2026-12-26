@@ -8,10 +8,10 @@ use bevy_ecs::{
 use bevy_math::DVec3;
 use mcrs_minecraft_block::{block_schema::BlockProperty, definition::Blocks};
 use mcrs_minecraft_command::{Lookup, LootCheck, LootDefinition, LootFault};
-use mcrs_minecraft_command_argument::TimeLookup;
 use mcrs_minecraft_command_argument_vanilla::{ArgumentError, BlockLookup, VanillaArgument};
 use mcrs_minecraft_command_context::{CommandContext, CommandSet, CommandTargets};
 use mcrs_minecraft_command_registry::RegistryLookup;
+use mcrs_minecraft_core::Baked;
 use mcrs_minecraft_dimension_environment::environment::WeatherLevel;
 use mcrs_minecraft_engine_access::BanList;
 use mcrs_minecraft_engine_channel::SourceMob;
@@ -83,7 +83,7 @@ pub struct VanillaWorld<'w, 's> {
     bans: Option<Res<'w, BanList>>,
     registries: Option<Res<'w, CurrentRegistries>>,
     blocks: Option<Res<'w, Blocks>>,
-    loot: Option<Res<'w, BakedLoot>>,
+    loot: Option<Res<'w, Baked<BakedLoot>>>,
     dimension_type: Query<'w, 's, &'static DimensionTypeId>,
     bodies: Query<'w, 's, BodyItem>,
     index: Option<Res<'w, MobIndex>>,
@@ -205,7 +205,7 @@ impl VanillaWorld<'_, '_> {
     }
 
     pub fn loot(&self) -> Option<&BakedLoot> {
-        self.loot.as_deref()
+        self.loot.as_deref().map(|loot| &**loot)
     }
 
     pub fn loot_checker(&self) -> Option<LootChecker<'_>> {
@@ -285,22 +285,6 @@ impl BlockLookup for VanillaWorld<'_, '_> {
 
     fn has_block_entity(&self, block: ResourceLocation<'_>) -> bool {
         self.registry_lookup().has_block_entity(block)
-    }
-}
-
-impl TimeLookup for VanillaWorld<'_, '_> {
-    fn suggested_time_markers(
-        &self,
-        clock: Option<ResourceLocation<'_>>,
-    ) -> impl Iterator<Item = &str> {
-        self.registry_lookup().suggested_time_markers(clock)
-    }
-
-    fn timelines_of_clock(
-        &self,
-        clock: Option<ResourceLocation<'_>>,
-    ) -> impl Iterator<Item = &str> {
-        self.registry_lookup().timelines_of_clock(clock)
     }
 }
 

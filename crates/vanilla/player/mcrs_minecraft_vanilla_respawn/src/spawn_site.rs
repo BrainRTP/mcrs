@@ -2,14 +2,15 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::query::With;
 use bevy_ecs::system::{Query, Res, SystemParam};
 use glam::DVec3;
+use mcrs_minecraft_collision_query::Tables;
 use mcrs_minecraft_collision_table::BlockWorld;
+use mcrs_minecraft_core::Baked;
 use mcrs_minecraft_dimension_key::dimension_keys::OVERWORLD;
 use mcrs_minecraft_engine_column_lifecycle::HotTicket;
 use mcrs_minecraft_engine_columns::ColumnStoreLink;
 use mcrs_minecraft_engine_dimension::{Dimension, DimensionLabel, DimensionTypeConfig, GameRules};
 use mcrs_minecraft_engine_dimension::{RunningDimension, RunningDimensions};
 use mcrs_minecraft_engine_entity::{Rotation, Transform};
-use mcrs_minecraft_engine_mob::PhysicsTables;
 use mcrs_minecraft_engine_section::{ColumnIndex, WorldView};
 use mcrs_minecraft_engine_shared::{DefaultGameMode, SavedSpawn};
 use mcrs_minecraft_game_mode::GameMode;
@@ -61,7 +62,7 @@ pub(crate) struct SpawnSite<'w, 's> {
     own: Option<Res<'w, DimensionLabel>>,
     default_mode: Option<Res<'w, DefaultGameMode>>,
     rules: Option<Res<'w, GameRules>>,
-    tables: Option<Res<'w, PhysicsTables>>,
+    tables: Option<Res<'w, Baked<Tables>>>,
     dimension: Query<
         'w,
         's,
@@ -134,7 +135,7 @@ impl SpawnSite<'_, '_> {
             .then(|| self.join_hold().reaching(radius))
     }
 
-    pub(crate) fn spawn_centre(&self) -> DVec3 {
+    fn spawn_centre(&self) -> DVec3 {
         lower_face_centre(spawn_block(self.saved.as_deref()))
     }
 
@@ -209,14 +210,21 @@ impl SpawnSite<'_, '_> {
         let blocks = SpawnBlocks {
             world: BlockWorld {
                 blocks: &view,
-                table: tables.collision(),
+                table: &tables.collision,
             },
-            tables: tables.tables(),
+            tables,
             min_y: config.min_y,
             max_y: config.max_y(),
         };
+        let height_fix = || {
+            if self.spawns_over_void(index, spawn, config.min_y) {
+                None
+            } else {
+                blocks.height_fix(spawn)
+            }
+        };
         if self.default_mode() == GameMode::Adventure {
-            return blocks.height_fix(spawn).unwrap_or(centre);
+            return height_fix().unwrap_or(centre);
         }
         let radius = self.search_radius();
         square(radius)
@@ -225,8 +233,17 @@ impl SpawnSite<'_, '_> {
                 let z = spawn.z.checked_add(dz)?;
                 blocks.column(x, z, self.heights(index, x, z)?)
             })
-            .or_else(|| blocks.height_fix(spawn))
+            .or_else(height_fix)
             .unwrap_or(centre)
+    }
+
+    fn spawns_over_void(&self, index: &ColumnIndex, spawn: BlockPos, min_y: i32) -> bool {
+        self.store
+            .as_deref()
+            .is_some_and(|store| !store.generates())
+            && self
+                .heights(index, spawn.x, spawn.z)
+                .is_some_and(|heights| heights.surface < min_y)
     }
 
     fn search_radius(&self) -> u32 {
@@ -242,10 +259,11 @@ impl SpawnSite<'_, '_> {
         let (motion, surface, floor) = self.columns.get(column.entity).ok()?;
         let local_x = usize::try_from(x & 15).ok()?;
         let local_z = usize::try_from(z & 15).ok()?;
+        let highest_block = |first_free: i32| first_free.saturating_sub(1);
         Some(SpawnColumnHeights {
-            motion: motion.0.get(local_x, local_z),
-            surface: surface.0.get(local_x, local_z),
-            ocean_floor: floor.0.get(local_x, local_z),
+            motion: highest_block(motion.0.get(local_x, local_z)),
+            surface: highest_block(surface.0.get(local_x, local_z)),
+            ocean_floor: highest_block(floor.0.get(local_x, local_z)),
         })
     }
 }
