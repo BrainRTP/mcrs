@@ -14,6 +14,7 @@ sources:
   - issue:388
   - issue:537
   - docs/rfd/0059-versions-and-protocol-compatibility.md
+  - docs/rfd/0085-one-route-for-each-client-version.md
   - crates/wire/mcrs_minecraft_protocol/src/endpoint_profile.rs
   - Cargo.toml
   - docs/spec/translation-claims.md
@@ -57,7 +58,7 @@ If you run a server for players, read [What mcrs is, and what it is not](/docs/e
 
 Most players stay on releases, so a lobby or a proxy needs to accept their clients. Clients of the releases from 1.21.4 (protocol 769) to 26.3 (protocol 777) join a server of the targeted version.[^538][^539] A translator at the network edge converts frames between the client protocol and the targeted protocol. At the handshake the listener picks the transform for the protocol of the client, and a native client passes through unchanged.
 
-The translator is a chain of hops, one crate for each step between two adjacent protocols, and a frame passes through every hop between the client and the targeted version. Each hop has a specification in `docs/spec/`, such as `translation-777.md`. The cargo features `oldest-777` down to `oldest-769` choose how far down a build goes, and the root default is `oldest-769`. Without a feature only native clients join.
+The translator is a chain of hops, one crate for each step between two adjacent protocols. A frame stops only at the hops that have a rule for its packet, and each other hop on the way to the targeted version changes only the packet id. Each hop has a specification in `docs/spec/`, such as `translation-777.md`. The cargo features `oldest-777` down to `oldest-769` choose how far down a build goes, and the root default is `oldest-769`. Without a feature only native clients join.
 
 <Aside type="caution" title="WIP">
 The decision behind the translator is still in review.[^537] The status response always states the targeted protocol, so an older client marks the server as incompatible in its list but can join. Protocols below 769 are out of scope. The server moves each player by the rules of the targeted version, and a plugin cannot replace the movement rules or the table of ids for a version yet. Saves and data packs of older versions stay refused.[^412]

@@ -2,18 +2,18 @@
   date: '2026-12-26'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 1eb1bf8e9
-  commits: 198
-  prs: 198
+  to: 146e84e53
+  commits: 199
+  prs: 199
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
     ru: "Целевая версия теперь релиз 26.4, а сервер по умолчанию проверяет аккаунты в онлайн-режиме; для локальной работы его можно запустить офлайн, а владелец встроенного сервера входит без аккаунта."
     prs: [1259]
     issues: [914]
-  - en: "Vanilla clients of releases 1.21.4 to 26.3 can join the 26.4 server: the network edge translates the protocol step by step, and a Cargo feature sets the oldest release that a build accepts."
-    ru: "Ванильные клиенты версий с 1.21.4 по 26.3 заходят на сервер 26.4: протокол переводится по шагам на сетевой границе, а самую старую версию, которую принимает сборка, задает feature в Cargo."
-    prs: [1316, 1317, 1324, 1326, 1370, 1433]
+  - en: "Vanilla clients of releases 1.21.4 to 26.3 can join the 26.4 server: the network edge translates the protocol step by step, a Cargo feature sets the oldest release that a build accepts, and the beta data pack now needs MCRS_LOCAL_PACKS=beta."
+    ru: "Ванильные клиенты версий с 1.21.4 по 26.3 заходят на сервер 26.4: протокол переводится по шагам на сетевой границе, самую старую версию, которую принимает сборка, задает feature в Cargo, а датапаку beta теперь нужен MCRS_LOCAL_PACKS=beta."
+    prs: [1316, 1317, 1324, 1326, 1370, 1433, 1575]
     issues: [538, 539]
   - en: "A player with a vanilla client of 26.1 or later now swims in water, and a client of 26.2 or older is no longer disconnected when another packet arrives between the two packets of its teleport confirmation."
     ru: "Игрок с ванильным клиентом 26.1 и новее теперь плавает в воде, а клиент 26.2 и старше больше не отключается, когда между двумя пакетами его подтверждения телепорта приходит другой пакет."
@@ -132,6 +132,8 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1575
+    title: "perf(protocol)!: one route for each client version and only the missing registries for older clients"
   - pr: 1568
     title: "perf: less memory for each connection and faster first columns in a burst of joins"
   - pr: 1565
