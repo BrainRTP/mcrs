@@ -701,6 +701,29 @@ decides where each stack goes (INV-CLS-004, INV-INS-003). After the close, the c
 cursor on the server is the empty stack (INV-SYN-009). The cursor stack of the client must agree
 with it.
 
+### CINV-CLS-005: The server starts the configuration phase again
+
+- **Observer:** a player who has a screen open, and the server that reads the serverbound packets.
+- **Inputs:** a clientbound `start_configuration` packet in the play phase.
+- **Behavior:**
+  1. The client closes each open screen, for example a menu screen, the chat screen or the pause
+     screen. It shows the reconfiguration screen (`client-title-screen.md`, TITLE-LOAD-007).
+  2. The client sends no `container_close`.
+  3. When the open screen was a sign edit screen, the client sends `sign_update` with the four
+     lines of the screen. It sends this packet before `configuration_acknowledged`.
+  4. The client discards the local player with all its stacks, for each open menu. After the next
+     `login`, each slot of the inventory menu and the cursor hold the empty stack. The packets of
+     the server then fill them (section 4).
+  5. At the next `login`, the level loading screen replaces the reconfiguration screen. It closes
+     when the world is ready, as after the first join.
+- **Postconditions:** no key opens a screen before the level loading screen closes. No screen of
+  the old play phase is open after it.
+
+Provenance: `source_suggested`. Kind: client agreement. Confidence: medium. Experiment: open the
+inventory screen of a vanilla client, connected through `inject-reconfigure.py`, and send the
+marker `reconfigure`. No inventory screen shows after the phase, and the log has no
+`container_close`.
+
 ---
 
 ## 7. The hand actions outside a screen
