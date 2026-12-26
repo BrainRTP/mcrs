@@ -435,10 +435,12 @@ keeps only this part, and the column step deletes it.
 - **`MotionHold`.** The server stops using `MotionHold` for ids. The client keeps the marker for
   its own motion step (determination 14).
 - **Equal ids in two worlds.** Two worlds can give the same id. The client sees one dimension
-  behind the epoch fence, so this is safe for the protocol. A log or a message across worlds names
-  a dimension and an id.
-- **Width.** An id fits the 32-bit wire id. The counter checks the width, and `wire_id` returns
-  an error instead of a truncation. A player id is `2s + 1` of the session `s`, so the host
+  behind the epoch fence, so this is safe for the clientbound packets. The fence does not cover
+  the serverbound packets. A serverbound id that arrives before the accept of the `player_position`
+  after `respawn` belongs to the old dimension. Until that accept, such an id resolves only to a
+  player (TRK-ID-004). A log or a message across worlds names a dimension and an id.
+- **Width.** An id fits the 32-bit wire id. `EntityId` and `PlayerSession` hold 32 bits, so
+  `wire_id` has nothing to truncate. A player id is `2s + 1` of the session `s`, so the host
   session counter covers `[1, 2^30)`. At the end it wraps to 1 and skips the live sessions, as
   the id counter does. `player_network_id` does not truncate. No login limit for the lifetime of
   the server follows.
@@ -855,6 +857,8 @@ Rejected: none.
 - Issues #102, #155, #156, #157, #163, #784, #787.
 
 ## Status
+
+2026-12-25: step 1 is built. Each dimension world gives the ids of its entities.
 
 2026-12-25: step 3 is not built, so the host `Muxer` still chooses what each viewer receives. It
 follows determination 4 for players: the record table is in the host until step 3 moves it. Two rules bound the work of the choice:
