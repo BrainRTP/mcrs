@@ -95,6 +95,7 @@ sources:
   - crates/data/world/mcrs_minecraft_dimension/Cargo.toml
   - crates/data/world/mcrs_minecraft_dimension_environment/Cargo.toml
   - crates/data/item/mcrs_minecraft_enchantment/Cargo.toml
+  - crates/data/variant/mcrs_minecraft_enchantment_file/Cargo.toml
   - crates/engine/entity/mcrs_minecraft_engine_mob_ai/Cargo.toml
   - crates/engine/entity/mcrs_minecraft_engine_mob_ai/src/think_mobs.rs
   - crates/engine/entity/mcrs_minecraft_engine_damage/Cargo.toml
@@ -158,6 +159,7 @@ sources:
   - crates/data/block/mcrs_minecraft_location_predicate/Cargo.toml
   - crates/render/shader/mcrs_minecraft_light_render/Cargo.toml
   - crates/data/variant/mcrs_minecraft_loot/Cargo.toml
+  - crates/data/variant/mcrs_minecraft_loot_condition_file/Cargo.toml
   - crates/rules/inventory/mcrs_minecraft_loot_condition/Cargo.toml
   - crates/rules/inventory/mcrs_minecraft_loot_condition_bake/Cargo.toml
   - crates/rules/inventory/mcrs_minecraft_loot_table/Cargo.toml
@@ -428,7 +430,7 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_biome_file` | The biome file as data packs write it, its built-in draft, and the columns it is stored as |
 | `mcrs_minecraft_block` | Block and fluid definitions, block tags, map colours and the side height of a wall side |
 | `mcrs_minecraft_block_entity` | Block entities in the typed shape the save, the chunk packet and the anvil reader share |
-| `mcrs_minecraft_block_key` | The keys of the block, fluid and block entity registries and of their tags |
+| `mcrs_minecraft_block_key` | The keys of the block, fluid, block entity and game event registries and of their tags |
 | `mcrs_minecraft_block_predicate` | Block states, block predicates and block state providers as data packs write them |
 | `mcrs_minecraft_boss_bar` | The parts of a boss bar: id, name, progress, look and flags, with the wire codecs of the look and the flags |
 | `mcrs_minecraft_chunk` | Chunk storage: PalettedContainer, voxel palettes, section light storage and nibbles, column heights, and the chunk status keys |
@@ -441,7 +443,8 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_dimension` | The dimension and dimension type registry values |
 | `mcrs_minecraft_dimension_environment` | Dimension types and the environment attribute layers of a dimension |
 | `mcrs_minecraft_dimension_key` | The keys of the dimension, dimension type and chunk generator registries |
-| `mcrs_minecraft_enchantment` | The enchantment file, its cost and its level-based values |
+| `mcrs_minecraft_enchantment` | The level-based values of an enchantment and the enchantments of a stack |
+| `mcrs_minecraft_enchantment_file` | The saved form of an enchantment, with its cost and its effects |
 | `mcrs_minecraft_enchantment_key` | The keys of the enchantment registries |
 | `mcrs_minecraft_entity` | The value types of the entity domain registries |
 | `mcrs_minecraft_entity_attribute` | The attribute instances of an entity: the set of instances, their edits and changes, the saved form and the wire snapshot |
@@ -475,6 +478,7 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_keys` | Names of the vanilla registries no crate keys by a type, and the entries of those with a typed reader |
 | `mcrs_minecraft_location_predicate` | The location, block, fluid and light predicates, the world view that they read, and the smoke table |
 | `mcrs_minecraft_loot` | The identities and the keys of the loot registries, and the context key set |
+| `mcrs_minecraft_loot_condition_file` | The saved forms of the loot conditions and the number providers |
 | `mcrs_minecraft_map_decoration` | The keys of the map decoration type registry |
 | `mcrs_minecraft_menu_key` | The keys of the menu registry |
 | `mcrs_minecraft_mob_effect_key` | The keys of the mob effect registry |

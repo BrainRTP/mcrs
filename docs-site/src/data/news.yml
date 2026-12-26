@@ -2,9 +2,9 @@
   date: '2026-12-26'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: e97957f14
-  commits: 196
-  prs: 196
+  to: 1eb1bf8e9
+  commits: 198
+  prs: 198
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -70,17 +70,17 @@
     ru: "Клиент красит траву, листву и воду по биомам вокруг каждого блока, в настройках появился параметр Biome Blend от 0 до 7, на экране управления - кнопка Operator Items Tab, а вкладки творческого инвентаря учитывают feature-флаги сервера."
     prs: [1560, 1474, 1388]
     issues: [1033, 1031]
-  - en: "Column loading no longer hangs or loses writes when a dimension closes, a failed generation is retried up to 3 times, and an I/O error of a region file no longer counts as damage: the server reads the column again."
-    ru: "Загрузка колонок больше не зависает и не теряет записи при закрытии измерения, неудачная генерация повторяется до 3 раз, а ошибка ввода-вывода файла региона больше не считается повреждением: сервер читает колонку снова."
-    prs: [1225, 1238, 1240, 1460]
+  - en: "Column loading no longer hangs or loses writes when a dimension closes, a failed generation is retried up to 3 times, and an I/O error or a block entity that fails to decode no longer costs the saved column."
+    ru: "Загрузка колонок больше не зависает и не теряет записи при закрытии измерения, неудачная генерация повторяется до 3 раз, а из-за ошибки ввода-вывода или блочной сущности, которая не декодируется, сохраненная колонка больше не теряется."
+    prs: [1225, 1238, 1240, 1460, 1529]
     issues: [1239]
   - en: "The latency of a player is the real round trip, a client that stops answering sees a timeout text, and a player gets the last packets before a ban, a second login or a shutdown disconnects them."
     ru: "Пинг игрока равен реальному времени туда и обратно, клиент, который перестал отвечать, видит текст о тайм-ауте, а игрок получает последние пакеты до того, как его отключит бан, второй вход под тем же именем или остановка сервера."
     prs: [1432, 1438, 1439, 1491, 1516, 1540]
     issues: []
-  - en: "The server answers login and configuration packets between two ticks, and a packet for many players, the registries and the tags are translated and compressed once for each client version; a new benchmark joins thousands of bots over TCP."
-    ru: "Сервер отвечает на пакеты логина и конфигурации между двумя тиками, а пакет для многих игроков, реестры и теги транслирует и сжимает один раз на версию клиента; новый бенчмарк подключает по TCP тысячи ботов."
-    prs: [1494, 1496, 1467, 1495, 1518, 1559]
+  - en: "The server answers login and configuration packets between two ticks, translates and compresses shared packets, registries and tags once for each client version, and sends a joining player 25 columns in the first batch; a benchmark joins thousands of bots."
+    ru: "Сервер отвечает на пакеты логина и конфигурации между двумя тиками, общие пакеты, реестры и теги транслирует и сжимает один раз на версию клиента, а входящему игроку отправляет в первой пачке 25 колонок; бенчмарк подключает тысячи ботов."
+    prs: [1494, 1496, 1467, 1495, 1518, 1559, 1568]
     issues: []
   - en: "Columns are generated, lit and decoded from disk on one pool, dimensions open off the main thread, get no input while idle and give network ids to their own entities, and x86-64 Linux and Windows builds need AVX2 and FMA."
     ru: "Колонки генерируются, освещаются и декодируются с диска в одном пуле, измерения открываются вне главного потока, не получают ввод в простое и сами выдают сетевые id своим сущностям, а сборкам для x86-64 под Linux и Windows нужны AVX2 и FMA."
@@ -132,6 +132,8 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1568
+    title: "perf: less memory for each connection and faster first columns in a burst of joins"
   - pr: 1565
     title: "feat(entity)!: allocate entity ids in each dimension"
   - pr: 1564
@@ -174,6 +176,8 @@
     title: "feat(server): set the player limit and the limits of one address from the environment"
   - pr: 1530
     title: "perf(server): use jemalloc in the server binary on x86-64 Linux"
+  - pr: 1529
+    title: "feat(enchantment): type the effects of an enchantment"
   - pr: 1528
     title: "feat(command)!: give plugins typed commands, live suggestions and data that loads later"
   - pr: 1519
