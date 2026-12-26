@@ -217,7 +217,7 @@
 1023: { state: partial }
 1026: { state: works }
 1027: { state: works }
-1031: { state: wip }
+1031: { state: works }
 1032: { state: wip }
 1033: { state: works }
 1034: { state: works }
@@ -288,6 +288,7 @@
 1303: { state: works }
 1304: { state: works }
 1319: { state: works }
+1413: { state: works }
 1416: { state: works }
 1417: { state: works }
 1427: { state: wip, title: "Client: draw displays, item frames and armor stands" }

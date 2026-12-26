@@ -2,9 +2,9 @@
   date: '2026-12-26'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 38e1f89d2
-  commits: 194
-  prs: 194
+  to: e97957f14
+  commits: 196
+  prs: 196
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -66,10 +66,10 @@
     prs: [1358, 1359, 1386, 1391, 1384]
     issues: [1021, 1022, 1026, 1148, 1212]
     states: {"1384": "partial"}
-  - en: "The client colours grass, leaves and water from the biomes around each block, with a Biome Blend video option from 0 to 7, and the Controls screen has an Operator Items Tab button."
-    ru: "Клиент красит траву, листву и воду по биомам вокруг каждого блока, в настройках графики появился параметр Biome Blend от 0 до 7, а на экране управления - кнопка Operator Items Tab."
-    prs: [1560, 1474]
-    issues: [1033]
+  - en: "The client colours grass, leaves and water from the biomes around each block, with a Biome Blend option from 0 to 7, the Controls screen has an Operator Items Tab button, and creative tabs follow the server's feature flags."
+    ru: "Клиент красит траву, листву и воду по биомам вокруг каждого блока, в настройках появился параметр Biome Blend от 0 до 7, на экране управления - кнопка Operator Items Tab, а вкладки творческого инвентаря учитывают feature-флаги сервера."
+    prs: [1560, 1474, 1388]
+    issues: [1033, 1031]
   - en: "Column loading no longer hangs or loses writes when a dimension closes, a failed generation is retried up to 3 times, and an I/O error of a region file no longer counts as damage: the server reads the column again."
     ru: "Загрузка колонок больше не зависает и не теряет записи при закрытии измерения, неудачная генерация повторяется до 3 раз, а ошибка ввода-вывода файла региона больше не считается повреждением: сервер читает колонку снова."
     prs: [1225, 1238, 1240, 1460]
@@ -118,10 +118,10 @@
     ru: "Плагин объявляет команду как дерево узлов через add_command: значения аргументов проверяет компилятор, подсказки дает система, плагин добавляет свой тип аргумента, а обработчик может дождаться данных, которые загружаются позже."
     prs: [1528]
     issues: [1509]
-  - en: "A program that builds the client can pass resource packs that load above the vanilla pack; custom payloads and the title, team, map, boss bar and sound packets are typed, and the client draws titles and boss bars."
-    ru: "Программа, которая собирает клиент, может передать ресурс-паки поверх ванильного пака; custom payload и пакеты title, team, map, boss bar и sound типизированы, а клиент рисует заголовки и боссбары."
-    prs: [1380, 1373, 1409, 1378, 1428]
-    issues: [1300, 1303, 1301, 1417]
+  - en: "A program that builds the client passes resource packs above the vanilla pack, and the GUI takes sprites through atlases/gui.json; custom payloads and title, team, map, boss bar and sound packets are typed, and titles and boss bars are drawn."
+    ru: "Программа, которая собирает клиент, может передать ресурс-паки поверх ванильного пака, а GUI берет спрайты через atlases/gui.json; custom payload и пакеты title, team, map, boss bar и sound типизированы, а клиент рисует заголовки и боссбары."
+    prs: [1380, 1373, 1409, 1378, 1428, 1475]
+    issues: [1300, 1303, 1301, 1417, 1413]
   - en: "Crates live in folders by layer under crates/, and many are renamed by capability; the packet, connection and login crates return their own error types, and no check confirms that a crate builds without Bevy, without std or for wasm32."
     ru: "Крейты разложены по папкам слоев в crates/, многие переименованы по назначению; крейты пакетов, соединения и логина возвращают собственные типы ошибок, а сборку крейта без Bevy, без std и под wasm32 больше ничто не проверяет."
     prs: [1248, 1251, 1262, 1280, 1422, 1470]
@@ -224,6 +224,8 @@
     title: "perf(replication): select the listed players in one pass over a reused buffer"
   - pr: 1476
     title: "feat(hud): render poison, wither, regeneration wave and hunger effects"
+  - pr: 1475
+    title: "feat(gui-atlas): resolve GUI sprites through atlases/gui.json and scale container backgrounds"
   - pr: 1474
     title: "feat(gui-options): add Operator Items Tab toggle to Controls screen"
   - pr: 1473
@@ -310,6 +312,8 @@
     title: "fix(player): restore saved creative flight on join"
   - pr: 1389
     title: "feat(inventory): limit creative hotbar pick up all and drag to hotbar entries"
+  - pr: 1388
+    title: "feat(client): keep enabled features in session state for creative content"
   - pr: 1387
     title: "feat(gui): log item models that exceed item icon caps"
   - pr: 1386
