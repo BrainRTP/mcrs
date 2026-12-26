@@ -2,9 +2,9 @@
   date: '2026-12-26'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 7f0b12bba
-  commits: 202
-  prs: 202
+  to: 13616d7e4
+  commits: 203
+  prs: 203
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -110,10 +110,10 @@
     ru: "Плагин собирает список игроков как дерево сущностей с колонками, рангами, заголовком и подвалом, показывает части игроков другой список и скрывает игрока по причине, заданной типом; лимита в 80 записей больше нет."
     prs: [1354, 1437, 1488, 1489]
     issues: []
-  - en: "A plugin can place entities without physics or AI, such as displays, item frames and armor stands: it builds them from components and changes a value with insert; the mcrs client does not draw them yet."
-    ru: "Плагин может ставить сущности без физики и ИИ, например дисплеи, рамки и стойки для брони: собирает их из компонентов и меняет значение через insert; клиент mcrs их пока не рисует."
-    prs: [1426]
-    issues: [1416]
+  - en: "A plugin can place displays, item frames and armor stands, which the mcrs client does not draw yet, send a mob to a target and give it a goal; mobs walk around walls, and MCRS_DEBUG_VIEWS shows their paths to operators."
+    ru: "Плагин может ставить дисплеи, рамки и стойки для брони, которые клиент mcrs пока не рисует, отправить моба в нужное место и дать ему свою цель; мобы обходят стены, а MCRS_DEBUG_VIEWS показывает их пути операторам."
+    prs: [1426, 1523]
+    issues: [1416, 1203, 1218]
   - en: "A plugin declares a command as a tree of nodes with add_command: the compiler checks the argument values, a system suggests values, a plugin adds its own argument type, and a handler can wait for data that loads later."
     ru: "Плагин объявляет команду как дерево узлов через add_command: значения аргументов проверяет компилятор, подсказки дает система, плагин добавляет свой тип аргумента, а обработчик может дождаться данных, которые загружаются позже."
     prs: [1528]
@@ -186,6 +186,8 @@
     title: "feat(enchantment): type the effects of an enchantment"
   - pr: 1528
     title: "feat(command)!: give plugins typed commands, live suggestions and data that loads later"
+  - pr: 1523
+    title: "feat(mob-ai)!: send a mob to a block or to an entity, from its mind or from any system"
   - pr: 1519
     title: "fix(data)!: keep the JSON or NBT format of a value until its type is known"
   - pr: 1518

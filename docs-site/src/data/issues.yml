@@ -81,7 +81,7 @@
 213: { state: wip, title: "Enchantment effects: specification and dispatcher" }
 224: { state: wip, title: "Mobs appear and disappear as in vanilla" }
 228: { state: undecided, title: "Mobs decide and move on their own" }
-231: { state: partial }
+231: { state: partial, title: "Pathfinding on land, in water and in the air" }
 233: { state: wip, title: "Farm animals, pets and mounts live, breed and give resources" }
 238: { state: wip, title: "Villages work: villagers claim beds and workstations and trade" }
 242: { state: wip, title: "Hostile mobs fight and raids run as in vanilla" }
@@ -276,8 +276,10 @@
 1198: { state: works }
 1200: { state: works }
 1202: { state: wip, title: "Client terrain arenas grow to about 2 GB while the player stands still" }
+1203: { state: works }
 1212: { state: partial, title: "Client utility hotkeys: add missing actions and agree screenshot saving" }
 1214: { state: works }
+1218: { state: works }
 1220: { state: works }
 1235: { state: works }
 1239: { state: works }
