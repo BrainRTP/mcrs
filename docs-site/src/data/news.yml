@@ -2,9 +2,9 @@
   date: '2026-12-26'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 20f0f0cfb
-  commits: 193
-  prs: 193
+  to: 38e1f89d2
+  commits: 194
+  prs: 194
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -82,9 +82,9 @@
     ru: "Сервер отвечает на пакеты логина и конфигурации между двумя тиками, а пакет для многих игроков, реестры и теги транслирует и сжимает один раз на версию клиента; новый бенчмарк подключает по TCP тысячи ботов."
     prs: [1494, 1496, 1467, 1495, 1518, 1559]
     issues: []
-  - en: "Columns are generated, lit and decoded from disk on one pool, dimensions open off the main thread and get no input while idle, and x86-64 Linux and Windows builds need a CPU with AVX2 and FMA."
-    ru: "Колонки генерируются, освещаются и декодируются с диска в одном пуле, измерения открываются вне главного потока и не получают ввод, пока простаивают, а сборкам для x86-64 под Linux и Windows нужен процессор с AVX2 и FMA."
-    prs: [1501, 1513, 1555, 1547, 1548, 1541, 1542, 1564, 1539, 1538]
+  - en: "Columns are generated, lit and decoded from disk on one pool, dimensions open off the main thread, get no input while idle and give network ids to their own entities, and x86-64 Linux and Windows builds need AVX2 and FMA."
+    ru: "Колонки генерируются, освещаются и декодируются с диска в одном пуле, измерения открываются вне главного потока, не получают ввод в простое и сами выдают сетевые id своим сущностям, а сборкам для x86-64 под Linux и Windows нужны AVX2 и FMA."
+    prs: [1501, 1513, 1555, 1547, 1548, 1541, 1542, 1564, 1565, 1539, 1538]
     issues: []
   - en: "Fences, panes, bars, walls and fence gates connect to their neighbours; a sword attack on the ground also sweeps nearby mobs, an attack in a fall is a critical hit, and attacks add exhaustion, still without sounds and sweep particles."
     ru: "Заборы, панели, решетки, стены и калитки соединяются с соседними блоками; удар мечом на земле задевает соседних мобов, удар в падении наносит критический урон, а атаки добавляют истощение, пока без звуков и частиц размашистого удара."
@@ -132,6 +132,8 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1565
+    title: "feat(entity)!: allocate entity ids in each dimension"
   - pr: 1564
     title: "refactor(engine)!: key a dimension by its label and drop the cell ids"
   - pr: 1560
