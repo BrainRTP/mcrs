@@ -2,9 +2,9 @@
   date: '2026-12-26'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: e165ae0ac
-  commits: 200
-  prs: 200
+  to: afe8c99a2
+  commits: 201
+  prs: 201
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -53,9 +53,9 @@
     ru: "Работают команды say, me, msg, kick и stop, одно отменяемое событие ChatEvent охватывает строки чата и сообщения say, me и msg, а у мира появилась сложность: ее задают команда difficulty, запрос клиента или MCRS_DIFFICULTY."
     prs: [1347, 1339]
     issues: []
-  - en: "The client shows the health HUD with poisoned and withered hearts and the regeneration wave, air bubbles, an experience bar, a crosshair and a death screen; a dead player cannot act in the world until the respawn."
-    ru: "Клиент показывает здоровье с отравленными и иссушенными сердцами и волной регенерации, пузырьки воздуха, полосу опыта, прицел и экран смерти; мертвый игрок не может действовать в мире до возрождения."
-    prs: [1209, 1348, 1367, 1382, 1476]
+  - en: "The client shows the health HUD with poisoned and withered hearts and the regeneration wave, air bubbles, an experience bar, a crosshair, an outline on the aimed block and a death screen; a dead player cannot act until the respawn."
+    ru: "Клиент показывает здоровье с отравленными и иссушенными сердцами и волной регенерации, пузырьки воздуха, полосу опыта, прицел, контур блока под прицелом и экран смерти; мертвый игрок не может действовать до возрождения."
+    prs: [1209, 1348, 1367, 1382, 1476, 1375]
     issues: [1196]
   - en: "The client draws the frog, the pig, the player and the warden from the original Bedrock files of the game, which it downloads itself, and plays their animation controllers; the mobs look and move as in the Bedrock edition."
     ru: "Клиент рисует лягушку, свинью, игрока и вардена по исходным файлам Bedrock из игры, которые скачивает сам, и проигрывает их контроллеры анимаций; мобы выглядят и двигаются как в Bedrock Edition."
@@ -338,6 +338,8 @@
     title: "feat(network): add typed play-state custom payloads"
   - pr: 1377
     title: "docs(spec): add client-sound and server-sounds specifications"
+  - pr: 1375
+    title: "feat(render): implement block selection outline and high-contrast option"
   - pr: 1373
     title: "feat(client): configure the offscreen frame period"
   - pr: 1372

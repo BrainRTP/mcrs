@@ -30,7 +30,7 @@
 129: { state: works }
 130: { state: works }
 131: { state: works }
-132: { state: wip, title: "Block targeting: the cursor picks a block and outlines it" }
+132: { state: partial, title: "Block targeting: the cursor picks a block and outlines it" }
 133: { state: wip, title: "Client breaks, places and uses blocks" }
 135: { state: wip, title: "Client tracks and draws entities" }
 136: { state: wip, title: "Client plays sounds" }

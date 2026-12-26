@@ -70,6 +70,11 @@ sources:
   - pr:1392
   - crates/render/entity/mcrs_minecraft_entity_gpu/src/gpu_buffers.rs
   - crates/app/client/mcrs_minecraft_client_entity_view/src/name_tag.rs
+  - pr:1375
+  - docs/rfd/0084-block-outlines-as-entities.md
+  - docs/spec/client-block-visuals.md
+  - crates/render/world/mcrs_minecraft_render/src/block_outline.rs
+  - crates/app/client/mcrs_minecraft_client_terrain/src/block_outline.rs
 verified:
   snapshot: "26.4"
   commit: f8fb518ba
@@ -163,6 +168,21 @@ Name tags face the camera above players and named mobs. A host's `NameTag` takes
 
 Signs share the font and glyph atlas with name tags. Standing and wall signs draw each side's text only toward its viewer, so looking from inside a sign no longer shows the far side mirrored. The fix applies to both rendering paths.[^1056]
 
+## Block outlines are entities
+
+Every block outline is an entity with an `Outline` component. `OutlineRenderPlugin` draws all of them. `BlockOutlinePlugin` spawns one entity with `TargetOutline` and builds its `Outline` from the block named there, and `VanillaOutlineRulePlugin` decides which block that is. None of the three belongs to `ClientTerrainPlugin`: the client adds them itself.[^1375]
+
+| To | Do this |
+|---|---|
+| Remove the outline | Leave out `BlockOutlinePlugin`. |
+| Change its colour or width | Write `OutlineStyle` on the `TargetOutline` entity. The plugin never resets it. |
+| Hide it for a while | Set `Visibility` on that entity. |
+| Draw another outline | Spawn an entity with `Outline::from_boxes`. |
+| Replace the rule | Leave out `VanillaOutlineRulePlugin` and write `TargetOutline` from your own system in `TargetOutlineSystems`. |
+| Replace the shape | Leave out `BlockOutlinePlugin`, spawn an entity with `TargetOutline` and write its `Outline` after `TargetOutlineSystems`. |
+
+`OutlineStyle` holds the normal look and the high-contrast look separately, so a new normal colour keeps the accessibility option working. The [block outline example](https://github.com/PfauLabs/mcrs/blob/main/examples/block_outline/) restyles the aimed block and outlines a whole ore vein. The outline does not follow the random offset of flowers and bamboo yet, and it ignores the world border.[^1375]
+
 ## Where the rules are
 
 | Topic | File |
@@ -184,3 +204,4 @@ Two more pieces of work are planned: a bound on memory at 96 columns, and render
 [^1056]: <Status pr={1056} state="works" /> Culls sign text seen from behind its plane.
 [^pr1431]: <Status pr={1431} state="works" /> Draws the mobs from the original Bedrock files and plays animation controllers.
 [^1392]: <Status pr={1392} state="works" /> Fits the entity frame buffers to the storage limits of the device.
+[^1375]: <Status pr={1375} state="works" /> Adds block outlines as entities and the high-contrast option.
