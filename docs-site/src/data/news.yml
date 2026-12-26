@@ -2,9 +2,9 @@
   date: '2026-12-27'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: c4ab128a7
-  commits: 208
-  prs: 208
+  to: 5a134c1d0
+  commits: 209
+  prs: 209
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -132,6 +132,8 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1585
+    title: "fix(network): send the map pictures around a joining player before its far columns"
   - pr: 1584
     title: "fix(protocol): keep names and forms that an older client cannot read out of its packets"
   - pr: 1582
