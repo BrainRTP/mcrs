@@ -1,10 +1,10 @@
-- id: '2026-12-26'
-  date: '2026-12-26'
+- id: '2026-12-27'
+  date: '2026-12-27'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 7d7298548
-  commits: 205
-  prs: 205
+  to: c4ab128a7
+  commits: 208
+  prs: 208
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -19,9 +19,9 @@
     ru: "Игрок с ванильным клиентом 26.1 и новее теперь плавает в воде, а клиент 26.2 и старше больше не отключается, когда между двумя пакетами его подтверждения телепорта приходит другой пакет."
     prs: [1556, 1463]
     issues: []
-  - en: "MCRS_MAX_PLAYERS, MCRS_MAX_PLAYERS_PER_IP and MCRS_JOIN_RATE set the join limits, MCRS_BIND_ADDRESS sets the listen address, and the server now sends at most 16 columns of view unless MCRS_MAX_VIEW_DISTANCE is higher; players see each other's skin layers and main arm."
-    ru: "MCRS_MAX_PLAYERS, MCRS_MAX_PLAYERS_PER_IP и MCRS_JOIN_RATE задают лимиты входа, MCRS_BIND_ADDRESS - адрес, который слушает сервер; сервер теперь отправляет не больше 16 колонок обзора, если не поднять MCRS_MAX_VIEW_DISTANCE, а игроки видят слои скина и основную руку друг друга."
-    prs: [1531, 1535, 1558]
+  - en: "MCRS_MAX_PLAYERS, MCRS_MAX_PLAYERS_PER_IP and MCRS_JOIN_RATE set the join limits, MCRS_BIND_ADDRESS the address and MCRS_NETWORK_READ_MODE how the server reads sockets; it sends at most 16 columns of view unless MCRS_MAX_VIEW_DISTANCE is higher, and players see each other's skin layers and main arm."
+    ru: "MCRS_MAX_PLAYERS, MCRS_MAX_PLAYERS_PER_IP и MCRS_JOIN_RATE задают лимиты входа, MCRS_BIND_ADDRESS - адрес, который слушает сервер, MCRS_NETWORK_READ_MODE - способ чтения сокетов; сервер теперь отправляет не больше 16 колонок обзора, если не поднять MCRS_MAX_VIEW_DISTANCE, а игроки видят слои скина и основную руку друг друга."
+    prs: [1531, 1535, 1558, 1581]
     issues: []
   - en: "The server accepts players that BungeeCord forwards, with BungeeGuard tokens; MCRS_FORWARDING names the proxy, a proxy on another machine goes into MCRS_FORWARDING_PROXIES, and an embedding app can lay out compressed frames for its own proxy."
     ru: "Сервер принимает игроков, которых пересылает BungeeCord, с токенами BungeeGuard; MCRS_FORWARDING называет прокси, прокси на другой машине указывают в MCRS_FORWARDING_PROXIES, а приложение со встроенным сервером может раскладывать сжатые фреймы под свой прокси."
@@ -78,9 +78,9 @@
     ru: "Пинг игрока равен реальному времени туда и обратно, клиент, который перестал отвечать, видит текст о тайм-ауте, а игрок получает последние пакеты до того, как его отключит бан, второй вход под тем же именем или остановка сервера."
     prs: [1432, 1438, 1439, 1491, 1516, 1540]
     issues: []
-  - en: "The server answers login and configuration packets between two ticks, translates and compresses shared packets, registries and tags once for each client version, and sends a joining player 25 columns in the first batch; a benchmark joins thousands of bots."
-    ru: "Сервер отвечает на пакеты логина и конфигурации между двумя тиками, общие пакеты, реестры и теги транслирует и сжимает один раз на версию клиента, а входящему игроку отправляет в первой пачке 25 колонок; бенчмарк подключает тысячи ботов."
-    prs: [1494, 1496, 1467, 1495, 1518, 1559, 1568]
+  - en: "The server answers login and configuration packets between two ticks, translates and compresses shared packets, registries and tags once for each client version, and sends each joining player the 25 columns around it first; a benchmark joins thousands of bots."
+    ru: "Сервер отвечает на пакеты логина и конфигурации между двумя тиками, общие пакеты, реестры и теги транслирует и сжимает один раз на версию клиента, а каждому входящему игроку первыми отправляет 25 колонок вокруг него; бенчмарк подключает тысячи ботов."
+    prs: [1494, 1496, 1467, 1495, 1518, 1559, 1568, 1582]
     issues: []
   - en: "Columns are generated, lit and decoded from disk on one pool, dimensions open off the main thread, get no input while idle and give network ids to their own entities, and x86-64 Linux and Windows builds need AVX2 and FMA."
     ru: "Колонки генерируются, освещаются и декодируются с диска в одном пуле, измерения открываются вне главного потока, не получают ввод в простое и сами выдают сетевые id своим сущностям, а сборкам для x86-64 под Linux и Windows нужны AVX2 и FMA."
@@ -132,6 +132,12 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1584
+    title: "fix(protocol): keep names and forms that an older client cannot read out of its packets"
+  - pr: 1582
+    title: "feat(network): send the columns around each joining player first"
+  - pr: 1581
+    title: "feat(network): read the sockets of players through io_uring or epoll"
   - pr: 1579
     title: "fix(protocol): correct the frostbite data and the block entity texts for older clients"
   - pr: 1578

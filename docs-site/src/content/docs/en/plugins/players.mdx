@@ -14,6 +14,8 @@ sources:
   - crates/engine/core/mcrs_minecraft_engine_bus/src/outbound.rs
   - crates/engine/core/mcrs_minecraft_engine_bus/src/system_message.rs
   - crates/engine/host/mcrs_minecraft_engine_bridge/src/bridge.rs
+  - docs/rfd/0088-what-a-joining-player-gets-first.md
+  - examples/hologram/src/hologram_plugin.rs
   - crates/engine/core/mcrs_minecraft_engine_shared/src/player_entered_world.rs
   - crates/engine/core/mcrs_minecraft_engine_shared/src/ability.rs
   - crates/data/entity/mcrs_minecraft_game_mode/src/player_game_mode.rs
@@ -204,6 +206,8 @@ mcrs has no `player.sendMessage()`. The low-level way is to write a packet for a
 
 `system_message(session, &text)` builds a chat line, `to(session, payload)` builds any other packet, and `disconnect(session, cause, reason)` ends the connection of the player. All three are functions of `mcrs_minecraft_engine_bus`. Write their result with a `MessageWriter<OutboundPlayerPacket>`: `writer.write(...)` for `to` and `disconnect`, and `writer.write_batch(...)` for `system_message`. `system_message` returns an `Option`, which is `None` when the text cannot be encoded.
 
+A packet about an entity that only your plugin knows, such as an NPC that the plugin encodes itself, goes as `PacketPayload::Scenery { column, packet }` with the column of the entity. While the player joins a dimension, the server holds such a packet until it has sent that column, and for at most 5 seconds. After the join it sends the packet at once. The example `examples/hologram` shows one armor stand this way.[^pr1582]
+
 The three work in a dimension world and in the host app. A packet from the host app reaches only a player who is in the world. When a packet names a player and does not reach them, the server counts it in the metric `mcrs_undeliverable_packets_total` and logs it at the level `debug`. `disconnect` also ends the connection of a player who is still joining. The packets that you wrote to the player before it arrive first, and the packets after it are dropped.
 
 From the host app, send only what does not depend on the world of the player: a chat line, a custom payload or a disconnect. A menu, the inventory, the health and the position belong to a dimension world, so send them from that world. If the host app sends `PacketPayload::OpenScreen`, the client shows a menu that the server does not have. During a change of dimension, a packet from the host app can also arrive before the `respawn` packet of the new world, and the client can then lose the state that it carried.
@@ -224,3 +228,4 @@ Next: [Handle damage, death and respawn](/docs/en/plugins/damage-and-death/).
 [^159]: <Status issue={159} /> One registry of persisted components for saving, handover and dimension travel.
 [^pr1064]: <Status pr={1064} state="works" /> Replicates player arm swings through a public request and replaceable input plugin.
 [^pr1079]: <Status pr={1079} state="works" /> Adds self-included swing requests and stationary mob swing replication.
+[^pr1582]: <Status pr={1582} state="works" /> Sends the columns around each joining player first and adds the scenery payload.
