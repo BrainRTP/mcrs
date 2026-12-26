@@ -11134,6 +11134,7 @@ dependencies = [
  "mcrs_minecraft_protocol_layout",
  "mcrs_minecraft_protocol_serverbound",
  "mcrs_minecraft_protocol_translation_core",
+ "mcrs_minecraft_protocol_translation_fixtures",
  "mcrs_minecraft_protocol_translation_rules",
  "mcrs_minecraft_registry_fixtures",
  "mcrs_minecraft_resource",
@@ -11158,6 +11159,7 @@ dependencies = [
  "mcrs_minecraft_protocol_layout",
  "mcrs_minecraft_protocol_serverbound",
  "mcrs_minecraft_protocol_translation_core",
+ "mcrs_minecraft_protocol_translation_fixtures",
  "mcrs_minecraft_protocol_translation_rules",
  "mcrs_minecraft_resource",
  "serde",
@@ -11177,6 +11179,7 @@ dependencies = [
  "mcrs_minecraft_protocol_serverbound",
  "mcrs_minecraft_protocol_translation",
  "mcrs_minecraft_protocol_translation_core",
+ "mcrs_minecraft_protocol_translation_fixtures",
  "mcrs_minecraft_protocol_translation_rules",
  "mcrs_minecraft_resource",
  "serde_json",
@@ -11200,6 +11203,7 @@ dependencies = [
  "mcrs_minecraft_protocol_layout",
  "mcrs_minecraft_protocol_serverbound",
  "mcrs_minecraft_protocol_translation_core",
+ "mcrs_minecraft_protocol_translation_fixtures",
  "mcrs_minecraft_protocol_translation_rules",
  "mcrs_minecraft_snbt",
  "mcrs_minecraft_text",
@@ -11229,6 +11233,7 @@ dependencies = [
  "mcrs_minecraft_protocol_serverbound",
  "mcrs_minecraft_protocol_translation",
  "mcrs_minecraft_protocol_translation_core",
+ "mcrs_minecraft_protocol_translation_fixtures",
  "mcrs_minecraft_protocol_translation_rules",
  "mcrs_minecraft_registry_fixtures",
  "mcrs_minecraft_resource",
@@ -11256,6 +11261,7 @@ dependencies = [
  "mcrs_minecraft_protocol_layout",
  "mcrs_minecraft_protocol_serverbound",
  "mcrs_minecraft_protocol_translation_core",
+ "mcrs_minecraft_protocol_translation_fixtures",
  "mcrs_minecraft_protocol_translation_rules",
  "mcrs_minecraft_recipe_key",
  "mcrs_minecraft_registry_fixtures",
@@ -11283,6 +11289,7 @@ dependencies = [
  "mcrs_minecraft_protocol_serverbound",
  "mcrs_minecraft_protocol_translation",
  "mcrs_minecraft_protocol_translation_core",
+ "mcrs_minecraft_protocol_translation_fixtures",
  "mcrs_minecraft_protocol_translation_rules",
  "mcrs_minecraft_registry_fixtures",
  "mcrs_minecraft_resource",
@@ -11317,6 +11324,7 @@ dependencies = [
  "mcrs_minecraft_protocol_serverbound",
  "mcrs_minecraft_protocol_translation",
  "mcrs_minecraft_protocol_translation_core",
+ "mcrs_minecraft_protocol_translation_fixtures",
  "mcrs_minecraft_protocol_translation_rules",
  "mcrs_minecraft_random",
  "mcrs_minecraft_resource",
@@ -11380,6 +11388,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcrs_minecraft_protocol_translation_fixtures"
+version = "0.6.0"
+dependencies = [
+ "mcrs_minecraft_protocol",
+ "mcrs_minecraft_protocol_clientbound",
+ "mcrs_minecraft_protocol_translation_core",
+ "mcrs_minecraft_protocol_translation_rules",
+]
+
+[[package]]
 name = "mcrs_minecraft_protocol_translation_rules"
 version = "0.6.0"
 dependencies = [
@@ -11405,7 +11423,6 @@ dependencies = [
  "mcrs_minecraft_resource",
  "mcrs_minecraft_text",
  "mcrs_voxel",
- "smallvec",
 ]
 
 [[package]]
