@@ -1,5 +1,5 @@
 crates: { value: 408, how: "find crates -name Cargo.toml | wc -l" }
 fixtures: { value: 57, how: "jq length tools/fixtures.json" }
 root_commands: { value: 30, how: "count the distinct names of add_command(\"...\") in the src folders under crates/vanilla; the aliases tp, tell and w are extra names (33 names)" }
-docs_commit: { value: "afe8c99a2", how: "the origin/main commit that the last docs update checked against; move it with every update" }
+docs_commit: { value: "7f0b12bba", how: "the origin/main commit that the last docs update checked against; move it with every update" }
 docs_commit_date: { value: "2026-12-26", how: "git show -s --format=%cs <docs_commit>" }

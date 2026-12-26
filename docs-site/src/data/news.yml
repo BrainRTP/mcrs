@@ -2,9 +2,9 @@
   date: '2026-12-26'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: afe8c99a2
-  commits: 201
-  prs: 201
+  to: 7f0b12bba
+  commits: 202
+  prs: 202
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -132,6 +132,8 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1576
+    title: "refactor(protocol): translate a level chunk only through the plan of the route"
   - pr: 1575
     title: "perf(protocol)!: one route for each client version and only the missing registries for older clients"
   - pr: 1574
