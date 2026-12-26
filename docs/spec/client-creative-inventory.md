@@ -960,7 +960,8 @@ for steps 2 and 3, CCI-EXP-005 for the other steps.
   1. The creative screen is a rectangle of 195 × 136 GUI units. Its top left corner is at
      `left = floor((W − 195) / 2)` and `top = floor((H − 136) / 2)`.
   2. The client draws the region (0, 0) to (195, 136) of the background texture of the selected
-     tab at (`left`, `top`). The texture size is 256 × 256.
+     tab at (`left`, `top`). The nominal size of the texture is 256 × 256
+     (`resource-pack-layers.md`, RPL-TEX-008).
   3. The window area of the creative screen (`client-container-screen.md`) is this rectangle and
      the button rectangle of each visible tab (CCI-LAY-002). Outside the window area, the pointer
      index is −999 (CCI-CLK-003).
@@ -1000,7 +1001,8 @@ tabs in step 3. Confidence: medium. Experiment: CCI-EXP-002.
 | icon position (16 × 16) | (`x + 5`, −19) | (`x + 5`, 139) |
 
   2. `N` is `min(max(c, 0), 6) + 1`. `c` is the column of the tab in CCI-TAB-001. The sprite fills
-     the button rectangle. The sprites are in `textures/gui/sprites/` of the resource pack.
+     the button rectangle. The sprites come from the atlas `minecraft:gui`
+     (`resource-pack-layers.md`, RPL-TEX-008).
   3. The order of draw: the unselected tab buttons, the background, the thumb of the scroll bar,
      then the selected tab button with its icon.
   4. While the pointer is in the button rectangle of a tab, the screen shows a tooltip with the
