@@ -139,7 +139,7 @@ mcrs_minecraft_server = { git = "https://github.com/PfauLabs/mcrs", default-feat
 | `VanillaRespawnPlugin` | ожидание колонок вокруг точки входа и превращение команды возрождения от клиента в запрос мирового спавна | пишите `RespawnRequest` в измерении игрока |
 | `VanillaDeathDropsPlugin` | ванильный дроп инвентаря, курсора и сетки крафта при смерти | читайте `Died` и задайте свои правила дропа |
 | `VanillaDeathMessagesPlugin` | ванильный текст смерти и его рассылку в чат | пишите `DeathMessage` в `PlayerDeathSet::Describe`; если нужна рассылка, отправляйте текст отдельно |
-| `VanillaSwingPlugin` | ввод ударов рукой и уколов проникающим оружием | пишите `SwingPlayer`; принятая установка и выбрасывание из руки выпускают его отдельно |
+| `VanillaSwingPlugin` | ввод ударов рукой и уколов проникающим оружием | вызывайте `SwingPlayer`; принятая установка и выбрасывание из руки выпускают его отдельно |
 | `VanillaPlayerAttackPlugin` | превращение пакетов атаки в урон и отбрасывание | задайте свои правила атаки[^pr1106] |
 | `VanillaEnvironmentDamagePlugin` | запас воздуха игрока и урон от утопления | добавьте свой удар в `DamageSet::PlayerCollect`[^pr1394] |
 
