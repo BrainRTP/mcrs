@@ -2,9 +2,9 @@
   date: '2026-12-27'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: f62d9d9a6
-  commits: 210
-  prs: 210
+  to: 0d213839f
+  commits: 212
+  prs: 212
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -132,6 +132,10 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1589
+    title: "ci(checks): free disk space before the fork tests and print what is left"
+  - pr: 1588
+    title: "fix(login): start the inbound cipher before the client can answer"
   - pr: 1585
     title: "fix(network): send the map pictures around a joining player before its far columns"
   - pr: 1584
