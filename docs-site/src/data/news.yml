@@ -2,9 +2,9 @@
   date: '2026-12-28'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 41ad98cb7
-  commits: 219
-  prs: 219
+  to: f5066fff1
+  commits: 220
+  prs: 220
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -44,9 +44,9 @@
     ru: "Команда effect выдает и снимает эффекты; клиент получает от сервера дождь, грозу и мировые часы и рисует туман дождя, тьму пустоты и туман среды, в которой находится камера, с учетом слепоты и тьмы."
     prs: [1345, 1307, 1356, 1366]
     issues: [339, 1220, 966]
-  - en: "Entity selectors find every loaded entity, so commands reach item entities and falling blocks; summon can spawn a warden, which stands still, execute can test predicates, and the environmentattribute command is new."
-    ru: "Селекторы находят любую загруженную сущность, поэтому команды достают до предметов на земле и падающих блоков; summon создает вардена, но он стоит на месте, execute проверяет предикаты, и появилась команда environmentattribute."
-    prs: [1315, 1415, 1259]
+  - en: "Entity selectors find every loaded entity, so commands reach item entities and falling blocks; teleport moves mobs inside a dimension, summon can spawn a warden, which stands still, execute can test predicates, and the environmentattribute command is new."
+    ru: "Селекторы находят любую загруженную сущность, поэтому команды достают до предметов на земле и падающих блоков; teleport перемещает мобов внутри измерения, summon создает вардена, но он стоит на месте, execute проверяет предикаты, и появилась команда environmentattribute."
+    prs: [1315, 1415, 1259, 1598]
     issues: []
     states: {"1415": "partial"}
   - en: "The say, me, msg, kick and stop commands work, one cancellable ChatEvent covers chat lines and the messages of say, me and msg, and the world has a difficulty that the difficulty command, a client request or MCRS_DIFFICULTY sets."
@@ -133,6 +133,8 @@
   all:
   - pr: 1599
     title: "fix(worldgen): replace the jigsaw blocks of a template that a structure names itself"
+  - pr: 1598
+    title: "refactor(entity)!: hold the motion of an entity in Transform and plain components"
   - pr: 1596
     title: "fix(damage): report a death in a paused game"
   - pr: 1595

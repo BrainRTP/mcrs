@@ -24,16 +24,16 @@ import Example from '~/components/Example.astro';
 Сущность состоит из трех частей:
 
 - Компонент вида из `mcrs_minecraft_entity_kind::kind`: `TextDisplay`, `BlockDisplay`, `ItemDisplay`, `Interaction`, `ItemFrame`, `GlowItemFrame` или `ArmorStand`. У этого крейта нужно включить фичу `bevy`.
-- `still_body(uuid, position, orientation)` из `mcrs_minecraft_engine_entity_motion`. Он дает сущности место и маркер `Still`.
+- `still_entity(uuid, position, orientation)` из `mcrs_minecraft_engine_entity_motion`. Он дает сущности место и маркер `Still`.
 - По компоненту из `mcrs_minecraft_engine_entity_data` на каждое значение, которое отличается от значения по умолчанию, например `DisplayText` или `Billboard`.
 
 Добавьте еще свой маркер, чтобы запрос находил сущности плагина. В примере это `Hologram`:
 
 <Example file="examples/hologram/src/hologram_plugin.rs" from={"    commands.spawn((\n        Hologram,\n        TextDisplay,"} title="Текстовый дисплей" />
 
-По UUID сущность узнают клиенты и команды. Пример берет его из `EntityBirths` с `BirthSource::Plugin`, внутри которого лежит 64-битный хеш имени плагина. Если после каждого запуска нужен один и тот же UUID, сохраните его и передайте в `still_body`.
+По UUID сущность узнают клиенты и команды. Пример берет его из `EntityBirths` с `BirthSource::Plugin`, внутри которого лежит 64-битный хеш имени плагина. Если после каждого запуска нужен один и тот же UUID, сохраните его и передайте в `still_entity`.
 
-Вид моба тоже подходит. Пример создает `Pig` со `still_body` и без компонентов моба, и такая свинья не думает и не двигается.
+Вид моба тоже подходит. Пример создает `Pig` со `still_entity` и без компонентов моба, и такая свинья не думает и не двигается.
 
 ## Изменение значения
 
@@ -43,7 +43,7 @@ import Example from '~/components/Example.astro';
 
 Исключение - `InterpolationStart`: каждая его вставка запускает переход дисплея, даже с прежним значением. В примере так растет и сжимается блочный дисплей.
 
-Чтобы передвинуть сущность, запишите `BodyRequest` из `mcrs_minecraft_engine_entity_motion_state`. Неподвижное тело принимает новую позицию и поворот, а скорость игнорирует.
+Чтобы передвинуть сущность, запишите ее `Transform` из `mcrs_minecraft_engine_entity`: позиция лежит в поле `translation`, поворот - в поле `rotation`. Клиенты, которые видят сущность, получат новое место. Проход движения неподвижную сущность не обсчитывает, поэтому она остается там, куда ее поставили.
 
 ## Запись, для которой нет компонента
 

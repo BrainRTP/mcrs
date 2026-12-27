@@ -17,7 +17,8 @@ sources:
   - crates/engine/entity/mcrs_minecraft_engine_entity_data/src/lib.rs
   - crates/engine/entity/mcrs_minecraft_engine_entity_data/src/entity_data_app_ext.rs
   - crates/engine/entity/mcrs_minecraft_engine_entity_data/src/entry_value.rs
-  - crates/engine/entity/mcrs_minecraft_engine_entity_motion_state/src/body_request.rs
+  - crates/engine/entity/mcrs_minecraft_engine_entity/src/physics.rs
+  - crates/engine/entity/mcrs_minecraft_engine_entity_motion_replication/src/list_movers.rs
   - crates/data/entity/mcrs_minecraft_entity_kind/src/kind.rs
   - crates/engine/entity/mcrs_minecraft_engine_entity_motion_replication/tests/it/still.rs
   - issue:1416
@@ -47,16 +48,16 @@ An `Entity` is valid only in the dimension world that spawned it. Add the system
 An entity has three parts:
 
 - A kind component from `mcrs_minecraft_entity_kind::kind`: `TextDisplay`, `BlockDisplay`, `ItemDisplay`, `Interaction`, `ItemFrame`, `GlowItemFrame` or `ArmorStand`. Turn on the `bevy` feature of that crate.
-- `still_body(uuid, position, orientation)` from `mcrs_minecraft_engine_entity_motion`. It gives the entity a place and the marker `Still`.
+- `still_entity(uuid, position, orientation)` from `mcrs_minecraft_engine_entity_motion`. It gives the entity a place and the marker `Still`.
 - One component of `mcrs_minecraft_engine_entity_data` for each value that differs from the default, such as `DisplayText` or `Billboard`.
 
 Add a marker component of your own, so that a query finds the entities that your plugin owns. In the example the marker is `Hologram`:
 
 <Example file="examples/hologram/src/hologram_plugin.rs" from={"    commands.spawn((\n        Hologram,\n        TextDisplay,"} title="A text display" />
 
-The UUID is the identity of the entity for clients and commands. The example takes one from `EntityBirths` with `BirthSource::Plugin`, which holds a 64-bit hash of the plugin name. If you need the same UUID after every start, store one and pass it to `still_body`.
+The UUID is the identity of the entity for clients and commands. The example takes one from `EntityBirths` with `BirthSource::Plugin`, which holds a 64-bit hash of the plugin name. If you need the same UUID after every start, store one and pass it to `still_entity`.
 
-The kind of a mob works too. The example spawns a `Pig` with `still_body` and without the components of a mob, and that pig does not think or move.
+The kind of a mob works too. The example spawns a `Pig` with `still_entity` and without the components of a mob, and that pig does not think or move.
 
 ## Change a value
 
@@ -66,7 +67,7 @@ Insert the component again with the new value. The viewers get the new entry in 
 
 `InterpolationStart` is the exception: each insert of it starts a transition of a display, also with an equal value. The example uses it to make a block display grow and shrink.
 
-To move an entity, write a `BodyRequest` from `mcrs_minecraft_engine_entity_motion_state`. A still body takes the new position and rotation and ignores a velocity.
+To move an entity, write its `Transform` from `mcrs_minecraft_engine_entity`: the position is the field `translation`, and the turn is the field `rotation`. The viewers get the new place. The motion pass does not step a still entity, so it stays where you put it.
 
 ## Send an entry that has no component
 
