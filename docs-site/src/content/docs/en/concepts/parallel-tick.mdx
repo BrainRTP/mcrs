@@ -32,7 +32,8 @@ sources:
   - pr:1350
   - docs/damage.md
   - crates/engine/entity/mcrs_minecraft_engine_entity_motion/src/motion_pass_plugin.rs
-  - crates/engine/entity/mcrs_minecraft_engine_entity_motion_state/src/body_request.rs
+  - crates/engine/entity/mcrs_minecraft_engine_entity/src/physics.rs
+  - pr:1598
   - pr:1106
   - docs/lag-compensation.md
   - crates/vanilla/server/mcrs_minecraft_server/tests/it/player/player_attack.rs
@@ -71,15 +72,15 @@ System sets, which are named groups of systems, fix the order between the groups
 
 One system can still have many entities to process. The motion pass splits its Bevy query into parallel batches:
 
-1. Before the pass, one owner system, `rebuild_body_grid`, updates `BodyGrid`, the spatial lookup of bodies grouped by tile. It reads the owned body components, so it applies the changes from the previous pass and edits made outside it. The grid exists only while the dimension has a living body that is not a player. To find bodies near a point, a plugin uses `LiveBodies` of `mcrs_minecraft_engine_body_query`: it gives players and mobs, each at its current position.
-2. `step_server_bodies` uses `par_iter_mut` to step mobs, items and falling blocks. Each entity reads the grid and the blocks without changing them, and writes its own motion components.
+1. Before the pass, one owner system, `rebuild_body_grid`, updates `BodyGrid`, the spatial lookup of bodies grouped by tile. It reads the motion components of the entities, so it applies the changes from the previous pass and edits made outside it. The grid exists only while the dimension has a living body that is not a player. To find bodies near a point, a plugin uses `NearbyEntities` of `mcrs_minecraft_engine_entity_query`: it gives players and mobs, each at its current position.
+2. `step_server_entities` uses `par_iter_mut` to step mobs, items and falling blocks. Each entity reads the grid and the blocks without changing them, and writes its own motion components.
 3. The pass collects movers, crowd damage candidates and expiries. Later systems consume these results; damage produced by this pass applies after it.
 
 No entity reads another entity's new motion state during the pass. The design note calls this Jacobi: all entities read the same frozen grid while computing their own next state. Tiles group spatial data and replication interest; they do not hold authoritative mob rows.
 
 Players are Bevy entities too. The mob AI reads their components through the player query, and the player publisher queries those components to produce tile events. Body rows are a projection for a consumer, not another player entity or another health model. Player movement uses a separate path from the motion pass.
 
-Each body component has one owner plugin. Another plugin changes a body by sending a `BodyRequest` message, and a system applies the requests in arrival order: packet requests before the pass and the others after it.[^pr1350]
+The motion of an entity lives in plain components: `Transform`, `Velocity`, `BodyRotation`, `FallDistance` and `OnGround`. To change an entity, a plugin writes the component. The owner system of the grid reads the new value before the next pass.[^pr1598]
 
 ## Hits apply at three points
 
@@ -149,4 +150,4 @@ Next: [The road to many nodes](/docs/en/concepts/scaling/).
 [^pr1078]: <Status pr={1078} state="works" /> Adds the sorted damage step, mob defence and health replication for resting mobs.
 [^pr1106]: <Status pr={1106} state="works" /> Adds [pre-motion packet damage](/docs/en/plugins/damage-and-death/).
 [^pr1337]: <Status pr={1337} state="works" /> Splits health into owned components and applies command hits before the next command.
-[^pr1350]: <Status pr={1350} state="works" /> Gives each body component one owner plugin and routes other writes through requests.
+[^pr1598]: <Status pr={1598} state="works" /> Holds the motion of an entity in `Transform` and plain components and removes the request message.
