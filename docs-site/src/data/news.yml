@@ -1,10 +1,10 @@
-- id: '2026-12-27'
-  date: '2026-12-27'
+- id: '2026-12-28'
+  date: '2026-12-28'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: c494deabf
-  commits: 216
-  prs: 216
+  to: 69f6097c2
+  commits: 218
+  prs: 218
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -131,10 +131,14 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1599
+    title: "fix(worldgen): replace the jigsaw blocks of a template that a structure names itself"
   - pr: 1596
     title: "fix(damage): report a death in a paused game"
   - pr: 1595
     title: "test(client): check the pig variant of the last registries, not a texture that is not built"
+  - pr: 1594
+    title: "feat(mob-ai)!: let a mob choose an attack target and take revenge"
   - pr: 1591
     title: "fix(vanilla-client): keep the client away from the cursor and the input method"
   - pr: 1589

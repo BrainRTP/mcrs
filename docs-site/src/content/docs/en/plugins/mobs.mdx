@@ -8,6 +8,8 @@ audience: [jvm, rust]
 stability: changing
 tracking: [228, 231]
 sources:
+  - crates/engine/entity/mcrs_minecraft_engine_mob/src/targets.rs
+  - crates/rules/mob/mcrs_minecraft_goals/src/goal_spec.rs
   - examples/pets/src/pets_plugin.rs
   - examples/pets/src/main.rs
   - crates/rules/mob/mcrs_minecraft_mob_control/src/navigation.rs
@@ -55,7 +57,7 @@ A goal is one behaviour that competes with the other goals of a mob. A plugin ad
 2. In a system of `MobSet::Order`, say each time whether the goal wants to run: `MobGoals::want`.
 3. While the goal runs, give it an order with `MobGoals::go`.
 
-A goal has a name (`GoalKey`), a priority and control flags. Two goals cannot have one name, and a mob holds at most 32 goals. The server reports both errors in the log.
+A goal has a name (`GoalKey`), a list, a priority and control flags. The list is `GoalList::Action` for a behaviour and `GoalList::Target` for a goal that chooses an attack target. Two goals cannot have one name, and a mob holds at most 32 goals. The server reports both errors in the log.
 
 <Example file="examples/pets/src/pets_plugin.rs" from="const FOLLOW_PLAYER" to="const REST_TICKS" title="The name and the priority" />
 
@@ -71,7 +73,7 @@ A mob without a mind also runs the goals of plugins.
 
 ## Priorities and control flags
 
-The flags say what a goal controls: `move`, `look`, or nothing. One flag has one running goal at a time.
+The flags say what a goal controls: `move`, `look`, or nothing. In each list, one flag has one running goal at a time.
 
 - A smaller priority number wins. A goal takes a flag from a running goal only when its number is smaller.
 - At the same priority, the goals of the mind come first, then the goals of plugins in the order of their registration.
@@ -156,6 +158,14 @@ The path costs are also a value of the mob: insert a `MalusTable` to let a mob c
 
 The search is for mobs that walk. Mobs that swim or fly and doors that a mob opens are not implemented.[^231]
 
+## Set the attack target of a mob
+
+A mob keeps its attack target in the component `AttackTarget` of `mcrs_minecraft_engine_mob`. `AttackTarget::get()` gives the UUID of the target, or `None`. To set or clear it, queue the command `AttackTargetRequest` with the cause `TargetCause::Plugin`. The field `expected` takes `ExpectedTarget::Any`, or `ExpectedTarget::Stored(old)` to change the target only while the mob still holds `old`. A request for an entity without the component does nothing.
+
+Each change triggers the entity event `AttackTargetChange` on the mob, with the old target, the new one and the cause. An observer that sets `cancelled` keeps the old target. The server clears a target that the mob can no longer attack, such as a dead entity, a creative or spectator player, or any player in peaceful. That change has the cause `TargetCause::Lost`.
+
+No mob attacks its target yet. Of the vanilla mobs, only the wild wolf chooses one, and the server cannot summon a wolf yet.[^pr1594]
+
 ## See what a mob does
 
 A vanilla client has debug screens for the path and the goals of a mob. The server sends the data only when debug views are on, and only to operators.[^1218]
@@ -181,4 +191,5 @@ A plugin that moves an entity without the navigation can show a path or goals to
 
 [^1203]: <Status issue={1203} /> Asks where the navigation of a mob lives.
 [^231]: <Status issue={231} /> Tracks the path search of the mobs.
+[^pr1594]: <Status pr={1594} state="works" /> Adds the attack target of a mob, its request and its change event.
 [^1218]: <Status issue={1218} /> The specification of the debug view of mob paths.
