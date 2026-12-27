@@ -120,7 +120,7 @@ import Example from '~/components/Example.astro';
 
 <Example file="crates/vanilla/player/mcrs_minecraft_vanilla_chat/src/chat_dimension_plugin.rs" from="info.is_some_and(|info| info.chat_mode == ChatMode::Hidden)" title="Записать пакет системного чата в сессию игрока" />
 
-`system_message(session, &text)` собирает строку чата, `to(session, payload)` - любой другой пакет, а `disconnect(session, cause, reason)` закрывает соединение игрока. Все три функции лежат в `mcrs_minecraft_engine_bus`. Их результат записывайте через `MessageWriter<OutboundPlayerPacket>`: для `to` и `disconnect` - `writer.write(...)`, для `system_message` - `writer.write_batch(...)`. `system_message` возвращает `Option`: если текст не удалось закодировать, там `None`.
+`system_message(session, &text)` собирает строку чата, `to(session, payload)` - любой другой пакет, а `disconnect(session, cause, reason)` закрывает соединение игрока. Все три функции лежат в `mcrs_minecraft_engine_bus` и возвращают `OutboundPlayerPacket`. Записывайте его через `writer.write(...)` у `MessageWriter<OutboundPlayerPacket>`.
 
 Пакет о сущности, о которой знает только ваш плагин, например об NPC, которого плагин кодирует сам, отправляйте как `PacketPayload::Scenery { column, packet }` с колонкой этой сущности. Пока игрок входит в измерение, сервер держит такой пакет до отправки этой колонки, но не дольше 5 секунд. После входа пакет уходит сразу. Пример `examples/hologram` так показывает одну стойку для брони.[^pr1582]
 

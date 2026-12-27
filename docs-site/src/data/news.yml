@@ -2,9 +2,9 @@
   date: '2026-12-27'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 5a134c1d0
-  commits: 209
-  prs: 209
+  to: f62d9d9a6
+  commits: 210
+  prs: 210
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -140,6 +140,8 @@
     title: "feat(network): send the columns around each joining player first"
   - pr: 1581
     title: "feat(network): read the sockets of players through io_uring or epoll"
+  - pr: 1580
+    title: "refactor(protocol)!: write the text of the server with one encoder that needs the names"
   - pr: 1579
     title: "fix(protocol): correct the frostbite data and the block entity texts for older clients"
   - pr: 1578
