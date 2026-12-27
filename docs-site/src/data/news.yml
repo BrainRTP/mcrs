@@ -2,9 +2,9 @@
   date: '2026-12-28'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 69f6097c2
-  commits: 218
-  prs: 218
+  to: 41ad98cb7
+  commits: 219
+  prs: 219
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -139,6 +139,8 @@
     title: "test(client): check the pig variant of the last registries, not a texture that is not built"
   - pr: 1594
     title: "feat(mob-ai)!: let a mob choose an attack target and take revenge"
+  - pr: 1592
+    title: "perf(network)!: hold less memory for the players of a lobby and compress outside the tick"
   - pr: 1591
     title: "fix(vanilla-client): keep the client away from the cursor and the input method"
   - pr: 1589
