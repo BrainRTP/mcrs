@@ -185,7 +185,7 @@ The group exposes these members separately:
 | `VanillaPlayerAttackPlugin` | attack packets becoming damage and knockback | supply your own attack policy[^pr1106] |
 | `VanillaEnvironmentDamagePlugin` | the air supply of a player and drowning damage | push your own hit in `DamageSet::PlayerCollect`[^pr1394] |
 
-Player vitals remain in `VanillaEntityAttributesPlugin`, which installs `PlayerDeathPlugin` alongside the attribute plugins. Replacing the respawn policy keeps health, death packets and the engine's restore mechanism.[^pr1082] Death drops and messages are independent members.[^pr1084] Swing requests use the engine cooldown and observer replication even when your own system writes them.[^pr1064]
+Player vitals remain in `VanillaEntityAttributesPlugin`, which installs `PlayerDeathPlugin` alongside the attribute plugins. Replacing the respawn policy keeps health, death packets and the engine's restore mechanism.[^pr1082] Death drops and messages are independent members.[^pr1084] Swing requests use the engine cooldown and observer replication even when your own system triggers them.[^pr1064]
 
 [Handle damage, death and respawn](/docs/en/plugins/damage-and-death/) explains the damage filters and respawn limits. [Inventory](/docs/en/plugins/inventory/#inventory-on-death) lists what the drop policy does.
 
