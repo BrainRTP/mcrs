@@ -2,9 +2,9 @@
   date: '2026-12-27'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 3689bd113
-  commits: 214
-  prs: 214
+  to: 365a09cdd
+  commits: 215
+  prs: 215
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -132,6 +132,8 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1596
+    title: "fix(damage): report a death in a paused game"
   - pr: 1595
     title: "test(client): check the pig variant of the last registries, not a texture that is not built"
   - pr: 1591
