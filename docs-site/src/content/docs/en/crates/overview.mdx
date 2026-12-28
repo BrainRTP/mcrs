@@ -364,7 +364,7 @@ The table below names the crates to start with for five kinds of project. Use a 
 
 For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_content` builds the tab and search lists without Bevy, and `SearchQuery` filters them. `append_tooltip_parts` in `mcrs_minecraft_item_tooltip` appends text parts to your buffer. In the rendering layer, `resolve` in `mcrs_minecraft_item_icon` returns an `ItemIcon` value from a stack, and `IconMeshes` holds the meshes for drawing it. These crates use no client or server crate. Pack files and PNG decoding live in `mcrs_minecraft_resource_pack`; font loading and layout live in `mcrs_minecraft_font`, which still depends on `bevy_math`. The atlas, scene, draw primitives, render pass and screen stack have separate `mcrs_minecraft_gui_*` crates. `GuiRenderPlugin` sets up the GUI batch in the main world; `GuiItemsPlugin` installs the rendering pipeline. The screen-specific split of [RFD 5](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0005-gui-crates.md) remains in progress.
 
-`mcrs_minecraft_engine_server` assembles `EnginePlugin` and the code between ticks. The engine layer has 86 crates in the folders `client`, `command`, `core`, `entity`, `host`, `item`, `player` and `world`. [RFD 36](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0036-engine-core-cut.md) and [RFD 37](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0037-engine-player-world-cut.md) record how the engine core, players and worlds were cut. For the item component, stack and codec boundary, see [Inventory](/docs/en/plugins/inventory/#stacks-at-the-packet-boundary).
+`mcrs_minecraft_engine_server` assembles `EnginePlugin` and the code between ticks. The engine layer has 87 crates in the folders `client`, `command`, `core`, `entity`, `host`, `item`, `player` and `world`. [RFD 36](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0036-engine-core-cut.md) and [RFD 37](https://github.com/PfauLabs/mcrs/blob/main/docs/rfd/0037-engine-player-world-cut.md) record how the engine core, players and worlds were cut. For the item component, stack and codec boundary, see [Inventory](/docs/en/plugins/inventory/#stacks-at-the-packet-boundary).
 
 ## All crates by layer
 
@@ -564,12 +564,11 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_block_behaviour` | What the block simulation asks of a block: the behaviour of a block, the facts of a block state and the world aspects that a behaviour reads and writes |
 | `mcrs_minecraft_block_break` | The survival dig kernel: the rate of one tick, the progress sum, the crack stage and what a finish action does |
 | `mcrs_minecraft_block_support` | Block support: the support predicates of the block definitions, baked and evaluated, the shape function that removes a block without support, and the connections of fences, panes, bars, walls and gates |
-| `mcrs_minecraft_body_grid` | The grid of the bodies of a dimension and the push between entities |
 | `mcrs_minecraft_chat_client` | The client chat screen without rendering: the input box, the history, client-side command suggestions, hint lines and the chat log |
 | `mcrs_minecraft_chat_message` | The outgoing line of a Minecraft chat without a screen: the limit, the normal form, the signing and the way a chat screen closes |
 | `mcrs_minecraft_client_options` | The options a user sets on the client, with their ranges and their JSON form |
 | `mcrs_minecraft_client_widget` | The widgets of the client GUI without rendering: rectangles, layout, pointer and keyboard input, focus and widget state |
-| `mcrs_minecraft_collision_query` | How a kernel reads the entities of a world, and the queries and the move resolution over blocks and entities |
+| `mcrs_minecraft_collision_query` | How a kernel reads the entities of a world, the queries and the move resolution over blocks and entities, and the push between entities |
 | `mcrs_minecraft_collision_shape` | Boxes, voxel shapes, colliders and the collision table of the block states |
 | `mcrs_minecraft_collision_table` | Builds the collision table of the physics kernel from the block definitions and the block tags |
 | `mcrs_minecraft_collision_world` | How a kernel reads the blocks of a world, and the queries that read only blocks |
@@ -697,6 +696,7 @@ For a GUI of your own, `CreativeContent::build` in `mcrs_minecraft_creative_cont
 | `mcrs_minecraft_engine_item_commit` | The commit of an inventory request: the check, the plan over the slot gates and the policy, the raw slot writes and the result |
 | `mcrs_minecraft_engine_item_request` | The values of an inventory request: its operations, its id, its kind, its purpose and the source that made it |
 | `mcrs_minecraft_engine_login` | The phases of a server session before play and at its end: status, login, configuration, the loopback operators and the shutdown |
+| `mcrs_minecraft_engine_loot` | The loot host of a dimension world: the facts that a loot roll or a predicate check reads from the entities and the world, the bake of the loot tables and the roll of one table |
 | `mcrs_minecraft_engine_metrics` | The metrics of a running server: the endpoint that Prometheus reads, the system set that fills its page, and one removable collector plugin for the tick, the connections, the packets and the dimensions |
 | `mcrs_minecraft_engine_mob` | The mob of a dimension world as other crates read it: the mob components, the entity index, the mob changes and the spawn request |
 | `mcrs_minecraft_engine_mob_ai` | The minds of the mobs of a dimension world: one system that observes each mob, evaluates its goals and gives its orders, and the commands that choose the mind of one mob |

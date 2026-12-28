@@ -2,9 +2,9 @@
   date: '2026-12-28'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: b894cd3c1
-  commits: 234
-  prs: 234
+  to: '875036364'
+  commits: 237
+  prs: 237
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -89,9 +89,9 @@
     ru: "Заборы, панели, решетки, стены и калитки соединяются с соседними блоками; игрок под водой теряет воздух и затем получает урон от утопления, а игровые правила fall_damage, fire_damage, drowning_damage и freeze_damage отключают такие удары по игрокам."
     prs: [1344, 1394]
     issues: [108]
-  - en: "A sword attack on the ground sweeps nearby mobs and an attack in a fall is a critical hit, still without sounds; a dead mob drops the items of its loot table, which a MobDeathDrops observer can change."
-    ru: "Удар мечом на земле задевает соседних мобов, а удар в падении наносит критический урон, пока без звуков; мертвый моб роняет предметы из своей таблицы лута, и плагин меняет их в обработчике MobDeathDrops."
-    prs: [1396, 1593]
+  - en: "A sword attack on the ground sweeps nearby mobs and an attack in a fall is a critical hit, still without sounds; a dead mob drops the items of its loot table, Looting included, which a MobDeathDrops observer can change."
+    ru: "Удар мечом на земле задевает соседних мобов, а удар в падении наносит критический урон, пока без звуков; мертвый моб роняет предметы из своей таблицы лута с учетом Looting, и плагин меняет их в обработчике MobDeathDrops."
+    prs: [1396, 1593, 1606]
     issues: []
   - en: "The client stays on the Joining world screen until the columns around the player are loaded and lit; MCRS_JOIN_DISTANCE sets how many columns the server waits for, and MCRS_KEEP_SPAWN_LOADED keeps the spawn columns loaded on an empty server."
     ru: "Клиент остается на экране Joining world, пока колонки вокруг игрока не загружены и не освещены; MCRS_JOIN_DISTANCE задает, скольких колонок сервер ждет, а MCRS_KEEP_SPAWN_LOADED держит колонки у спавна мира загруженными на пустом сервере."
@@ -109,9 +109,9 @@
     ru: "Плагин собирает список игроков как дерево сущностей с колонками, рангами, заголовком и подвалом, показывает части игроков другой список и скрывает игрока по причине, заданной типом; лимита в 80 записей больше нет."
     prs: [1354, 1437, 1488, 1489]
     issues: []
-  - en: "A plugin can place displays, item frames and armor stands, which the mcrs client does not draw yet, send a mob to a target, give it a goal or an attack target and cancel its teleport; mobs walk around walls."
-    ru: "Плагин может ставить дисплеи, рамки и стойки для брони, которые клиент mcrs пока не рисует, отправить моба в нужное место, дать ему свою цель или цель атаки и отменить его телепортацию; мобы обходят стены."
-    prs: [1426, 1523, 1594, 1602, 1603]
+  - en: "A plugin can place displays, item frames and armor stands, not drawn by the mcrs client yet, send a mob to a target, set its goal or attack target, pause its AI and cancel its teleport; mobs walk around walls."
+    ru: "Плагин может ставить дисплеи, рамки и стойки для брони, которые клиент mcrs пока не рисует, отправить моба в нужное место, дать ему свою цель или цель атаки, выключить его ИИ и отменить его телепортацию; мобы обходят стены."
+    prs: [1426, 1523, 1594, 1602, 1603, 1614]
     issues: [1416, 1203, 1218]
   - en: "A plugin declares a command as a tree of nodes with add_command: the compiler checks the argument values, a system suggests values, a plugin adds its own argument type, and a handler can wait for data that loads later."
     ru: "Плагин объявляет команду как дерево узлов через add_command: значения аргументов проверяет компилятор, подсказки дает система, плагин добавляет свой тип аргумента, а обработчик может дождаться данных, которые загружаются позже."
@@ -131,6 +131,10 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1616
+    title: "refactor(physics)!: find the neighbours of an entity through the sections"
+  - pr: 1614
+    title: "feat(entity)!: let a plugin turn the AI of a mob off and on"
   - pr: 1613
     title: "feat(mob): let a plugin ask for a path of a mob without a walk"
   - pr: 1612
@@ -145,16 +149,18 @@
     title: "perf(network)!: release the inbound buffers of a player after a stall"
   - pr: 1607
     title: "refactor(server)!: let a server leave out the parts of a dimension that it does not use"
+  - pr: 1606
+    title: "feat(loot)!: give every loot roll one loot host of the world"
   - pr: 1605
     title: "feat(block)!: let a placed gravity block fall when the block below is free"
   - pr: 1604
     title: "feat(player)!: let a plugin cancel or redirect the teleport of a player"
   - pr: 1603
     title: "feat(entity)!: teleport an entity with one public command that a plugin can cancel"
-  - pr: 1602
-    title: "feat(mob-ai)!: let a plugin search a target, raise an alert, calm a mob and reuse the idle goals"
   - pr: 1601
     title: "feat(entity): publish the entity data of a mob"
+  - pr: 1602
+    title: "feat(mob-ai)!: let a plugin search a target, raise an alert, calm a mob and reuse the idle goals"
   - pr: 1600
     title: "build(xtask): lint only the changed crates while you work and share the lint driver"
   - pr: 1599

@@ -46,6 +46,7 @@ sources:
   - crates/vanilla/world/mcrs_minecraft_vanilla_mob_loot/src/drop_mob_loot.rs
   - crates/vanilla/world/mcrs_minecraft_vanilla_mob_loot/src/mob_death_drops.rs
   - crates/vanilla/world/mcrs_minecraft_vanilla_mob_loot/src/death_loot_table.rs
+  - crates/engine/item/mcrs_minecraft_engine_loot/src/loot_view.rs
   - crates/vanilla/server/mcrs_minecraft_server/tests/it/mob/mob_loot.rs
   - pr:1593
   - crates/vanilla/player/mcrs_minecraft_vanilla_death/src/describe_player_deaths.rs
@@ -125,7 +126,7 @@ The player's client receives health and food updates. Viewers receive health cha
 
 ## Change what a dead mob drops
 
-`VanillaMobLootPlugin` rolls the loot table of a mob that dies and drops the stacks as item entities.[^pr1593] The table is `entities/<path>` in the namespace of the entity type: a pig rolls `minecraft:entities/pig` of the loaded data packs. To name another table for one mob, insert `DeathLootTable(Id<LootTable>)` on it. When the packs have no table of the default name, the mob drops nothing and the log gets a warning. With the game rule `mob_drops` off, nothing drops and no event fires.
+`VanillaMobLootPlugin` rolls the loot table of a mob that dies and drops the stacks as item entities.[^pr1593] The table is `entities/<path>` in the namespace of the entity type: a pig rolls `minecraft:entities/pig` of the loaded data packs. To name another table for one mob, or no table, set its component `DeathLootTable`; [Drops of a mob](/docs/en/plugins/mobs/#drops-of-a-mob) describes it. When the packs have no table of the default name, the mob drops nothing and the log gets a warning. With the game rule `mob_drops` off, nothing drops and no event fires.
 
 Before the stacks appear in the world, the plugin triggers the entity event `MobDeathDrops` on the dead mob, so an observer can watch every mob or one mob. The event fires once for each death, also when the table is absent or rolls nothing. It carries the mob, its UUID, its type, the death position, the damage source and `stacks`, the list of the stack entities that will drop. An observer changes that list:
 
@@ -136,9 +137,9 @@ Before the stacks appear in the world, the plugin triggers the entity event `Mob
 
 <Example file="crates/vanilla/server/mcrs_minecraft_server/tests/it/mob/mob_loot.rs" from="fn replace(" title="Test: an observer replaces the drops with one stone" />
 
-Bevy does not define the order of two observers of one event. `MobDeathDrops` and `DeathLootTable` come from `mcrs_minecraft_vanilla_mob_loot`. For another drop policy, disable `VanillaMobLootPlugin` and read `Died`.
+Bevy does not define the order of two observers of one event. `MobDeathDrops` comes from `mcrs_minecraft_vanilla_mob_loot`. For another drop policy, disable `VanillaMobLootPlugin` and read `Died`.
 
-The roll gets the dead mob, the death position, the damage source, the attacker and the direct attacker. It gets the last damage player only when the killing hit comes from a player. It does not read the items that a player holds, so Looting adds nothing. The server does not have the equipment, the fire state, the baby state or the sheep colour of a mob yet, so meat drops raw and a sheep drops no wool. A dead mob drops no experience.
+The roll gets the dead mob, the death position, the damage source, the attacker and the direct attacker. It gets the last damage player only when the killing hit comes from a player. It reads the items that a player holds and wears, so Looting on the weapon of the killer adds drops.[^pr1606] It does not read the equipment of a mob. The server does not have the fire state, the baby state or the sheep colour of a mob yet, so meat drops raw and a sheep drops no wool. A dead mob drops no experience.
 
 ## Respawn through a request
 
@@ -156,6 +157,7 @@ Next: [Keep a player component across restarts and moves](/docs/en/plugins/persi
 [^pr1082]: <Status pr={1082} state="works" /> Adds player vitals, death packets and replaceable respawn requests, with incomplete resets and spawn-point rules.
 [^pr1084]: <Status pr={1084} state="works" /> Adds vanilla death drops and death messages.
 [^pr1593]: <Status pr={1593} state="works" /> Drops the loot of a dead mob and adds the event `MobDeathDrops`; the roll does not read every input yet.
+[^pr1606]: <Status pr={1606} state="works" /> Gives every loot roll one host that reads the world, including the items that a player holds and wears.
 [^pr1337]: <Status pr={1337} state="works" /> Splits the player vitals into the owned components `Health`, `HurtTimers` and `Dying`, and adds health requests and the command settle.
 [^pr1394]: <Status pr={1394} state="works" /> Adds the air supply of a player, drowning damage and the game rules of damage.
 [^pr1425]: <Status pr={1425} state="partial" /> Delivers `kill` to a player in another dimension; `damage` still fails for such a player.
