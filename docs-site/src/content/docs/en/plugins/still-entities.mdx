@@ -17,8 +17,7 @@ sources:
   - crates/engine/entity/mcrs_minecraft_engine_entity_data/src/lib.rs
   - crates/engine/entity/mcrs_minecraft_engine_entity_data/src/entity_data_app_ext.rs
   - crates/engine/entity/mcrs_minecraft_engine_entity_data/src/entry_value.rs
-  - crates/engine/entity/mcrs_minecraft_engine_entity/src/physics.rs
-  - crates/engine/entity/mcrs_minecraft_engine_entity_motion_replication/src/list_movers.rs
+  - crates/engine/entity/mcrs_minecraft_engine_entity_motion/src/teleport.rs
   - crates/data/entity/mcrs_minecraft_entity_kind/src/kind.rs
   - crates/engine/entity/mcrs_minecraft_engine_entity_motion_replication/tests/it/still.rs
   - issue:1416
@@ -67,7 +66,7 @@ Insert the component again with the new value. The viewers get the new entry in 
 
 `InterpolationStart` is the exception: each insert of it starts a transition of a display, also with an equal value. The example uses it to make a block display grow and shrink.
 
-To move an entity, write its `Transform` from `mcrs_minecraft_engine_entity`: the position is the field `translation`, and the turn is the field `rotation`. The viewers get the new place. The motion pass does not step a still entity, so it stays where you put it.
+To move an entity, queue the command `EntityTeleportRequest` of `mcrs_minecraft_engine_entity_motion`; [Teleport an entity](/docs/en/plugins/mobs/#teleport-an-entity) describes it. The motion pass does not step a still entity, so it stays where you put it.
 
 ## Send an entry that has no component
 

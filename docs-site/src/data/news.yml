@@ -2,9 +2,9 @@
   date: '2026-12-28'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: eb919a987
-  commits: 221
-  prs: 221
+  to: cec355833
+  commits: 223
+  prs: 223
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -109,9 +109,9 @@
     ru: "Плагин собирает список игроков как дерево сущностей с колонками, рангами, заголовком и подвалом, показывает части игроков другой список и скрывает игрока по причине, заданной типом; лимита в 80 записей больше нет."
     prs: [1354, 1437, 1488, 1489]
     issues: []
-  - en: "A plugin can place displays, item frames and armor stands, which the mcrs client does not draw yet, send a mob to a target and give it a goal; mobs walk around walls, and MCRS_DEBUG_VIEWS shows their paths to operators."
-    ru: "Плагин может ставить дисплеи, рамки и стойки для брони, которые клиент mcrs пока не рисует, отправить моба в нужное место и дать ему свою цель; мобы обходят стены, а MCRS_DEBUG_VIEWS показывает их пути операторам."
-    prs: [1426, 1523]
+  - en: "A plugin can place displays, item frames and armor stands, which the mcrs client does not draw yet, send a mob to a target, give it a goal or an attack target and cancel its teleport; mobs walk around walls."
+    ru: "Плагин может ставить дисплеи, рамки и стойки для брони, которые клиент mcrs пока не рисует, отправить моба в нужное место, дать ему свою цель или цель атаки и отменить его телепортацию; мобы обходят стены."
+    prs: [1426, 1523, 1594, 1602, 1603]
     issues: [1416, 1203, 1218]
   - en: "A plugin declares a command as a tree of nodes with add_command: the compiler checks the argument values, a system suggests values, a plugin adds its own argument type, and a handler can wait for data that loads later."
     ru: "Плагин объявляет команду как дерево узлов через add_command: значения аргументов проверяет компилятор, подсказки дает система, плагин добавляет свой тип аргумента, а обработчик может дождаться данных, которые загружаются позже."
@@ -131,6 +131,10 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1603
+    title: "feat(entity)!: teleport an entity with one public command that a plugin can cancel"
+  - pr: 1602
+    title: "feat(mob-ai)!: let a plugin search a target, raise an alert, calm a mob and reuse the idle goals"
   - pr: 1599
     title: "fix(worldgen): replace the jigsaw blocks of a template that a structure names itself"
   - pr: 1598
