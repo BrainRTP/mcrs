@@ -2,9 +2,9 @@
   date: '2026-12-28'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: e57cfff7b
-  commits: 224
-  prs: 224
+  to: 5f5a40bb8
+  commits: 230
+  prs: 230
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -81,9 +81,9 @@
     ru: "Колонки генерируются, освещаются и декодируются с диска в одном пуле, измерения открываются вне главного потока, не получают ввод в простое и сами выдают сетевые id своим сущностям, а сборкам для x86-64 под Linux и Windows нужны AVX2 и FMA."
     prs: [1501, 1513, 1555, 1547, 1548, 1541, 1542, 1564, 1565, 1539, 1538]
     issues: []
-  - en: "Each block placement and break now completes before the next packet: breaking a support and then its torch in one tick drops one torch, not two; a plugin changes blocks with apply_blocks and edits drops in a BlockBroken observer."
-    ru: "Каждая установка и каждое ломание блока теперь завершаются до следующего пакета: если за один тик сломать опору, а затем ее факел, выпадет один факел, а не два; плагин меняет блоки командой apply_blocks и правит дроп в наблюдателе BlockBroken."
-    prs: [1572]
+  - en: "Each block placement and break completes before the next packet, so breaking a support and its torch drops one torch; placed sand, gravel and concrete powder fall; a plugin changes blocks with apply_blocks and edits drops in a BlockBroken observer."
+    ru: "Каждая установка и каждое ломание блока завершаются до следующего пакета, поэтому за сломанную опору и ее факел выпадает один факел; поставленные песок, гравий и сухой бетон падают; плагин меняет блоки командой apply_blocks и правит дроп в наблюдателе BlockBroken."
+    prs: [1572, 1605]
     issues: []
   - en: "Fences, panes, bars, walls and fence gates connect to their neighbours; a player under water loses air and then takes drowning damage, and the game rules fall_damage, fire_damage, drowning_damage and freeze_damage switch those hits off for players."
     ru: "Заборы, панели, решетки, стены и калитки соединяются с соседними блоками; игрок под водой теряет воздух и затем получает урон от утопления, а игровые правила fall_damage, fire_damage, drowning_damage и freeze_damage отключают такие удары по игрокам."
@@ -101,9 +101,9 @@
     ru: "MCRS_DEFAULT_GAMEMODE теперь действует и на сохраненный мир и записывается в его level.dat, игрок в креативе, который вышел в полете, после входа снова летит, а плагин меняет режим игры игрока событием ChangeGameMode."
     prs: [1390, 1490]
     issues: [1214]
-  - en: "A plugin can refuse a login and react to a join or a leave through the Auth, Login, Join and Leave events, and it can change or turn off the join and leave lines in chat."
-    ru: "Плагин может отказать во входе и реагировать на вход и выход игрока через события Auth, Login, Join и Leave, а строки о входе и выходе в чате можно изменить или выключить."
-    prs: [1464]
+  - en: "A plugin can refuse a login, react to a join or a leave through the Auth, Login, Join and Leave events, change or turn off the join and leave lines in chat, and cancel or redirect a player teleport."
+    ru: "Плагин может отказать во входе, реагировать на вход и выход игрока через события Auth, Login, Join и Leave, изменить или выключить строки о входе и выходе в чате и отменить или перенаправить телепортацию игрока."
+    prs: [1464, 1604]
     issues: [283]
   - en: "A plugin builds the tab list as a tree of entities with columns, ranks, a header and a footer, shows another list to some players and hides a player for a typed reason; the cap of 80 entries is gone."
     ru: "Плагин собирает список игроков как дерево сущностей с колонками, рангами, заголовком и подвалом, показывает части игроков другой список и скрывает игрока по причине, заданной типом; лимита в 80 записей больше нет."
@@ -131,12 +131,24 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1612
+    title: "feat(pathfind)!: let a plugin set the path flags of one mob"
+  - pr: 1611
+    title: "feat(mob): let a plugin refuse or change a path order before the search"
+  - pr: 1610
+    title: "feat(mob-ai): let a target goal of a plugin state its target"
   - pr: 1608
     title: "perf(network)!: release the inbound buffers of a player after a stall"
+  - pr: 1605
+    title: "feat(block)!: let a placed gravity block fall when the block below is free"
+  - pr: 1604
+    title: "feat(player)!: let a plugin cancel or redirect the teleport of a player"
   - pr: 1603
     title: "feat(entity)!: teleport an entity with one public command that a plugin can cancel"
   - pr: 1602
     title: "feat(mob-ai)!: let a plugin search a target, raise an alert, calm a mob and reuse the idle goals"
+  - pr: 1601
+    title: "feat(entity): publish the entity data of a mob"
   - pr: 1599
     title: "fix(worldgen): replace the jigsaw blocks of a template that a structure names itself"
   - pr: 1598
