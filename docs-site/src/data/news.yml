@@ -2,9 +2,9 @@
   date: '2026-12-28'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: '875036364'
-  commits: 237
-  prs: 237
+  to: 2ac2eb594
+  commits: 238
+  prs: 238
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -133,6 +133,8 @@
   all:
   - pr: 1616
     title: "refactor(physics)!: find the neighbours of an entity through the sections"
+  - pr: 1615
+    title: "feat(mob-ai)!: give each vanilla mob its own plugin"
   - pr: 1614
     title: "feat(entity)!: let a plugin turn the AI of a mob off and on"
   - pr: 1613
