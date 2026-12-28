@@ -30,8 +30,6 @@ sources:
   - crates/engine/entity/mcrs_minecraft_engine_mob_ai/src/mob_goal_app.rs
   - crates/engine/entity/mcrs_minecraft_engine_mob_ai/src/mind_commands.rs
   - crates/engine/entity/mcrs_minecraft_engine_mob_ai/src/mob_ai_plugin.rs
-  - crates/engine/entity/mcrs_minecraft_engine_entity_motion/src/teleport.rs
-  - crates/engine/entity/mcrs_minecraft_engine_mob/src/targets.rs
   - crates/data/entity/mcrs_minecraft_debug_value/src/debug_path.rs
   - crates/data/entity/mcrs_minecraft_debug_value/src/debug_goal.rs
   - crates/engine/core/mcrs_minecraft_engine_debug/src/publish_values.rs
@@ -176,6 +174,16 @@ Three rules help here:
 - **`Arrived` is about the ground below the target.** Measure the distance yourself before an attack.
 - **A failure is not always final.** `Unreachable(NoWay)` proves that there is no way while the blocks stay as they are, but only when the search met no column that is not loaded. The progress does not tell whether it met one, so you can order again after more columns load. `Unreachable(SearchLimit)` proves nothing about the way. Order again when the mob came nearer to the target; else give a larger `length` or give up.
 
+## Ask for a path without a walk
+
+Spawn an entity with `PathQuery { mob, order }` in the dimension world of the mob. The mob does not move, and its order stays. The server puts `PathAnswer` on the same entity, so read it in an observer of `On<Add<PathAnswer>>`, then despawn the entity.
+
+<Example file="examples/pets/src/scout_plugin.rs" from="fn ask_way_home(" title="Ask for the way to the spawn point" />
+
+The answer holds the path that a walk would follow. `path.status` says whether it reaches the target. When there is no path, the answer holds a `PathFailure`, such as `NoNavigation` for a mob that does not exist or cannot walk.
+
+A query searches with the node budget that the walks of the tick leave, so it can wait. When the walks leave a part of the budget, the oldest query runs, even if it needs more. A query has no time limit: it waits while the mob cannot start a path, for example in mid-air, and while the ticks do not run. A mob with `NoAI` can be asked. To ask again, remove `PathAnswer` from the query, or spawn a new query.
+
 ## Refuse or change an order
 
 `PathOrderRequest { mob, order, cancelled }` asks about each new order that needs a search, whether a mind, a goal or a plugin gave it. An observer changes two fields: `order` and `cancelled`. A write to `mob` has no effect. A changed `order` takes the place of the given one under the same `OrderId`: this is how to redirect a walk. When `cancelled` is set, the change does not count. A refused order starts no search: the mob also stops its earlier walk, and the progress of the order is `Unreachable(Refused)`. A goal reacts as after a failed search. The server does not remember the refusal, so the next order asks again.
@@ -208,7 +216,7 @@ app.add_observer(|mut change: On<EntityTeleportChange>| {
 });
 ```
 
-To cancel the teleport, set `change.event_mut().cancelled = true`. The command then returns `Err(TeleportRefusal::Cancelled)`, which a queued command logs at debug level only. The number that `execute store` gets from `/teleport` is the count of the selected victims, also when a plugin cancels one. With several victims in different places, the message names the place of the first.
+To cancel the teleport, set `change.event_mut().cancelled = true`. The command then returns `Err(TeleportRefusal::Cancelled)`, which a queued command logs at debug level only.
 
 ## Change the attack target of a mob
 
@@ -220,7 +228,7 @@ app.add_observer(move |mut change: On<AttackTargetChange>| {
 });
 ```
 
-A goal that asked for a different target stops and keeps your target. The nearest target goal for the prey of a wolf is the exception: it goes on with its own candidate, and the mob keeps your target. A new target that does not exist, is dead or cannot be attacked is cleared like any other.
+A goal that asked for a different target stops and keeps your target. A new target that does not exist, is dead or cannot be attacked is cleared like any other.
 
 The server also clears a target that the mob can no longer attack, such as a dead entity, a creative or spectator player, or any player in peaceful. That change has the cause `TargetCause::Lost`.
 

@@ -18,8 +18,9 @@ import Status from '~/components/Status.astro';
 |---|---|
 | `edit` | `fmt` |
 | `commit` | `comments`, `registry-model`, `parity`, `fmt` |
+| `quick` | `comments`, `fmt`, `ecs-lint` измененных крейтов |
 | `push` | `comments`, `registry-model`, `parity`, `fmt` |
-| `lint` | `comments`, `registry-model`, `parity`, `fmt`, `keys`, `crate-map`, `layer-dependencies`, `example-dependencies`, `ecs-lint`, `debt`, `unused-dependencies` |
+| `lint` | `comments`, `registry-model`, `parity`, `fmt`, `crate-map`, `layer-dependencies`, `unused-dependencies`, `example-dependencies`, `keys`, `ecs-lint`, `debt` |
 | `clippy` | `clippy` |
 | `test` | Тесты измененных крейтов и тех, что от них зависят, а также doctest, если выбраны core, resource или voxel. |
 | `full` | Весь набор тестов, включая исчерпывающие прогоны. |
@@ -27,9 +28,11 @@ import Status from '~/components/Status.astro';
 
 `edit`, `commit` и `push` выполняются на вашей машине. `lint`, `clippy` и `test` выполняются в CI на каждом pull request.
 
+`quick` нужен во время работы. Он сравнивает рабочее дерево с merge base базовой ветки, включая неотслеживаемые файлы. Линты идут только по крейтам, которым принадлежат измененные файлы. Зависящие от них крейты и `lints/fixture` не проверяются, это делает `lint`. `quick` падает, если изменение нельзя отнести к крейту: например, изменен `Cargo.lock`, тулчейн или `lints/`.
+
 ## Проверки
 
-`fmt` проверяет форматирование через rustfmt: у измененных файлов при `edit` и у содержимого индекса при `commit`. Для остальных триггеров проверка идет через Cargo по всему workspace. `clippy` запускается трижды с запретом предупреждений: на библиотечных и бинарных таргетах, на всех таргетах и на всех таргетах с `mcrs_minecraft_client/dev`. Клиент не включает `dev` по умолчанию. Два последних запуска разрешают `clippy::disallowed_methods`. Остальные проверки написаны для mcrs.
+`fmt` проверяет форматирование через rustfmt: у измененных файлов при `edit` и `quick` и у содержимого индекса при `commit`. Для остальных триггеров проверка идет через Cargo по всему workspace. `clippy` запускается трижды с запретом предупреждений: на библиотечных и бинарных таргетах, на всех таргетах и на всех таргетах с `mcrs_minecraft_client/dev`. Клиент не включает `dev` по умолчанию. Два последних запуска разрешают `clippy::disallowed_methods`. Остальные проверки написаны для mcrs.
 
 | Проверка | Что она требует |
 |---|---|
