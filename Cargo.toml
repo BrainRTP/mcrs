@@ -168,6 +168,7 @@ mcrs_minecraft_engine_connection = { path = "crates/engine/host/mcrs_minecraft_e
 mcrs_minecraft_engine_tab_tables = { path = "crates/engine/host/mcrs_minecraft_engine_tab_tables" }
 mcrs_minecraft_engine_edge = { path = "crates/engine/host/mcrs_minecraft_engine_edge" }
 mcrs_minecraft_engine_metrics = { path = "crates/engine/host/mcrs_minecraft_engine_metrics" }
+mcrs_minecraft_engine_loot = { path = "crates/engine/item/mcrs_minecraft_engine_loot" }
 mcrs_minecraft_engine_login = { path = "crates/engine/host/mcrs_minecraft_engine_login" }
 mcrs_minecraft_engine_server = { path = "crates/engine/host/mcrs_minecraft_engine_server", default-features = false }
 mcrs_voxel = { path = "crates/base/vocab/mcrs_voxel" }
@@ -178,7 +179,6 @@ mcrs_minecraft_collision_query = { path = "crates/rules/physics/mcrs_minecraft_c
 mcrs_minecraft_collision_world = { path = "crates/rules/physics/mcrs_minecraft_collision_world" }
 mcrs_minecraft_motion_state = { path = "crates/rules/physics/mcrs_minecraft_motion_state" }
 mcrs_minecraft_entity_tick = { path = "crates/rules/physics/mcrs_minecraft_entity_tick" }
-mcrs_minecraft_body_grid = { path = "crates/rules/physics/mcrs_minecraft_body_grid" }
 mcrs_minecraft_player_motion_state = { path = "crates/rules/physics/mcrs_minecraft_player_motion_state" }
 mcrs_minecraft_player_tick = { path = "crates/rules/physics/mcrs_minecraft_player_tick" }
 mcrs_minecraft_physics_fixtures = { path = "tools/fixtures/mcrs_minecraft_physics_fixtures" }
