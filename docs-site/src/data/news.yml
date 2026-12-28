@@ -2,9 +2,9 @@
   date: '2026-12-28'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: 5f5a40bb8
-  commits: 230
-  prs: 230
+  to: b894cd3c1
+  commits: 234
+  prs: 234
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -31,9 +31,9 @@
     ru: "MCRS_METRICS_ADDRESS включает endpoint в формате Prometheus: время тиков, соединения, входы, байты, кеши, сущности и колонки; по умолчанию он выключен и пароля не имеет, поэтому порт наружу не открывайте."
     prs: [1472]
     issues: []
-  - en: "An embedding app can open a saved world read-only with WorldFolder::ReadOnly, leave out world generation or only the structures, and build without commands, gameplay or worldgen through Cargo features; the generate_structures option of a world now works."
-    ru: "Приложение со встроенным сервером может открыть сохраненный мир только для чтения через WorldFolder::ReadOnly, убрать генерацию мира или только структуры и собрать сервер без команд, геймплея или генерации мира через Cargo features commands, gameplay и worldgen; параметр мира generate_structures теперь работает."
-    prs: [1544, 1473, 1536, 1574]
+  - en: "An embedding app can open a saved world read-only with WorldFolder::ReadOnly, leave out world generation, structures, lighting, block simulation or live columns, and build without commands, gameplay or worldgen through Cargo features; the generate_structures option of a world now works."
+    ru: "Приложение со встроенным сервером может открыть сохраненный мир только для чтения через WorldFolder::ReadOnly, убрать генерацию мира, структуры, освещение, симуляцию блоков или живые колонки и собрать сервер без команд, геймплея или генерации мира через Cargo features; параметр мира generate_structures теперь работает."
+    prs: [1544, 1473, 1536, 1574, 1607]
     issues: []
   - en: "On Windows the server saves the world when its console window closes; on x86-64 Linux the server binary uses jemalloc, so its build needs make and a C compiler, and the brand shows the project, version and commit."
     ru: "В Windows сервер сохраняет мир, когда закрывается окно консоли; на x86-64 под Linux бинарник сервера использует jemalloc, поэтому сборке нужны make и компилятор C, а бренд сервера показывает проект, версию и коммит."
@@ -131,14 +131,20 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1613
+    title: "feat(mob): let a plugin ask for a path of a mob without a walk"
   - pr: 1612
     title: "feat(pathfind)!: let a plugin set the path flags of one mob"
   - pr: 1611
     title: "feat(mob): let a plugin refuse or change a path order before the search"
   - pr: 1610
     title: "feat(mob-ai): let a target goal of a plugin state its target"
+  - pr: 1609
+    title: "feat(entity)!: let a chunk section hold its entities and search near entities by section"
   - pr: 1608
     title: "perf(network)!: release the inbound buffers of a player after a stall"
+  - pr: 1607
+    title: "refactor(server)!: let a server leave out the parts of a dimension that it does not use"
   - pr: 1605
     title: "feat(block)!: let a placed gravity block fall when the block below is free"
   - pr: 1604
@@ -149,6 +155,8 @@
     title: "feat(mob-ai)!: let a plugin search a target, raise an alert, calm a mob and reuse the idle goals"
   - pr: 1601
     title: "feat(entity): publish the entity data of a mob"
+  - pr: 1600
+    title: "build(xtask): lint only the changed crates while you work and share the lint driver"
   - pr: 1599
     title: "fix(worldgen): replace the jigsaw blocks of a template that a structure names itself"
   - pr: 1598
