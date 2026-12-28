@@ -2,9 +2,9 @@
   date: '2026-12-28'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: cec355833
-  commits: 223
-  prs: 223
+  to: e57cfff7b
+  commits: 224
+  prs: 224
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -131,6 +131,8 @@
     issues: [1304, 1319, 1302]
   breaking: []
   all:
+  - pr: 1608
+    title: "perf(network)!: release the inbound buffers of a player after a stall"
   - pr: 1603
     title: "feat(entity)!: teleport an entity with one public command that a plugin can cancel"
   - pr: 1602
