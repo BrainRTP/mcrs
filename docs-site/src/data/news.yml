@@ -2,9 +2,9 @@
   date: '2026-12-28'
   from_date: '2026-11-29'
   from: 1cf84286c
-  to: f5066fff1
-  commits: 220
-  prs: 220
+  to: eb919a987
+  commits: 221
+  prs: 221
   authors: 6
   highlights:
   - en: "The target is now the 26.4 release, and the server checks accounts in online mode by default; it can be started offline for local use, and the owner of an embedded server joins without an account."
@@ -85,14 +85,14 @@
     ru: "Каждая установка и каждое ломание блока теперь завершаются до следующего пакета: если за один тик сломать опору, а затем ее факел, выпадет один факел, а не два; плагин меняет блоки командой apply_blocks и правит дроп в наблюдателе BlockBroken."
     prs: [1572]
     issues: []
-  - en: "Fences, panes, bars, walls and fence gates connect to their neighbours; a sword attack on the ground also sweeps nearby mobs, an attack in a fall is a critical hit, and attacks add exhaustion, still without sounds and sweep particles."
-    ru: "Заборы, панели, решетки, стены и калитки соединяются с соседними блоками; удар мечом на земле задевает соседних мобов, удар в падении наносит критический урон, а атаки добавляют истощение, пока без звуков и частиц размашистого удара."
-    prs: [1344, 1396]
-    issues: []
-  - en: "A player under water loses air and then takes drowning damage, the client gets the air supply, and the game rules fall_damage, fire_damage, drowning_damage and freeze_damage switch those hits off for players."
-    ru: "Игрок под водой теряет воздух и затем получает урон от утопления, клиент получает запас воздуха, а игровые правила fall_damage, fire_damage, drowning_damage и freeze_damage отключают такие удары по игрокам."
-    prs: [1394]
+  - en: "Fences, panes, bars, walls and fence gates connect to their neighbours; a player under water loses air and then takes drowning damage, and the game rules fall_damage, fire_damage, drowning_damage and freeze_damage switch those hits off for players."
+    ru: "Заборы, панели, решетки, стены и калитки соединяются с соседними блоками; игрок под водой теряет воздух и затем получает урон от утопления, а игровые правила fall_damage, fire_damage, drowning_damage и freeze_damage отключают такие удары по игрокам."
+    prs: [1344, 1394]
     issues: [108]
+  - en: "A sword attack on the ground sweeps nearby mobs and an attack in a fall is a critical hit, still without sounds; a dead mob drops the items of its loot table, which a MobDeathDrops observer can change."
+    ru: "Удар мечом на земле задевает соседних мобов, а удар в падении наносит критический урон, пока без звуков; мертвый моб роняет предметы из своей таблицы лута, и плагин меняет их в обработчике MobDeathDrops."
+    prs: [1396, 1593]
+    issues: []
   - en: "The client stays on the Joining world screen until the columns around the player are loaded and lit; MCRS_JOIN_DISTANCE sets how many columns the server waits for, and MCRS_KEEP_SPAWN_LOADED keeps the spawn columns loaded on an empty server."
     ru: "Клиент остается на экране Joining world, пока колонки вокруг игрока не загружены и не освещены; MCRS_JOIN_DISTANCE задает, скольких колонок сервер ждет, а MCRS_KEEP_SPAWN_LOADED держит колонки у спавна мира загруженными на пустом сервере."
     prs: [1371, 1493]
@@ -125,9 +125,9 @@
     ru: "Крейты разложены по папкам слоев в crates/, многие переименованы по назначению; крейты пакетов, соединения и логина возвращают собственные типы ошибок, а сборку крейта без Bevy, без std и под wasm32 больше ничто не проверяет."
     prs: [1248, 1251, 1262, 1280, 1422, 1470]
     issues: [1271]
-  - en: "Health, body state and attributes of an entity are components with one owner plugin each; a plugin registers a persisted component once, writes an inventory slot in any game mode and learns each gesture on a menu button through EntryPress."
-    ru: "Здоровье, тело и атрибуты сущности стали компонентами, у каждого один плагин-владелец; плагин регистрирует сохраняемый компонент один раз, пишет в слот инвентаря в любом режиме игры и узнает каждый жест на кнопке меню через EntryPress."
-    prs: [1337, 1350, 1372, 1342, 1379, 1510]
+  - en: "Entity health and attributes have one owner plugin each, and entity motion is Transform and plain components; a plugin registers a persisted component once, writes an inventory slot in any game mode and learns menu button gestures through EntryPress."
+    ru: "У здоровья и атрибутов сущности по одному плагину-владельцу, а ее движение лежит в Transform и обычных компонентах; плагин регистрирует сохраняемый компонент один раз, пишет в слот инвентаря в любом режиме игры и узнает каждый жест на кнопке меню через EntryPress."
+    prs: [1337, 1350, 1598, 1372, 1342, 1379, 1510]
     issues: [1304, 1319, 1302]
   breaking: []
   all:
@@ -141,6 +141,8 @@
     title: "test(client): check the pig variant of the last registries, not a texture that is not built"
   - pr: 1594
     title: "feat(mob-ai)!: let a mob choose an attack target and take revenge"
+  - pr: 1593
+    title: "feat(loot): drop the items of a mob when it dies"
   - pr: 1592
     title: "perf(network)!: hold less memory for the players of a lobby and compress outside the tick"
   - pr: 1591

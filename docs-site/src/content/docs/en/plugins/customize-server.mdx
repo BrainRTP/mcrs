@@ -62,7 +62,7 @@ In Paper you start from a finished server and add plugins. In mcrs you start fro
 
 <Example file="crates/vanilla/server/mcrs_minecraft_server/src/minecraft_server_plugins.rs" from="pub struct MinecraftServerPlugins {" title="The fields of the group" />
 
-`build()` adds the rest of the vanilla server. The members, in the order `build()` adds them, are the server core, world generation registries, the command engine, vanilla commands, server state and its commands, the join and leave lines, the locate command, dimension worlds, chat, entity physics, player pose, entity attributes and player vitals, respawn, death drops, death messages, the sprint attribute, creative reach, item entities, falling blocks, block drops and support, mob AI, inventory saving, block placement, arm swings, player attacks, generation, world generation, structures, flat world generation, the generator order, lighting and the network.[^279]
+`build()` adds the rest of the vanilla server. The members, in the order `build()` adds them, are the server core, world generation registries, the command engine, vanilla commands, server state and its commands, the join and leave lines, the locate command, dimension worlds, chat, entity physics, player pose, entity attributes and player vitals, respawn, death drops, mob loot, death messages, the sprint attribute, creative reach, item entities, falling blocks, block drops and support, mob AI, inventory saving, block placement, arm swings, player attacks, generation, world generation, structures, flat world generation, the generator order, lighting and the network.[^279]
 
 <Example file="crates/vanilla/server/mcrs_minecraft_server/src/minecraft_server_plugins.rs" from="impl PluginGroup for MinecraftServerPlugins" title="The members of the group" />
 
@@ -161,7 +161,7 @@ A disabled plugin stays in your binary, because the group names its type. To lea
 | Feature | What a server without it does not have |
 |---|---|
 | `commands` | the command engine and the commands |
-| `gameplay` | block support and drops, loot tables, block placement, falling blocks, mob brains, player attacks, death drops and messages, and drowning |
+| `gameplay` | block support and drops, loot tables, block placement, falling blocks, mob brains, player attacks, death drops and messages, mob loot, and drowning |
 | `worldgen` | the generators, structures, flat worlds and `/locate`; it turns on `commands` |
 
 A lobby that needs none of them writes this in its `Cargo.toml`. `client-jar` is a default feature too, so name it if you still want it:
@@ -180,6 +180,7 @@ The group exposes these members separately:
 |---|---|---|
 | `VanillaRespawnPlugin` | the wait for the spawn columns before a join, and the client's respawn command becoming a world-spawn request | write `RespawnRequest` in the player's dimension |
 | `VanillaDeathDropsPlugin` | vanilla inventory, cursor and crafting-grid drops on death | read `Died` and choose your own drop policy |
+| `VanillaMobLootPlugin` | the roll of the loot table of a dead mob and its drops | observe `MobDeathDrops` to change the drops, or read `Died` for your own policy; see [Change what a dead mob drops](/docs/en/plugins/damage-and-death/#change-what-a-dead-mob-drops) |
 | `VanillaDeathMessagesPlugin` | vanilla death text and its chat broadcast | write `DeathMessage` in `PlayerDeathSet::Describe`; broadcast your text separately if needed |
 | `VanillaSwingPlugin` | punch and piercing-weapon stab inputs | trigger `SwingPlayer`; accepted placements and hand drops have their own producers |
 | `VanillaPlayerAttackPlugin` | attack packets becoming damage and knockback | supply your own attack policy[^pr1106] |
