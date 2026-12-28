@@ -24,6 +24,7 @@ sources:
   - issue:281
   - issue:282
   - crates/vanilla/server/mcrs_minecraft_server/src/minecraft_server_plugins.rs
+  - crates/vanilla/server/mcrs_minecraft_server/src/vanilla_mobs_plugins.rs
   - crates/engine/player/mcrs_minecraft_engine_player_swing/src/swing.rs
   - crates/engine/player/mcrs_minecraft_engine_player_death/src/player_death_plugin.rs
   - crates/engine/player/mcrs_minecraft_engine_player_death/src/player_death_set.rs
@@ -67,7 +68,7 @@ In Paper you start from a finished server and add plugins. In mcrs you start fro
 
 <Example file="crates/vanilla/server/mcrs_minecraft_server/src/minecraft_server_plugins.rs" from="pub struct MinecraftServerPlugins {" title="The fields of the group" />
 
-`build()` adds the rest of the vanilla server. The members, in the order `build()` adds them, are the server core, the asset server of the dimensions, world generation registries, the command engine, vanilla commands, server state and its commands, the join and leave lines, the locate command, dimension worlds, live columns, chat, entity physics, player pose, entity attributes and player vitals, respawn, death drops, mob loot, death messages, the sprint attribute, creative reach, item entities, falling blocks, block drops and support, block breaking, mob AI, inventory saving, block placement, the swing broadcast, arm swings, player attacks, generation, world generation, structures, flat world generation, the generator order, lighting and the network.[^279]
+`build()` adds the rest of the vanilla server. The members, in the order `build()` adds them, are the server core, the asset server of the dimensions, world generation registries, the command engine, vanilla commands, server state and its commands, the join and leave lines, the locate command, dimension worlds, live columns, chat, entity physics, player pose, entity attributes and player vitals, respawn, death drops, mob loot, death messages, the sprint attribute, creative reach, item entities, falling blocks, block drops and support, block breaking, the plugin of each vanilla mob, inventory saving, block placement, the swing broadcast, arm swings, player attacks, generation, world generation, structures, flat world generation, the generator order, lighting and the network.[^279]
 
 <Example file="crates/vanilla/server/mcrs_minecraft_server/src/minecraft_server_plugins.rs" from="impl PluginGroup for MinecraftServerPlugins" title="The members of the group" />
 
@@ -81,7 +82,7 @@ The binary switches mob AI off like this:
 
 <Example file="src/main.rs" from="if !settings.mob_ai {" title="src/main.rs: switch off mob AI" />
 
-`disable::<T>()` is a method of the Bevy plugin group builder, and `T` is the plugin you leave out. A repository test uses the same method to start a server without world generation and lighting:
+`VanillaMobsPlugins::disable_in` disables the plugin of each vanilla mob. It calls `disable::<T>()`, a method of the Bevy plugin group builder, where `T` is the plugin you leave out. A repository test uses that method to start a server without world generation and lighting:
 
 <Example file="crates/vanilla/server/mcrs_minecraft_server/tests/it/connection/client_join.rs" from="fn a_client_without_an_app_joins_the_embedded_server_offline" to="StopOnDrop(Arc::new(AtomicBool::new(false)))" title="Test: a server without world generation and lighting" />
 
@@ -187,7 +188,7 @@ A disabled plugin stays in your binary, because the group names its type. To lea
 | Feature | What a server without it does not have |
 |---|---|
 | `commands` | the command engine and the commands |
-| `gameplay` | the block simulation with block support and drops, loot tables, block breaking and placement, falling blocks, mob brains, player attacks, death drops and messages, mob loot, and drowning |
+| `gameplay` | the block simulation with block support and drops, loot tables, block breaking and placement, falling blocks, the plugins of the vanilla mobs, player attacks, death drops and messages, mob loot, and drowning |
 | `worldgen` | the generators, structures, flat worlds and `/locate`; it turns on `commands` |
 
 A lobby that needs none of them writes this in its `Cargo.toml`. `client-jar` is a default feature too, so name it if you still want it:
